@@ -22,8 +22,8 @@ pub struct Frame {
 }
 
 /// The state of one instance. Locals and operands share `slots`, which never grows, so the loop
-/// does not allocate. `func` is an index into the functions that the module defines, and `op` an
-/// index into the ops of the whole module.
+/// does not allocate. `func` is a function index of the module, where imports come first, and `op`
+/// is an index into the ops of the whole module.
 pub struct Machine {
     priv globals: Vec<u64>
     priv slots: Vec<u64>
@@ -51,8 +51,8 @@ pub fn Machine.globals(m: Machine) -> [u64] { m.globals }
 /// Slots in use: the result after a return, and locals and operands of all frames after a trap.
 pub fn Machine.stack(m: Machine) -> [u64] { m.slots[0..m.top] }
 
-/// Calls a function that the module defines, with arguments of the right types. An `i32` argument
-/// is zero-extended.
+/// Calls a function that the module defines, with arguments of the right types. `func` counts
+/// imports too. An `i32` argument is zero-extended.
 pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]) -> Stop {
     m.frames.clear()
     // Arguments that exceed the limit still fit, so that `enter` can report the trap.
@@ -60,12 +60,14 @@ pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, 
     for i in 0..args.len() { m.slots[i] = args[i] }
     m.top = args.len()
     m.func = func
-    m.op = code.funcs()[func].entry.to_u64()
+    let f = code.funcs()[func - code.imported()]
+    m.op = f.entry.to_u64()
     // The loop borrows the slots once instead of looking them up in the machine at each step.
     let slots = std.mem.take(mut m.slots)
     let r = try {
-        m.enter(mut slots, code.funcs()[func])?
-        execute(mut m, mut slots, code.ops(), code.funcs())?
+        // Nothing reads the caller in the first frame.
+        m.enter(mut slots, func, f, 0)?
+        execute(mut m, mut slots, code)?
     }
     m.slots = move slots
     match r {
@@ -74,54 +76,117 @@ pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, 
     }
 }
 
-/// Starts the function `f`, whose arguments are on the stack. An entry from outside pays only for
-/// the locals.
-priv fn Machine.enter(mut m: Machine, mut slots: [u64], f: hematome.wasm.Func) fails { Trap } {
+/// Starts the function `f`, whose arguments are on the stack and become its first locals. Pays for
+/// the declared locals, which are zeroed. A trap leaves the stack and the frames alone.
+priv fn Machine.enter(
+    mut m: Machine, mut slots: [u64], func: u32, f: hematome.wasm.Func, return_op: u64
+) fails { Trap } {
     let locals = f.locals.to_u64()
     let cost = (locals + 7) / 8
     if m.fuel < cost { fail Trap.OutOfFuel }
     m.fuel -= cost
+    if m.frames.len() >= m.limits.max_call_depth.to_u64() { fail Trap.CallDepthExceeded }
     if m.top + locals + f.height.to_u64() > m.limits.max_value_slots.to_u64() { fail Trap.ValueStackExceeded }
     for i in m.top..m.top + locals { slots[i] = 0 }
-    m.frames.push(Frame { func: m.func, return_op: 0, base: (m.top - f.params.to_u64()).to_u32() })
+    let base = (m.top - f.params.to_u64()).to_u32()
+    m.frames.push(Frame { func: m.func, return_op: return_op.to_u32(), base })
+    m.func = func
+    m.op = f.entry.to_u64()
     m.top += locals
 }
 
-/// Runs until the first activation returns. Each step pays before it executes, and a trap changes
-/// nothing else: operands stay on the stack, and `op` stays at the instruction.
+/// Removes `count` slots, below the top one if the branch carries it. Returns the new top.
+@inline
+@overflow(wrap)
+priv fn unwind(mut slots: [u64], sp: u64, keep: bool, count: u64) -> u64 {
+    if keep && count != 0 { slots[sp - count - 1] = slots[sp - 1] }
+    sp - count
+}
+
+/// Runs until the first activation returns. Guest calls push a frame and stay in this loop, so
+/// guest recursion does not use the host stack.
+///
+/// Each step pays before it executes, and a trap changes nothing else: operands stay on the stack,
+/// and `op` stays at the instruction. An instruction that cannot be paid for costs nothing.
 ///
 /// The registers live in locals and go back to the machine at the end. Validation guarantees that
 /// operands and targets exist, so the bounds checks of the compiler never fire.
 @overflow(wrap)
-priv fn execute(mut m: Machine, mut slots: [u64], ops: [hematome.wasm.Op], funcs: [hematome.wasm.Func]) fails { Trap } {
+priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated) fails { Trap } {
+    let ops = code.ops()
+    let funcs = code.funcs()
+    let targets = code.targets()
+    let imported = code.imported()
     let pc = m.op
     let sp = m.top
     let base = m.frames[m.frames.len() - 1].base.to_u64()
     let fuel = m.fuel
-    let before = fuel
-    // The instruction that ends the run is paid for and is not a completed step.
-    let ending: u64 = 1
+    let steps = m.steps
     defer {
         m.op = pc
         m.top = sp
         m.fuel = fuel
-        m.steps += before - fuel - ending
+        m.steps = steps
     }
     loop {
-        if fuel == 0 {
-            ending = 0
-            fail Trap.OutOfFuel
-        }
+        if fuel == 0 { fail Trap.OutOfFuel }
         fuel -= 1
         let i = ops[pc]
+        let next = pc + 1
         match i.code {
+            0x00 => fail Trap.Unreachable
             0x01 => {}
+            0x0C => {
+                sp = unwind(mut slots, sp, i.keeps(), i.dropped())
+                next = i.arg.to_u64()
+            }
+            0x0D => {
+                sp -= 1
+                if slots[sp] != 0 {
+                    sp = unwind(mut slots, sp, i.keeps(), i.dropped())
+                    next = i.arg.to_u64()
+                }
+            }
+            0x0E => {
+                sp -= 1
+                // The default follows the last entry.
+                let t = targets[i.arg.to_u64() + std.num.min(slots[sp], i.imm)]
+                sp = unwind(mut slots, sp, t.keep, t.drop.to_u64())
+                next = t.op.to_u64()
+            }
             0x0F => {
-                let results = funcs[m.func].results.to_u64()
+                let results = funcs[m.func - imported].results.to_u64()
                 if results != 0 { slots[base] = slots[sp - 1] }
                 sp = base + results
-                return
+                let last = m.frames[m.frames.len() - 1]
+                m.frames.truncate(m.frames.len() - 1)
+                if m.frames.is_empty() { return }
+                m.func = last.func
+                base = m.frames[m.frames.len() - 1].base.to_u64()
+                next = last.return_op.to_u64()
             }
+            0x10 => {
+                m.fuel = fuel
+                m.top = sp
+                let entered = try m.enter(mut slots, i.arg, funcs[i.arg - imported], next)
+                fuel = m.fuel
+                match entered {
+                    .Ok(_) => {
+                        base = m.frames[m.frames.len() - 1].base.to_u64()
+                        sp = m.top
+                        next = m.op
+                    }
+                    .Err(t) => {
+                        if t == .OutOfFuel { fuel += 1 }
+                        fail t
+                    }
+                }
+            }
+            hematome.wasm.OP_BR_UNLESS => {
+                sp -= 1
+                if slots[sp] == 0 { next = i.arg.to_u64() }
+            }
+            hematome.wasm.OP_JUMP => next = i.arg.to_u64()
             0x1A => sp -= 1
             0x1B => {
                 sp -= 2
@@ -164,9 +229,10 @@ priv fn execute(mut m: Machine, mut slots: [u64], ops: [hematome.wasm.Op], funcs
                 }
                 sp -= 1
             }
-            // Control flow, memory and calls follow in #25 to #29.
+            // Indirect calls and memory follow in #26 and #27.
             _ => assert false
         }
-        pc += 1
+        pc = next
+        steps += 1
     }
 }

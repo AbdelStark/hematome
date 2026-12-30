@@ -256,3 +256,123 @@ test "locals and operands must fit before the function starts" {
     let m = Machine.new(Limits { fuel: 0, max_value_slots: 0 }, [0, 0])
     assert m.invoke(v, 0, [5, 6]) == .Trapped { code: .OutOfFuel } && m.stack() == [5, 6]
 }
+
+/// Runs function 0 with these limits and returns the machine for inspection.
+priv fn finish(v: hematome.wasm.Validated, args: [u64], limits: Limits) -> (Stop, Machine) {
+    let m = Machine.new(limits, [0, 0])
+    let stop = m.invoke(v, 0, args)
+    (stop, move m)
+}
+
+test "branches carry their value past dropped operands" {
+    // block (result i32) 1 2 3 (br 0) end: the branch keeps the 3.
+    let br = module([Source { params: [], results: [I32], locals: [0], code: [
+        0x41, 9, 2, I32, 0x41, 1, 0x41, 2, 0x41, 3, 0x0C, 0, 0x0B, 0x6A
+    ] }])?
+    assert run(br, []) == .Ok(12)
+    // block (result i32) 1 2 (br_if 0 (parameter)) + end: 2 if taken, else 1 + 2.
+    let br_if = module([Source { params: [I32], results: [I32], locals: [0], code: [
+        2, I32, 0x41, 1, 0x41, 2, 0x20, 0, 0x0D, 0, 0x6A, 0x0B
+    ] }])?
+    assert run(br_if, [1]) == .Ok(2) && run(br_if, [0x80000000]) == .Ok(2) && run(br_if, [0]) == .Ok(3)
+}
+
+test "br_table takes the default for every other index" {
+    // The blocks add 10 and 20 to the value 1 on the way out.
+    let v = module([Source { params: [I32], results: [I32], locals: [0], code: [
+        2, I32, 2, I32, 2, I32, 0x41, 1, 0x20, 0, 0x0E, 2, 0, 1, 2, 0x0B, 0x41, 10, 0x6A, 0x0B, 0x41, 20, 0x6A, 0x0B
+    ] }])?
+    for (index, want) in [(0u64, 31u64), (1, 21), (2, 1), (3, 1), (0xFFFFFFFF, 1)] { assert run(v, [index]) == .Ok(want) }
+}
+
+test "if with and without else" {
+    let v = module([Source { params: [I32], results: [I32], locals: [1, 1, I32], code: [
+        0x20, 0, 4, 0x40, 0x41, 5, 0x21, 1, 0x0B    // if parameter then local 1 = 5
+        0x20, 0, 4, I32, 0x20, 1, 5, 0x41, 7, 0x0B  // if parameter then local 1 else 7
+    ] }])?
+    assert run(v, [1]) == .Ok(5) && run(v, [0]) == .Ok(7)
+}
+
+test "return leaves only the result" {
+    let v = module([Source { params: [I32], results: [I32], locals: [1, 1, I32], code: [
+        0x41, 1, 0x41, 2, 0x20, 0, 4, 0x40, 0x41, 3, 0x41, 4, 0x0F, 0x0B, 0x6A
+    ] }])?
+    for (arg, want) in [(1u64, 4u64), (0, 3)] {
+        let (stop, m) = finish(v, [arg], Limits { fuel: 100, max_value_slots: 16 })
+        assert stop == .Finished && m.stack() == [want] && m.frames.is_empty()
+    }
+}
+
+test "unreachable traps in place" {
+    let v = module([Source { params: [], results: [], locals: [0], code: [0x41, 1, 0] }])?
+    let (stop, m) = finish(v, [], Limits { fuel: 10, max_value_slots: 16 })
+    assert stop == .Trapped { code: .Unreachable } && m.stack() == [1] && m.op == 1 && m.steps() == 1 && m.fuel() == 8
+}
+
+test "a call passes arguments in place and zeroes its locals" {
+    // Function 1 returns 10 a + b + its local, and leaves 99 in the slot where the next call has
+    // its local.
+    let v = module([
+        Source { params: [], results: [I32], locals: [0], code: [0x41, 1, 0x41, 2, 0x10, 1, 0x41, 3, 0x10, 1] }
+        Source { params: [I32, I32], results: [I32], locals: [1, 1, I32], code: [
+            0x20, 0, 0x41, 10, 0x6C, 0x20, 1, 0x6A, 0x20, 2, 0x6A, 0x41, 0xE3, 0, 0x21, 2
+        ] }
+    ])?
+    let (stop, m) = finish(v, [], Limits { fuel: 100, max_value_slots: 16 })
+    // Five steps in function 0, and ten in each call. Each call costs one unit more for its local,
+    // and the final return is paid for as well.
+    assert stop == .Finished && m.stack() == [123] && m.steps() == 25 && m.fuel() == 100 - 25 - 2 - 1
+}
+
+test "factorial by recursion" {
+    let v = module([Source { params: [I64], results: [I64], locals: [0], code: [
+        0x20, 0, 0x50, 4, I64, 0x42, 1, 5, 0x20, 0, 0x20, 0, 0x42, 1, 0x7D, 0x10, 0, 0x7E, 0x0B
+    ] }])?
+    let (stop, m) = finish(v, [20], Limits { fuel: 1000, max_call_depth: 21 })
+    assert stop == .Finished && m.stack() == [2432902008176640000]
+    assert finish(v, [21], Limits { fuel: 1000, max_call_depth: 21 }).0 == .Trapped { code: .CallDepthExceeded }
+}
+
+test "mutual recursion stops at the depth limit, not at the end of the host stack" {
+    let v = module([
+        Source { params: [], results: [], locals: [0], code: [0x10, 1] }
+        Source { params: [], results: [], locals: [0], code: [0x10, 0] }
+    ])?
+    for depth in [1u32, 2, 1024, 1000000] {
+        let (stop, m) = finish(v, [], Limits { fuel: 2000000, max_call_depth: depth })
+        assert stop == .Trapped { code: .CallDepthExceeded }
+        assert m.frames.len() == depth.to_u64() && m.steps() == depth.to_u64() - 1 && m.fuel() == 2000000 - depth.to_u64()
+    }
+    assert finish(v, [], Limits { fuel: 10, max_call_depth: 0 }).0 == .Trapped { code: .CallDepthExceeded }
+}
+
+test "a callee that does not fit traps before any write" {
+    // Function 1 needs 1 parameter + 2 locals + 3 operands. Function 0 holds 1 slot below them.
+    let v = module([
+        Source { params: [], results: [], locals: [0], code: [0x41, 7, 0x41, 8, 0x10, 1, 0x1A] }
+        Source { params: [I32], results: [], locals: [1, 2, I64], code: [0x41, 1, 0x41, 1, 0x41, 1, 0x1A, 0x1A, 0x1A] }
+    ])?
+    assert finish(v, [], Limits { fuel: 100, max_value_slots: 7 }).0 == .Finished
+    let m = Machine.new(Limits { fuel: 100, max_value_slots: 6 }, [0, 0])
+    for i in 0..6u64 { m.slots[i] = 1000 + i }
+    assert m.invoke(v, 0, []) == .Trapped { code: .ValueStackExceeded }
+    assert m.slots == [7, 8, 1002, 1003, 1004, 1005] && m.top == 2 && m.frames.len() == 1 && m.func == 0 && m.op == 2
+    // The call and its two locals are paid for.
+    assert m.steps() == 2 && m.fuel() == 96
+}
+
+test "a call that cannot be paid for costs nothing" {
+    let v = module([
+        Source { params: [], results: [], locals: [0], code: [0x10, 1] }
+        Source { params: [], results: [], locals: [1, 9, I32], code: [] }
+    ])?
+    for fuel in 0..=5u64 {
+        let (stop, m) = finish(v, [], Limits { fuel, max_value_slots: 16 })
+        if fuel < 3 {
+            assert stop == .Trapped { code: .OutOfFuel } && m.fuel() == fuel && m.steps() == 0
+        } else {
+            assert (stop == .Finished) == (fuel == 5)
+            assert m.fuel() == 0 && m.steps() == std.num.min(fuel - 2, 2)
+        }
+    }
+}
