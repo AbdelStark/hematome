@@ -34,6 +34,7 @@ node --test 'tools/*.test.mjs'
 The proof gates need Lean 4.37.0, which `elan` installs from `spec/lean-toolchain`. [spec/README.md](spec/README.md) explains them:
 
 ```sh
+(cd spec && lake exe hematome-spec-tests)
 node spec/gate/gate.mjs
 node --test 'spec/gate/*.test.mjs'
 ```
