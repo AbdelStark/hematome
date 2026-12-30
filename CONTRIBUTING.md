@@ -38,6 +38,22 @@ node spec/gate/gate.mjs
 node --test 'spec/gate/*.test.mjs'
 ```
 
+The Wasm build needs a Clang with the `wasm32` backend and a `wasm-ld` of the same major version, LLVM 18 or later. Apple Clang has no such backend. On macOS:
+
+```sh
+brew install llvm lld
+export BLOOD_CC="$(brew --prefix llvm)/bin/clang"
+export BLOOD_WASM_LD="$(brew --prefix lld)/bin/wasm-ld"
+```
+
+On Ubuntu 24.04, install `clang-18` and `lld-18`, and set the variables to `/usr/bin/clang-18` and `/usr/bin/wasm-ld-18`. Then build and check the module:
+
+```sh
+blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
+node tools/wasm-imports.mjs hematome.wasm
+node --test web/probe.test.mjs
+```
+
 CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that does not match `tools/downloads.sha256`.
 
 ## Core rules
