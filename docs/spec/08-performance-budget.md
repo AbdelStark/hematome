@@ -6,16 +6,20 @@ hematome is an interpreter chosen for clarity and checkability. It will be much 
 
 ## Metrics
 
-| ID | Metric | Unit | Target status |
-|---|---|---|---|
-| P1 | Cold start: load, link and instantiate a 10 KiB module | microseconds, median and IQR | Provisional: 1,000 or less, native |
-| P2 | Metered throughput, integer loop workload | instructions per second | Provisional: 100 million native, 20 million in browser |
-| P3 | Metering overhead against the unmetered loop | percent | Provisional: 15 or less |
-| P4 | Peak host memory per instance, excluding guest pages | bytes | Provisional: 2 MiB or less |
-| P5 | Transcript size per 1,000 host calls, 64-byte replies | bytes | Derived from the format: at most 160,000 |
-| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: 292,961, 110% of the baseline of 266,329 |
+| ID | Metric | Unit | Design target | Baseline, native | Baseline, wasm32 |
+|---|---|---|---|---|---|
+| P1 | Cold start: load, link and instantiate a 10 KiB module | microseconds | 1,000 or less | 103 (103 to 104) | 235 (231 to 247) |
+| P2 | Metered throughput, `loop` | million instructions per second | 100 native, 20 in a browser | 227 (224 to 228) | 265 (262 to 266) |
+| P2 | Metered throughput, `fib` | million instructions per second | none | 204 (204 to 205) | 157 (149 to 158) |
+| P2 | Metered throughput, `sieve` | million instructions per second | none | 266 (261 to 267) | 243 (240 to 245) |
+| P3 | Metering overhead against the unmetered loop | percent | 15 or less, **missed** | 30.3 (29.4 to 31.2) | not measured |
+| P4 | Peak host memory per instance, excluding guest pages | bytes | 2 MiB or less | 132,505 (132,464 to 132,546) | not measured |
+| P5 | Transcript size per 1,000 host calls of `calls`, 64-byte replies | bytes | at most 160,000, derived from the format | 92,303 | 92,303 |
+| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: 292,961, 110% of the baseline of 266,329 | none | 275,808 |
 
-"Provisional" means the number is a design target that nobody has measured. The first complete benchmark run on the reference runner replaces it with a measured baseline, and the change is recorded in the changelog. P1 to P4 remain warnings.
+A baseline is the median, with the quartiles in parentheses. It comes from the first complete run on the reference runner, which is `github-ubuntu-24.04-x64` with an AMD EPYC 7763, on 2026-12-30. The compilers are Blood 0.0.27 and Clang 18.1.3, and wasm32 ran in Node.js 24.22.3. The reports are [`native.json`](../../bench/results/native.json) and [`wasm32.json`](../../bench/results/wasm32.json) in `bench/results/`. No browser is measured.
+
+P1 to P4 are warnings and never block a change. P3 is above its target: most of the overhead is the comparison of the fuel before each instruction. The target stays, because it is a goal and not a description. [Issue 198](https://github.com/AbdelStark/hematome/issues/198) is about reducing the overhead.
 
 P6 is a gate on every change: `node tools/wasm-size.mjs hematome.wasm` fails above the limit. The baseline is the size that the `wasm-build` job measured on 2026-12-30, with Clang 18 on Linux. It is the first one with the interpreter and the session exports of [RFC-0013](../rfcs/RFC-0013-browser-build-and-demo.md#exports). The design target for the complete module stays 512 KiB. A change that exceeds the limit has to give its reason in the changelog when it raises the baseline.
 

@@ -80,7 +80,7 @@ A JSON Schema file in `bench/` defines the format. Snapshots for releases are co
 
 ### Comparison
 
-A change is reported when runner class and CPU model are equal, the median moved by more than 10%, and the interquartile ranges do not overlap. The report is a CI warning with both numbers. If the hardware differs, the tool says "not comparable" and prints no percentage.
+A change is reported when runner class and CPU model are equal, the median moved by more than 10%, and the interquartile ranges do not overlap. The report is a CI warning with both numbers. If the hardware differs, the tool says "not comparable" and prints no percentage. `bench/compare.mjs` is the tool. GitHub gives its hosted runners different processors, so CI often compares nothing.
 
 ### Failure modes
 
@@ -104,7 +104,7 @@ A change is reported when runner class and CPU model are equal, the median moved
 
 ## Migration / Rollout
 
-The size check starts with the first Wasm build in M2. The harness lands in M5, and its first run replaces the provisional targets.
+The size check starts with the first Wasm build in M2. The harness lands in M5. The baselines in section 08 are from its first run on the reference runner.
 
 ## Testing Strategy
 
