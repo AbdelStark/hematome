@@ -27,6 +27,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 - Guides for writing a guest, the manifest, the command, embedding, secrets and replay, with examples that a test runs
 - A page that runs the escape suite in the browser, with switches for capabilities, a seed, a link for each run, an inspector for its host calls and steps, and a choice for your own module, which stays in the page
 - Escape suite: 29 modules that attack the sandbox and ten kinds of misuse that the compiler must refuse, on each pull request
+- A version tag makes a draft release with the command for Linux x86-64, Linux arm64 and macOS arm64, `hematome.wasm` and `SHA256SUMS`
 - The front page shows the result of the proof gate for its commit, and figures from the benchmark baselines
 - Benchmarks with five fixed guests: `blood run bench --release` for the native build and `node bench/wasm/run.mjs` for `hematome.wasm` write reports as `hematome.bench/1`, and `node bench/compare.mjs` compares two of them
 - The first measured baselines replace the provisional targets in section 08 of the specification. The metering overhead is 30% and misses its target of 15%

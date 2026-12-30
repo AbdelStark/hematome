@@ -28,7 +28,6 @@ The embedding API and the command run modules. Neither is stable, so do not buil
 | Part | What it will do | Design |
 |---|---|---|
 | `bridge` | Signing with sanguine and fault plans from bloodline | [RFC-0008](../../docs/rfcs/RFC-0008-secrets-and-signing.md), [RFC-0010](../../docs/rfcs/RFC-0010-transcript-and-replay.md) |
-| Releases | Binaries of the command, and `hematome.wasm`, for each version | [Release procedure](../../docs/spec/09-release-and-versioning.md#release-procedure) |
 
 The [implementation tracker](../../docs/roadmap/IMPLEMENTATION.md) lists the work items in order.
 
