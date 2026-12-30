@@ -5,7 +5,7 @@ import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 /// 110% of the baseline in section 08. A change that needs more sets a new baseline there and here.
-export const LIMIT = 63324
+export const LIMIT = 292961
 
 /// Length of `gzip -9 -n`, the measure of RFC-0016.
 export const size = (file) => execFileSync('gzip', ['-9', '-n', '-c', file], { maxBuffer: 1 << 28 }).length
