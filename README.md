@@ -2,7 +2,14 @@
 
 A capability-safe, deterministic WebAssembly sandbox written in Blood, checked against an executable Lean 4 model.
 
-The project is pre-alpha. The design is specified in [SPEC.md](SPEC.md); the implementation is in progress and tracked in [docs/roadmap/IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md).
+hematome runs an untrusted WebAssembly module and controls everything that the module can observe or change. The guest reaches the host only through capabilities that a manifest grants, every run is bounded by fuel, and a recorded run replays offline with the same result.
+
+> [!WARNING]
+> The project is pre-alpha and cannot run a module yet. It is not a security boundary: do not use it to isolate hostile code. See [SECURITY.md](SECURITY.md).
+
+- [SPEC.md](SPEC.md): the specification, its RFCs and the deviations from the [product requirements](PRD.md)
+- [IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md): the work items and their order
+- [CONTRIBUTING.md](CONTRIBUTING.md): workflow, gates and core rules
 
 ## Repository layout
 

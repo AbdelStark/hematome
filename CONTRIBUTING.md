@@ -1,5 +1,23 @@
 # Contributing
 
+## Workflow
+
+1. Pick an open issue. It names the specification section or RFC that it implements. If the change is not in the specification, open an issue first.
+2. Work on a branch and open one pull request for that issue. Name the issue in the description with `Closes #n`.
+3. Describe the problem, the solution, how you validated it, and any caveats.
+4. All gates must pass. Do not skip a test or loosen a gate to get there.
+
+User-visible changes add a line to the Unreleased section of [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a pull request.
+
+## Changes to machine behavior
+
+The Lean model in `spec/` is the reference, and the Blood implementation follows it. A change to what the machine does takes two pull requests:
+
+1. The spec change updates the model, the proofs, `spec/VERSION` and the golden vectors in `parity/golden/`.
+2. The implementation change moves the pinned version in `vm/spec_version.blood` and makes parity pass.
+
+One pull request never changes both `spec/` or `parity/golden/` and a core package. There is no override. [RFC-0012](docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#spec-lock) gives the reasons.
+
 ## Run the gates
 
 CI runs these commands on Linux x86-64 and macOS arm64. They need Blood 0.0.27, a C compiler (Clang 16 or later on Linux) and Node.js 22 or later.
@@ -9,6 +27,7 @@ blood check
 blood lint
 blood test
 node tools/core-purity.mjs
+node tools/links.mjs
 node --test 'tools/*.test.mjs'
 ```
 
