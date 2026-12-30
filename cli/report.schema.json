@@ -8,7 +8,7 @@
     "schema": { "const": "hematome.report/1" },
     "module_sha256": { "$ref": "#/$defs/sha256" },
     "manifest_sha256": { "$ref": "#/$defs/sha256" },
-    "ending": { "oneOf": [{ "$ref": "#/$defs/returned" }, { "$ref": "#/$defs/trapped" }] },
+    "ending": { "oneOf": [{ "$ref": "#/$defs/returned" }, { "$ref": "#/$defs/trapped" }, { "$ref": "#/$defs/diverged" }] },
     "steps": { "$ref": "#/$defs/u64" },
     "fuel": {
       "type": "object",
@@ -66,6 +66,16 @@
             { "type": "string", "pattern": "^-?[1-9][0-9]{15,18}$" }
           ]
         }
+      }
+    },
+    "diverged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "record", "field"],
+      "properties": {
+        "kind": { "const": "diverged" },
+        "record": { "$ref": "#/$defs/u64" },
+        "field": { "type": "string", "pattern": "^[A-Za-z]+$" }
       }
     },
     "trapped": {

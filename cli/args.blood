@@ -2,8 +2,9 @@ namespace hematome.cli
 
 const USAGE: str = "usage: hematome run MODULE --manifest FILE [--entry NAME] [--arg TYPE:VALUE]...
                     [--fuel N] [--mount NAME=DIR]... [--secret-env NAME=VAR]...
-                    [--secret-file NAME=FILE]... [--live] [--json]
-       hematome inspect MODULE"
+                    [--secret-file NAME=FILE]... [--live] [--record FILE] [--json]
+       hematome inspect FILE [--show-replies] [--json]
+       hematome replay MODULE TRANSCRIPT [--check-policy] [--json]"
 
 /// Why the command stops, and its exit code.
 @derive(Eq, Show)
@@ -12,7 +13,7 @@ priv struct Failure { exit: u8, message: str }
 priv fn misuse(move message: str) -> Failure { Failure { exit: 2, message: move message } }
 
 @derive(Eq, Show)
-priv enum Command { Run { options: RunOptions }, Inspect { module: str }, Help }
+priv enum Command { Run { options: RunOptions }, Inspect { options: InspectOptions }, Replay { options: ReplayOptions }, Help }
 
 @derive(Eq, Show)
 priv struct RunOptions {
@@ -24,8 +25,16 @@ priv struct RunOptions {
     mounts: Vec<(str, str)>
     secrets: Vec<(str, SecretSource)>
     live: bool
+    /// Where the transcript goes.
+    record: Option<str>
     json: bool
 }
+
+@derive(Eq, Show)
+priv struct InspectOptions { file: str, show_replies: bool, json: bool }
+
+@derive(Eq, Show)
+priv struct ReplayOptions { module: str, transcript: str, check_policy: bool, json: bool }
 
 /// Where a secret comes from. There is no option with the secret itself, because other processes can
 /// read the arguments of this one.
@@ -37,17 +46,37 @@ priv fn parse_command(args: [str]) -> Command fails { Failure } {
     match args[0] {
         "run" => .Run { options: parse_run(args[1..])? }
         "inspect" => {
-            if args.len() != 2 || args[1].starts_with("--") { fail misuse("inspect takes one module") }
-            .Inspect { module: args[1].clone() }
+            let (files, flags) = parse_flags(args[1..], ["--show-replies", "--json"])?
+            if files.len() != 1 { fail misuse("inspect takes one file") }
+            .Inspect { options: InspectOptions { file: files[0].clone(), show_replies: flags[0], json: flags[1] } }
+        }
+        "replay" => {
+            let (files, flags) = parse_flags(args[1..], ["--check-policy", "--json"])?
+            if files.len() != 2 { fail misuse("replay takes a module and a transcript") }
+            .Replay { options: ReplayOptions { module: files[0].clone(), transcript: files[1].clone(), check_policy: flags[0], json: flags[1] } }
         }
         "help" | "--help" => .Help
         other => fail misuse("unknown command ${shown(other)}\n$USAGE")
     }
 }
 
+/// The arguments that are no options, and which of `known` are there.
+priv fn parse_flags(args: [str], known: [str]) -> (Vec<str>, Vec<bool>) fails { Failure } {
+    let files: Vec<str> = []
+    let flags = Vec.filled(known.len(), false)
+    for a in args {
+        if a.starts_with("--") {
+            flags[known.find_index({ k => k == a }) ?? fail misuse("unknown option ${shown(a)}")] = true
+        } else {
+            files.push(a.clone())
+        }
+    }
+    (move files, move flags)
+}
+
 priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
-    let (module, manifest, entry): (Option<str>, Option<str>, Option<str>) = (.None, .None, .None)
-    let o = RunOptions { module: "", manifest: "", entry: "", args: [], fuel: .None, mounts: [], secrets: [], live: false, json: false }
+    let (module, manifest, entry, record): (Option<str>, Option<str>, Option<str>, Option<str>) = (.None, .None, .None, .None)
+    let o = RunOptions { module: "", manifest: "", entry: "", args: [], fuel: .None, mounts: [], secrets: [], live: false, record: .None, json: false }
     let i = 0u64
     while i < args.len() {
         let option = args[i].clone()
@@ -64,7 +93,7 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
             once(mut module, "MODULE", option)?
             continue
         }
-        if !["--manifest", "--entry", "--arg", "--fuel", "--mount", "--secret-env", "--secret-file"].any({ known => known == option }) {
+        if !["--manifest", "--entry", "--record", "--arg", "--fuel", "--mount", "--secret-env", "--secret-file"].any({ known => known == option }) {
             fail misuse("unknown option ${shown(option)}")
         }
         if i == args.len() { fail misuse("$option needs a value") }
@@ -73,6 +102,7 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
         match option {
             "--manifest" => once(mut manifest, option, value)?
             "--entry" => once(mut entry, option, value)?
+            "--record" => once(mut record, option, value)?
             "--arg" => o.args.push(hematome.vm.Value.parse(value) ?? fail misuse("--arg needs i32:NUMBER or i64:NUMBER, not ${shown(value)}"))
             "--fuel" => {
                 if o.fuel is .Some(_) { fail misuse("--fuel is there twice") }
@@ -92,6 +122,7 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
     o.module = module ?? fail misuse("run needs a module")
     o.manifest = manifest ?? fail misuse("run needs --manifest FILE")
     o.entry = entry ?? "run"
+    o.record = move record
     move o
 }
 

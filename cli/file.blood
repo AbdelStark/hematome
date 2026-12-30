@@ -1,0 +1,27 @@
+namespace hematome.cli
+
+/// Creates a file that only the user can read. It never opens one that is there, also not through a link.
+priv fn create_private(path: str) -> std.os.Fd from {} needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0x180) catch {
+        e => fail Failure { exit: 1, message: "cannot create ${shown(path)}: ${e.kind}" }
+    }
+}
+
+/// Writes the whole file, or removes it.
+priv fn store(move file: std.os.Fd, path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let written = try std.sys.Fs.write_all(file, bytes)
+    let closed = try std.sys.Fs.close(move file)
+    let problem = if written is .Err(e) { e.kind } else if closed is .Err(e) { e.kind } else { return }
+    remove(path)
+    fail Failure { exit: 1, message: "cannot write ${shown(path)}, so there is no transcript: $problem" }
+}
+
+/// Removes a file that `create_private` made, when there is no run to write to it.
+priv fn discard(move file: std.os.Fd, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.close(move file) catch { e => std.sys.Stdio.eprintln("hematome: cannot close ${shown(path)}: ${e.kind}") }
+    remove(path)
+}
+
+priv fn remove(path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.remove(path) catch { e => std.sys.Stdio.eprintln("hematome: cannot remove ${shown(path)}: ${e.kind}") }
+}

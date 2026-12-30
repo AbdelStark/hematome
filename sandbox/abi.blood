@@ -48,6 +48,22 @@ pub fn HostFn.row(f: HostFn) -> u8 {
     }
 }
 
+/// The name of the function with this row, for a reader of a transcript.
+pub fn import_name(row: u8) -> str {
+    match row {
+        0 => "net_send"
+        1 => "fs_read"
+        2 => "fs_write"
+        3 => "fs_stat"
+        4 => "fs_list"
+        5 => "clock_now"
+        6 => "secret_open"
+        7 => "secret_sign"
+        8 => "fuel_remaining"
+        _ => "unknown"
+    }
+}
+
 /// The section of the manifest that grants the function.
 pub fn HostFn.grant(f: HostFn) -> str {
     match f {

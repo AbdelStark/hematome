@@ -1,7 +1,38 @@
 namespace hematome.cli
 
+/// What `run` and `replay` have to tell.
+priv struct Finished {
+    module: Vec<u8>
+    manifest: hematome.cap.Manifest
+    fuel: u64
+    outcome: hematome.sandbox.Outcome
+    denied: u64
+    /// The last denial, for the message about a trap.
+    last: Option<(u64, u16)>
+    transcript: Option<Vec<u8>>
+}
+
 /// Runs a module and prints its results, one in a line, or a report.
 priv fn run(o: RunOptions) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
+} fails { Failure } {
+    let path = if o.record is .Some(path) { path.clone() } else { return tell(execute(o)?, o.json, false)? }
+    // Before the run, because a run can have effects that nobody could repeat for a transcript.
+    let file = create_private(path)?
+    let done = match try execute(o) {
+        .Ok(done) => move done
+        .Err(e) => {
+            discard(move file, path)
+            fail e
+        }
+    }
+    let saved = try store(move file, path, done.transcript ?? [])
+    let exit = tell(done, o.json, saved is .Ok(_))?
+    if saved is .Err(Failure { exit, message }) { fail Failure { exit, message: message.clone() } }
+    exit
+}
+
+priv fn execute(o: RunOptions) -> Finished needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
 } fails { Failure } {
     let text = read_file(o.manifest)?
@@ -25,37 +56,53 @@ priv fn run(o: RunOptions) -> u8 needs {
     }
     if o.live { std.sys.Stdio.eprintln(notice(config.manifest)) }
     let (result, events) = invoke(program, config, o, move secrets, move dirs)
-    let outcome = match move result {
-        .Ok(outcome) => outcome
-        .Err(.UnknownEntry) => fail misuse("the module exports no function ${shown(o.entry)}")
-        .Err(.ArgumentTypes) => fail misuse("the function ${shown(o.entry)} takes other arguments")
+    let (outcome, transcript) = match move result {
+        .Ok(done) => move done
+        .Err(e) => fail misuse(match e {
+            .UnknownEntry => "the module exports no function ${shown(o.entry)}"
+            .ArgumentTypes => "the function ${shown(o.entry)} takes other arguments"
+        })
     }
-    if o.json { print(report(module, config.manifest, config.limits.fuel, outcome, denied_calls(events)))? }
-    match outcome.ending {
+    let last: Option<(u64, u16)> = if events.is_empty() { .None } else { .Some((events[events.len() - 1].call, events[events.len() - 1].reason)) }
+    Finished {
+        module: move module, manifest: config.manifest.clone(), fuel: config.limits.fuel, outcome: move outcome, denied: denied_calls(events), last,
+        transcript: if transcript is .Some(t) { .Some(t.encode()) } else { .None },
+    }
+}
+
+/// Prints how a run ended and returns the exit code. `stored` is whether there is a file with the transcript.
+priv fn tell(f: Finished, json: bool, stored: bool) -> u8 needs { std.sys.Stdio } fails { Failure } {
+    if json {
+        let transcript: Option<str> = if stored && f.transcript is .Some(t) { .Some(hash(t)) } else { .None }
+        print(report(f, transcript))?
+    }
+    match f.outcome.ending {
         .Returned { values } => {
-            if !o.json { for v in values { print(line_of(v))? } }
+            if !json { for v in values { print(line_of(v))? } }
             0
         }
-        // Only a replay ends like this.
-        .Diverged { .. } => assert false
         .Trapped { code, site } => {
-            std.sys.Stdio.eprintln("trap ${code.code()} ${variant("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}")
+            std.sys.Stdio.eprintln(trap_line(code, site))
             if code != .CapabilityDenied && code != .ExfiltrationBlocked { return 4 }
-            // The last event is the call that ended the run.
-            if !events.is_empty() {
-                let e = events[events.len() - 1]
-                if hematome.cap.Reason.from_code(e.reason) is .Some(reason) {
-                    std.sys.Stdio.eprintln("host call ${e.call} was denied: ${variant("$reason")}")
-                }
+            if f.last is .Some((call, reason)) && hematome.cap.Reason.from_code(reason) is .Some(reason) {
+                std.sys.Stdio.eprintln("host call $call was denied: ${variant("$reason")}")
             }
             5
+        }
+        .Diverged { record, field } => {
+            std.sys.Stdio.eprintln("the replay diverged at record $record: ${variant("$field")}")
+            6
         }
     }
 }
 
+priv fn trap_line(code: hematome.vm.Trap, site: hematome.vm.Site) -> str {
+    "trap ${code.code()} ${variant("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}"
+}
+
 priv fn invoke(
     program: hematome.sandbox.Program, config: hematome.sandbox.Config, o: RunOptions, move secrets: hematome.taint.SecretSet, move dirs: hematome.host.MountDirs
-) -> (Result<hematome.sandbox.Outcome, hematome.sandbox.InvokeError>, Vec<hematome.taint.AuditEvent>) needs {
+) -> (Result<(hematome.sandbox.Outcome, Option<hematome.trace.Transcript>), hematome.sandbox.InvokeError>, Vec<hematome.taint.AuditEvent>) needs {
     std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
 } {
     let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
@@ -66,12 +113,19 @@ priv fn invoke(
         hematome.cap.Signer.HmacSha256, hematome.cap.Secret.Policed(config.manifest),
     } {
         if o.live {
-            provide { hematome.host.Live, hematome.host.HttpTransport(config.manifest), hematome.cap.Net.Policed(config.manifest) } { try program.invoke(o.entry, o.args) }
+            provide { hematome.host.Live, hematome.host.HttpTransport(config.manifest), hematome.cap.Net.Policed(config.manifest) } { try start(program, o) }
         } else {
-            provide { hematome.cap.NetTransport.Mock([]), hematome.cap.Net.Policed(config.manifest) } { try program.invoke(o.entry, o.args) }
+            provide { hematome.cap.NetTransport.Mock([]), hematome.cap.Net.Policed(config.manifest) } { try start(program, o) }
         }
     }
     (move result, std.sync.Mutex.into_inner(move events))
+}
+
+priv fn start(program: hematome.sandbox.Program, o: RunOptions) -> (hematome.sandbox.Outcome, Option<hematome.trace.Transcript>)
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { hematome.sandbox.InvokeError } {
+    if o.record is .None { return (program.invoke(o.entry, o.args)?, .None) }
+    let (outcome, transcript) = program.invoke_recorded(o.entry, o.args)?
+    (move outcome, .Some(move transcript))
 }
 
 /// Why a module does not load. `hematome inspect` shows the imports.

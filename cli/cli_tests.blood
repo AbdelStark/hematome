@@ -164,7 +164,7 @@ test "a mistake on the command line is told, and nothing runs" {
                 (["--mount", "data=/"], 2, "the mount \"data\" is bound twice"), (["--mount", "other=/"], 2, "the mount \"other\" is not in the manifest"),
                 (["--mount", "other"], 2, "--mount needs NAME=VALUE"), (["--mount", "=/"], 2, "--mount needs NAME=VALUE"),
                 (["--secret-file", "key=DIR/key"], 2, "secret option 2 is bound twice"), (["--secret-env", "other=KEY"], 2, "secret option 2 is not in the manifest"),
-                (["--record", "x"], 2, "unknown option \"--record\""), (["second.wasm"], 2, "MODULE is there twice"),
+                (["--records", "x"], 2, "unknown option \"--records\""), (["second.wasm"], 2, "MODULE is there twice"),
             ] {
                 assert hematome(root, bound(more))? == Ran { exit, out: "", err: "hematome: $message\n" }
             }
@@ -178,7 +178,10 @@ test "a mistake on the command line is told, and nothing runs" {
                 (["run", "DIR/none", "--manifest", "DIR/m.json"], 1, "cannot read \"DIR/none\": No such file or directory"),
                 (["run", "DIR/m.json", "--manifest", "DIR/m.json"], 3, "the module is malformed at byte 0, code 2"),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/p.wasm"], 3, "the manifest is wrong at \"byte 0\": Syntax"),
-                (["inspect"], 2, "inspect takes one module"), (["inspect", "DIR/m.json"], 3, "the module is malformed at byte 0: BadMagic"),
+                (["inspect"], 2, "inspect takes one file"), (["inspect", "a", "--all"], 2, "unknown option \"--all\"")
+                (["inspect", "DIR/p.wasm", "--show-replies"], 2, "--show-replies is for a transcript")
+                (["replay", "DIR/p.wasm"], 2, "replay takes a module and a transcript"), (["replay", "DIR/p.wasm", "DIR/none"], 1, "cannot read \"DIR/none\": No such file or directory")
+                (["replay", "DIR/p.wasm", "DIR/m.json"], 3, "the transcript is malformed at byte 0: BadMagic"), (["inspect", "DIR/m.json"], 3, "the module is malformed at byte 0: BadMagic"),
             ] {
                 assert hematome(root, args)? == Ran { exit, out: "", err: "hematome: $message\n" }
             }

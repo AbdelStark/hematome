@@ -1,27 +1,31 @@
 namespace hematome.cli
 
-/// The run as `hematome.report/1`, which `report.schema.json` describes. It has no text from the module
-/// or the manifest.
-priv fn report(module: [u8], manifest: hematome.cap.Manifest, fuel: u64, o: hematome.sandbox.Outcome, denied: u64) -> str {
-    let ending = match o.ending {
+/// How a run ended, for a report and for a transcript.
+priv fn ending_json(e: hematome.sandbox.Ending) -> str {
+    match e {
         .Returned { values } => "{\"kind\":\"returned\",\"values\":[${std.text.join([value_json(v) for v in values], ",")}]}"
-        // Only a replay ends like this.
-        .Diverged { .. } => assert false
+        .Diverged { record, field } => "{\"kind\":\"diverged\",\"record\":${number(record)},\"field\":\"${variant("$field")}\"}"
         .Trapped { code, site } => {
             let place = "{\"func\":${site.func},\"op\":${site.op},\"byte_offset\":${site.byte_offset}}"
             "{\"kind\":\"trapped\",\"code\":${code.code()},\"name\":\"${variant("$code")}\",\"site\":$place}"
         }
     }
+}
+
+/// The run as `hematome.report/1`, which `report.schema.json` describes. It has no text from the module
+/// or the manifest. `transcript` is the hash of the file.
+priv fn report(f: Finished, transcript: Option<str>) -> str {
+    let o = f.outcome.clone()
     let parts: Vec<str> = [
         "\"schema\":\"hematome.report/1\""
-        "\"module_sha256\":\"${hash(module)}\""
-        "\"manifest_sha256\":\"${hash(manifest.canonical())}\""
-        "\"ending\":$ending"
+        "\"module_sha256\":\"${hash(f.module)}\""
+        "\"manifest_sha256\":\"${hash(f.manifest.canonical())}\""
+        "\"ending\":${ending_json(o.ending)}"
         "\"steps\":${number(o.steps)}"
-        "\"fuel\":{\"limit\":${number(fuel)},\"left\":${number(o.fuel_left)}}"
+        "\"fuel\":{\"limit\":${number(f.fuel)},\"left\":${number(o.fuel_left)}}"
         "\"memory\":{\"pages\":${o.memory_pages},\"sha256\":\"${std.text.to_hex(o.memory_sha256.to_vec())}\"}"
-        "\"host_calls\":{\"total\":${o.host_calls},\"allowed\":${o.host_calls - denied},\"denied\":$denied}"
-        "\"transcript_sha256\":null"
+        "\"host_calls\":{\"total\":${o.host_calls},\"allowed\":${o.host_calls - f.denied},\"denied\":${f.denied}}"
+        "\"transcript_sha256\":${if transcript is .Some(t) { "\"$t\"" } else { "null" }}"
     ]
     "{${std.text.join(parts, ",")}}"
 }
@@ -44,12 +48,11 @@ priv fn hash(bytes: [u8]) -> str { std.text.to_hex(std.crypto.sha256(bytes).to_v
 priv fn value_json(v: hematome.vm.Value) -> str {
     match v {
         .I32 { bits } => "{\"type\":\"i32\",\"value\":${bits.to_i32()}}"
-        .I64 { bits } => {
-            let n = bits.to_i64()
-            "{\"type\":\"i64\",\"value\":${if n < -MAX_EXACT.to_i64() || n > MAX_EXACT.to_i64() { "\"$n\"" } else { "$n" }}}"
-        }
+        .I64 { bits } => "{\"type\":\"i64\",\"value\":${signed(bits.to_i64())}}"
     }
 }
+
+priv fn signed(n: i64) -> str { if n < -MAX_EXACT.to_i64() || n > MAX_EXACT.to_i64() { "\"$n\"" } else { "$n" } }
 
 /// The largest integer that each JSON reader keeps, 2^53 - 1.
 priv const MAX_EXACT: u64 = 9007199254740991

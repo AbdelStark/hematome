@@ -52,7 +52,7 @@ An embedder writes a custom handler as a layer for a host-facing service such as
 hematome run MODULE --manifest FILE [--entry NAME] [--arg TYPE:VALUE]...
              [--fuel N] [--mount NAME=DIR]... [--secret-env NAME=VAR]... [--secret-file NAME=FILE]...
              [--live] [--record FILE] [--json]
-hematome inspect FILE [--json]
+hematome inspect FILE [--show-replies] [--json]
 hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
 ```
 
@@ -61,7 +61,8 @@ hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
 - `--mount` and `--secret-*` bind names from the manifest. A name in the manifest without a binding is an error, and so is a binding without a name. Both end with exit code 2, as does a name that is bound twice.
 - One line break at the end of a bearer token is removed, because editors add it. The key of a `sign` grant is used as it is.
 - `--fuel` can only lower the manifest's limit.
-- `--record` refuses to overwrite a file and creates it with mode `0600`.
+- `--record` refuses to overwrite a file and creates it with mode `0600`. It creates the file before the run, and removes it if nothing ran.
+- `replay` prints what `run` would print, and its report has the same fields. `transcript_sha256` is then the hash of the file that was replayed. A replay that ends in the trap of the recorded run has matched, so the exit code is 0.
 - `inspect` accepts a module or a transcript, recognized by its magic. For a module it prints imports, the grants they need, exports, and memory and table sizes. For a transcript it prints the header, the records and the ending. Replies are shown as length and SHA-256 unless `--show-replies` is given.
 - Text from files is escaped before printing, so a module cannot send terminal control sequences. It is printed as a JSON string of printable ASCII, and every other character is written as `\uXXXX`.
 - Messages about a secret name its place, such as `secret.grants[0]`, and not its name. [05-observability](../spec/05-observability.md#redaction-rules) requires that.
@@ -73,13 +74,27 @@ hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
 | 0 | The guest returned, or the replay matched |
 | 1 | Host error, for example an unreadable file |
 | 2 | Usage error |
-| 3 | Module or manifest rejected |
+| 3 | Module, manifest or transcript rejected |
 | 4 | Guest trap |
 | 5 | Capability trap: code 12 or 13 |
 | 6 | Replay diverged |
 | 101 | Internal defect: a Blood trap |
 
 Results go to standard output, one value per line, or as a report with `--json`. Everything else goes to standard error, also with `--json`.
+
+### Output of inspect
+
+`inspect --json` prints one object with the schema `hematome.inspect/1`. `kind` says what the file is. Integers and values have the form that they have in the [run report](../spec/05-observability.md#run-report).
+
+| `kind` | Fields |
+|---|---|
+| both | `schema`, `kind`, `bytes`, `sha256` |
+| `module` | `imports`, `exports`, `memories`, `tables`, `start` |
+| `transcript` | `module_sha256`, `manifest_sha256`, `cost_table`, `limits`, `entry`, `args`, `records`, `ending`, `steps`, `fuel_left`, `memory` |
+
+- An import has `module`, `name`, `kind`, `needs` and `problem`. `needs` is the section of the manifest that grants it. `problem` is the name of a [link code](../spec/03-data-model.md#link-codes), and one of the two is null. An export has `name` and `kind`. A function also has `type`, with `params` and `results`.
+- A record has `import`, `reason`, `fuel_before`, `request`, `result` and `reply`. `reason` is the number of the [reason code](../spec/03-data-model.md#verdicts). `request` and `reply` have `bytes` and `sha256`. The digest of a request that the scanner blocked is null.
+- With `--show-replies`, a reply also has `hex`, its contents. The text form then has them at the end of the line.
 
 ### Failure modes
 

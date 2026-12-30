@@ -158,7 +158,7 @@ test "each function passes its arguments on, and its reply goes to its buffer" {
         let ran = run("pathcontent", [(f, args.clone())], Plan {})?
         assert ran.stop == .Finished && ran.result == result && ran.log == [line.clone()] && ran.host_calls == 1
         let r = ran.records[0]
-        assert ran.records.len() == 1 && host_fn(TABLE[r.import.to_u64()].0) == .Some(f)
+        assert ran.records.len() == 1 && host_fn(TABLE[r.import.to_u64()].0) == .Some(f) && import_name(r.import) == TABLE[r.import.to_u64()].0
         assert r.reason == .Allowed && r.result == result.to_i64() && r.reply == std.bytes.of_str(written)
         let memory = std.bytes.of_str("pathcontent")
         memory.resize_u8(64, 0)
