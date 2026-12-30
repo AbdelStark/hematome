@@ -40,7 +40,7 @@ pub service Fuel {
 pub layer Fuel.Fixed(limit: u64): Fuel { .. }
 ```
 
-`invoke` calls `grant` once before instantiation and `settle` once at the end. `Fuel` remains the authority for the budget, and the register is its local accounting.
+`invoke` calls `grant` once before instantiation and `settle` once at the end. `Fuel` remains the authority for the budget, and the register is its local accounting. A run gets at most `Config.limits.fuel`, also if the service grants more.
 
 A prototype loop measured a stateful service call per iteration at 5 to 6 times the cost of a register, while the register was within noise of no metering ([08-performance-budget](../spec/08-performance-budget.md#evidence-available-today)). The observable behavior is the same, because nothing outside the machine can see intermediate values.
 

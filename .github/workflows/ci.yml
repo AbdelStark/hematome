@@ -107,7 +107,7 @@ jobs:
       - if: matrix.gate == 'check'
         run: blood check && blood lint
       - if: matrix.gate == 'unit'
-        run: blood test
+        run: blood test && blood run examples
 
   corpus:
     runs-on: ubuntu-24.04

@@ -40,6 +40,8 @@ pub struct Machine {
     priv fuel: u64
     priv steps: u64
     priv host_calls: u32
+    /// Whether a function was entered, or at least tried.
+    priv started: bool
     priv limits: Limits
 }
 
@@ -68,7 +70,7 @@ pub fn Machine.new(
         memory: move memory, table: Vec.filled(elements.to_u64(), EMPTY), globals: move globals
         slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
         frames: Vec.with_capacity(limits.max_call_depth.to_u64())
-        func: 0, op: 0, fuel: limits.fuel, steps: 0, host_calls: 0, limits
+        func: 0, op: 0, fuel: limits.fuel, steps: 0, host_calls: 0, started: false, limits
     }
 }
 
@@ -129,6 +131,20 @@ pub fn Machine.steps(m: Machine) -> u64 { m.steps }
 pub fn Machine.host_calls(m: Machine) -> u32 { m.host_calls }
 pub fn Machine.memory(m: Machine) -> view Memory { m.memory }
 pub fn Machine.globals(m: Machine) -> [u64] { m.globals }
+
+/// The place of an instruction: the function index, the position in the flat code of the function, and
+/// the position in the module file.
+@derive(Copy, Eq, Show)
+pub struct Site { pub func: u32, pub op: u32, pub byte_offset: u32 }
+
+/// After a trap, the instruction that did not complete. If a function could not be entered from outside,
+/// it is the first one of that function. All numbers are 0 if a segment did not fit. No instruction is
+/// at byte 0.
+pub fn Machine.site(m: Machine, code: hematome.wasm.Validated) -> Site {
+    if !m.started { return Site { func: 0, op: 0, byte_offset: 0 } }
+    Site { func: m.func, op: op_index(code, m.func, m.op), byte_offset: code.offsets()[m.op] }
+}
+
 /// Slots in use: the result after a return, and locals and operands of all frames after a trap.
 pub fn Machine.stack(m: Machine) -> [u64] { m.slots[0..m.top] }
 
@@ -153,6 +169,7 @@ priv fn Machine.invoke_with<T: Tracer>(
     for i in 0..args.len() { m.slots[i] = args[i] }
     m.top = args.len()
     m.func = func
+    m.started = true
     let f = code.funcs()[func - code.imported()]
     m.op = f.entry.to_u64()
     // The loop borrows the slots once instead of looking them up in the machine at each step.

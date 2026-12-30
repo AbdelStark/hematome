@@ -23,18 +23,26 @@ pub struct Config {
 
 pub enum LoadError { Decode { at: u64, code: u16 }, Invalid { func: u32, at: u64, code: u16 }, Link { import: u32, code: u16 }, Limit { which: u16 } }
 
+pub fn Config.new(move manifest: hematome.cap.Manifest) -> Config
+
 pub fn load(bytes: [u8], config: Config) -> Program fails { LoadError }
+
+pub enum InvokeError { UnknownEntry, ArgumentTypes }
 
 pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outcome
     needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel }
     fails { InvokeError }
+
+pub bundle Offline = { .. }
 ```
+
+`Config.new` takes the limits from the manifest, and a caller can change them afterwards. The codes in a `LoadError` are in [03-data-model](03-data-model.md). `UnknownEntry` also stands for an export that is no function or that the module only imports.
 
 The caller chooses behavior by providing layers. The same `invoke` runs live, in memory, recorded, faulted or replayed:
 
 | Purpose | Layers |
 |---|---|
-| Deny everything | `Net.DenyAll`, `Fs.DenyAll`, `Clock.DenyAll`, `Secret.DenyAll`, `Fuel.Fixed` |
+| Deny everything | `Offline`, which has `Net.DenyAll`, `Fs.DenyAll`, `Clock.DenyAll` and `Secret.DenyAll`, and `Fuel.Fixed` |
 | Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Policed` over `ClockSource.Virtual` |
 | Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore`, `Clock.Policed` over `host.WallClock` |
 | Record | Any of the above, wrapped by the `Recorded` layers |

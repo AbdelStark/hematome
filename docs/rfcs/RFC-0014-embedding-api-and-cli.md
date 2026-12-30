@@ -31,17 +31,16 @@ PRD section 4 lists "`hematome run`, `hematome inspect`, and `hematome replay` c
 Signatures are in [02-public-api](../spec/02-public-api.md#embedding-api). Typical use:
 
 ```blood
+let config = hematome.sandbox.Config.new(manifest)
 let program = hematome.sandbox.load(bytes, config)?
-let outcome = provide {
-    hematome.taint.Vault.Empty, hematome.taint.Audit.Discard,
-    hematome.cap.NetTransport.Mock(move fixtures), hematome.cap.Net.Policed(config.manifest),
-    hematome.cap.Fs.DenyAll, hematome.cap.Secret.DenyAll,
-    hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(config.manifest),
-    hematome.cap.Fuel.Fixed(config.limits.fuel)
-} {
-    program.invoke("run", [.I32 { bits: 7 }])?
+provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) } {
+    let outcome = provide { hematome.cap.NetTransport.Mock(move fixtures), hematome.cap.Net.Policed(config.manifest) } {
+        program.invoke("run", [.I32 { bits: 7 }])?
+    }
 }
 ```
+
+`Offline` denies every host call. The layers for what the manifest grants go in an inner block, because a `provide` cannot replace a member of a bundle beside it. [`examples/embed.blood`](../../examples/embed.blood) is a whole program, and CI runs it.
 
 `load` validates and links, so an embedder can check a plugin at install time and run it later. `Program` is immutable and reusable.
 
@@ -97,7 +96,7 @@ Results go to standard output, one value per line, or as a report with `--json`.
 
 ## Drawbacks
 
-- The number of layers to provide makes the smallest example long. A composite layer `hematome.sandbox.Offline` groups the denying ones.
+- The number of layers to provide makes the smallest example long. The bundle `hematome.sandbox.Offline` groups the denying ones.
 - Fresh instances per call make many small calls costly.
 
 ## Migration / Rollout

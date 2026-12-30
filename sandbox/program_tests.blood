@@ -1,0 +1,175 @@
+namespace hematome.sandbox
+
+/// A module with a page of memory, which is exported as `memory`. A function has a name, a type and its
+/// code without the end. Type 0 has no result, type 1 an i32, and type 2 an i64. Type 3 takes an i32 and an
+/// i64, and gives an i64. `more` are sections with their numbers.
+priv fn guest(functions: [(str, u8, [u8])], more: [(u8, Vec<u8>)]) -> Vec<u8> {
+    let count = functions.len().to_u8()
+    let imported = if more.any({ s => s.0 == 2 }) { 1u8 } else { 0 }
+    let (funcs, bodies): (Vec<u8>, Vec<u8>) = ([count], [count])
+    let exports: Vec<u8> = [count + 1 + imported, 6]
+    exports.push_bytes(std.bytes.of_str("memory"))
+    exports.push_bytes([2, 0])
+    if imported == 1 { exports.push_bytes([1, 0x69, 0, 0]) }
+    for i in 0..functions.len() {
+        let (name, type, code) = functions[i]
+        funcs.push(type)
+        exports.push(name.len().to_u8())
+        exports.push_bytes(std.bytes.of_str(name))
+        exports.push_bytes([0, imported + i.to_u8()])
+        bodies.push_bytes([code.len().to_u8() + 2, 0])
+        bodies.push_bytes(code)
+        bodies.push(0x0B)
+    }
+    let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    section(mut m, 1, [4, 0x60, 0, 0, 0x60, 0, 1, 0x7F, 0x60, 0, 1, 0x7E, 0x60, 2, 0x7F, 0x7E, 1, 0x7E])
+    let own = [(3u8, funcs), (5, [1u8, 1, 1, 2].to_vec()), (7, exports), (10, bodies)]
+    for id in 2..=11u8 {
+        for (at, contents) in more { if at == id { section(mut m, id, contents) } }
+        for (at, contents) in own { if at == id { section(mut m, id, contents) } }
+    }
+    move m
+}
+
+/// The section that imports `hematome_v1.clock_now`.
+priv fn clock_import() -> Vec<u8> {
+    let out: Vec<u8> = [1, 11]
+    out.push_bytes(std.bytes.of_str("hematome_v1"))
+    out.push(9)
+    out.push_bytes(std.bytes.of_str("clock_now"))
+    out.push_bytes([0, 2])
+    move out
+}
+
+/// Adds 1 to the number at address 0.
+priv const BUMP: [u8; 13] = [0x41, 0, 0x41, 0, 0x28, 2, 0, 0x41, 1, 0x6A, 0x36, 2, 0]
+/// Loads the number at address 0.
+priv const LOAD: [u8; 5] = [0x41, 0, 0x28, 2, 0]
+
+priv fn config(fuel: u64) -> Config fails { hematome.cap.ManifestError } {
+    let c = Config.new(granting(",'clock':{}")?)
+    c.limits.fuel = fuel
+    move c
+}
+
+priv fn run_offline(module: [u8], entry: str, args: [hematome.vm.Value]) -> Outcome fails { LoadError, InvokeError, hematome.cap.ManifestError } {
+    let p = load(module, config(1000)?)?
+    provide { Offline, hematome.cap.Fuel.Fixed(1000) } { p.invoke(entry, args)? }
+}
+
+/// Why a module does not load.
+priv fn refusal_of(module: [u8], c: Config) -> Option<LoadError> { (try load(module, c)).err() }
+
+/// The hash of a page that starts with `start`.
+priv fn page(start: [u8]) -> [u8; 32] {
+    let bytes = Vec.zeroed_u8(65536)
+    bytes.copy_from_slice(0, start, 0, start.len())
+    std.crypto.sha256(bytes)
+}
+
+test "each call has an instance of its own" {
+    let code = BUMP.to_vec()
+    code.push_bytes(LOAD)
+    let p = load(guest([("bump", 1, code)], []), config(1000)?)?
+    provide { Offline, hematome.cap.Fuel.Fixed(1000) } {
+        let first = p.invoke("bump", [])?
+        assert first.ending == .Returned { values: [.I32 { bits: 1 }] } && first.memory_sha256 == page([1]) && first.memory_pages == 1
+        assert first.fuel_left == 991 && first.steps == 8 && first.host_calls == 0
+        assert p.invoke("bump", [])? == first
+    }
+}
+
+test "arguments and results have their types" {
+    let m = guest([("second", 3, [0x20, 1]), ("minus", 1, [0x41, 0x7F]), ("nothing", 0, [1])], [])
+    assert run_offline(m, "second", [.I32 { bits: 7 }, .I64 { bits: 0x8000000000000001 }])?.ending == .Returned { values: [.I64 { bits: 0x8000000000000001 }] }
+    assert run_offline(m, "minus", [])?.ending == .Returned { values: [.I32 { bits: 0xFFFFFFFF }] }
+    assert run_offline(m, "nothing", [])?.ending == .Returned { values: [] }
+}
+
+test "a call that the module cannot take is an error of the caller" {
+    let m = guest([("second", 3, [0x20, 1])], [(2, clock_import())])
+    // `memory` is no function, and `i` is the import.
+    let p = load(m, config(1000)?)?
+    provide { Offline, hematome.cap.Fuel.Fixed(1000) } {
+        for entry in ["", "Second", "memory", "i"] { assert (try p.invoke(entry, [])) == .Err(.UnknownEntry) }
+        // Without an import, the index of the memory is the one of a function.
+        assert (try load(guest([("f", 0, [1])], []), config(1000)?)?.invoke("memory", [])) == .Err(.UnknownEntry)
+        let (one, two) = (hematome.vm.Value.I32 { bits: 1 }, hematome.vm.Value.I64 { bits: 2 })
+        let lists: Vec<Vec<hematome.vm.Value>> = [[], [one], [two, one], [one, one], [one, two, two]]
+        for args in lists { assert (try p.invoke("second", args)) == .Err(.ArgumentTypes) }
+    }
+}
+
+test "a trap has its place in the module" {
+    // The code of the function is at the end of the module.
+    let m = guest([("other", 0, [1]), ("trap", 0, [1, 1, 0])], [])
+    let o = run_offline(m, "trap", [])?
+    assert o.ending == .Trapped { code: .Unreachable, site: hematome.vm.Site { func: 1, op: 2, byte_offset: m.len().to_u32() - 2 } }
+    assert o.steps == 2 && o.fuel_left == 997
+}
+
+test "the start function runs first, and its trap ends the run" {
+    let good = guest([("start", 0, BUMP), ("load", 1, LOAD)], [(8, [0])])
+    let o = run_offline(good, "load", [])?
+    assert o.ending == .Returned { values: [.I32 { bits: 1 }] } && o.steps == 8 && o.fuel_left == 990
+    let bad = guest([("load", 1, LOAD), ("start", 0, [0])], [(8, [1])])
+    assert run_offline(bad, "load", [])?.ending == .Trapped { code: .Unreachable, site: hematome.vm.Site { func: 1, op: 0, byte_offset: bad.len().to_u32() - 2 } }
+}
+
+test "a segment that does not fit ends the run before any instruction" {
+    // One byte at 65536.
+    let m = guest([("start", 0, BUMP)], [(8, [0]), (11, [1, 0, 0x41, 0x80, 0x80, 4, 0x0B, 1, 9])])
+    let o = run_offline(m, "start", [])?
+    assert o.ending == .Trapped { code: .MemoryOutOfBounds, site: hematome.vm.Site { func: 0, op: 0, byte_offset: 0 } }
+    assert o.steps == 0 && o.fuel_left == 1000 && o.memory_sha256 == page([])
+}
+
+/// Grants `fuel`, and keeps the report.
+priv layer Fuel.Kept(fuel: u64, report: view std.sync.Mutex<Option<hematome.cap.FuelReport>>): hematome.cap.Fuel {
+    fn grant() -> u64 { fuel }
+    fn settle(r: hematome.cap.FuelReport) { report.with { mut kept => kept = .Some(r) } }
+}
+
+test "the fuel is the lower one of the grant and the limit" {
+    let m = guest([("nops", 0, [1, 1, 1, 1])], [])
+    for (grant, limit, fuel) in [(3u64, 1000u64, 3u64), (1000, 3, 3), (0, 1000, 0), (5, 5, 5)] {
+        let p = load(m, config(limit)?)?
+        let report: std.sync.Mutex<Option<hematome.cap.FuelReport>> = std.sync.Mutex.new(.None)
+        let result = provide { Offline, Fuel.Kept(grant, report) } { try p.invoke("nops", []) }
+        let kept = std.sync.Mutex.into_inner(move report)
+        let o = result?
+        // Four instructions, and the return, which is paid for and is no completed step.
+        let steps = std.num.min(fuel, 4)
+        assert (o.ending is .Returned { .. }) == (fuel == 5) && o.steps == steps && o.fuel_left == 0
+        assert kept == .Some(hematome.cap.FuelReport { limit: fuel, left: 0, steps })
+    }
+}
+
+test "a host call that is denied ends the run at the call" {
+    let m = guest([("ask", 2, [1, 0x10, 0])], [(2, clock_import())])
+    let o = run_offline(m, "ask", [])?
+    assert o.ending == .Trapped { code: .CapabilityDenied, site: hematome.vm.Site { func: 1, op: 1, byte_offset: m.len().to_u32() - 3 } } && o.host_calls == 1
+    let manifest = granting(",'on_denied':'errno','clock':{}")?
+    let p = load(m, Config.new(move manifest))?
+    provide { Offline, hematome.cap.Fuel.Fixed(1000) } { assert p.invoke("ask", [])?.ending == .Returned { values: [.I64 { bits: 0xFFFFFFFFFFFFFFFF }] } }
+}
+
+test "a module that cannot run does not load" {
+    let good = guest([("start", 0, BUMP)], [(8, [0])])
+    assert refusal_of(good[..7], config(1)?) is .Some(.Decode { code: 1, .. })
+    let mistyped = guest([("f", 1, [1])], [])
+    assert refusal_of(mistyped, config(1)?) == .Some(.Invalid { func: 0, at: mistyped.len() - 1, code: hematome.wasm.InvalidCode.TypeMismatch.code() })
+    // The start function would write to memory. There is no instance yet that has one.
+    let ungranted = guest([("start", 0, BUMP)], [(2, clock_import()), (8, [1])])
+    assert refusal_of(ungranted, Config.new(granting("")?)) == .Some(.Link { import: 0, code: 4 })
+    let small = config(1)?
+    small.limits.max_memory_pages = 0
+    assert refusal_of(good, small) == .Some(.Limit { which: LIMIT_MEMORY_PAGES })
+    small.limits.max_memory_pages = 1
+    assert refusal_of(good, small) is .None
+}
+
+test "a config has the limits of its manifest" {
+    let m = granting(",'limits':{'fuel':1,'max_memory_pages':2,'max_call_depth':3,'max_value_slots':4,'max_host_calls':5,'max_transcript_bytes':6}")?
+    assert Config.new(move m).limits == hematome.vm.Limits { fuel: 1, max_memory_pages: 2, max_call_depth: 3, max_value_slots: 4, max_host_calls: 5, max_transcript_bytes: 6 }
+}

@@ -2,7 +2,7 @@ Workspace {
     members: [
         "wasm", "vm", "taint", "cap", "trace", "sandbox"
         "host", "cli", "web", "bridge"
-        "escapes", "parity", "bench"
+        "escapes", "parity", "bench", "examples"
     ]
     // What the first-party `http` package brings with it, for `host` and `cli`.
     grants: [

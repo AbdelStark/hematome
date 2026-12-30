@@ -22,6 +22,8 @@ priv fn Memory.check(m: Memory, base: u32, offset: u32, width: u32) -> Option<u6
     if at + width.to_u64() <= m.bytes.len() { .Some(at) } else { .None }
 }
 
+pub fn Memory.sha256(m: Memory) -> [u8; 32] { std.crypto.sha256(m.bytes) }
+
 /// The bytes that a host call reads.
 pub fn Memory.slice(m: Memory, addr: u32, len: u32) -> Option<[u8]> {
     match m.check(addr, 0, len) {

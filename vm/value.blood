@@ -1,0 +1,20 @@
+namespace hematome.vm
+
+/// An argument or a result of a guest function. The bits of a negative number are its two's complement.
+@derive(Copy, Eq, Show)
+pub enum Value { I32 { bits: u32 }, I64 { bits: u64 } }
+
+pub fn Value.type(v: Value) -> hematome.wasm.ValType {
+    match v {
+        .I32 { bits: _ } => .I32
+        .I64 { bits: _ } => .I64
+    }
+}
+
+/// The value as the interpreter stores it. An `i32` is zero-extended.
+pub fn Value.slot(v: Value) -> u64 {
+    match v {
+        .I32 { bits } => bits.to_u64()
+        .I64 { bits } => bits
+    }
+}
