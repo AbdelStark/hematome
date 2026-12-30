@@ -6,7 +6,7 @@ open Hematome
 
 def usage := "usage: hematome-spec check MODULE...
        hematome-spec run   MODULE [--entry NAME] [--arg TYPE:VALUE]... [--fuel N] [--host SCRIPT]
-       hematome-spec trace MODULE [the same options] -o FILE"
+       hematome-spec trace MODULE [the same options] [--state-hashes] -o FILE"
 
 structure Options where
   entry  : String := "run"
@@ -14,6 +14,7 @@ structure Options where
   fuel   : Nat := 100000000
   host   : Option String := none
   output : Option String := none
+  hashes : Bool := false
 
 /-- `i32:7` or `i64:-1`. Signed and unsigned values are accepted. -/
 def parseArg (s : String) : Option (ValType × UInt64) := do
@@ -32,6 +33,7 @@ def parseOptions (o : Options) : List String → Option Options
     guard (fuel < 2 ^ 64)
     parseOptions { o with fuel } rest
   | "--host" :: file :: rest => parseOptions { o with host := some file } rest
+  | "--state-hashes" :: rest => parseOptions { o with hashes := true } rest
   | "-o" :: file :: rest => parseOptions { o with output := some file } rest
   | _ => none
 
@@ -68,7 +70,7 @@ def invoke (file : String) (o : Options) (emit : ByteArray → IO Unit) : IO UIn
   let some (func, type) := v.entry o.entry | misused s!"the module defines no function {repr o.entry}"
   unless type.params = (o.args.map (·.1)).toList do
     return ← misused s!"the arguments do not match the type of {repr o.entry}"
-  let (r, steps) ← Trace.execute emit bytes cfg script.env program func (o.args.map (·.2)) o.fuel
+  let (r, steps) ← Trace.execute emit bytes cfg script.env program func (o.args.map (·.2)) o.fuel o.hashes
   let (ending, s) := match r with
     | .done s | .next s => (0, s)
     | .trap t s => (t.code, s)
@@ -85,7 +87,7 @@ def main : List String → IO UInt32
       if valid.isNone then code := 3
     return code
   | "run" :: file :: rest => match parseOptions {} rest with
-    | some o@{ output := none, .. } => invoke file o fun _ => pure ()
+    | some o@{ output := none, hashes := false, .. } => invoke file o fun _ => pure ()
     | _ => misused usage
   | "trace" :: file :: rest => match parseOptions {} rest with
     | some o@{ output := some output, .. } => do

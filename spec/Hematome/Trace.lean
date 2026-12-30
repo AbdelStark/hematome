@@ -92,24 +92,36 @@ def final (ending : Nat) (s : State) : ByteArray :=
     |> le 2 ending |> le 2 0 |> le 4 s.slots.size |> le 8 s.fuel |> le 8 result.toNat
     |> le 8 s.mem.pages |> (· ++ (sha256 s.mem.bytes).extract 0 16)
 
+/-- Steps between two state records. -/
+def stateInterval : Nat := 4096
+
+/-- Hashes of the memory and of the slots in use, after `n` steps. -/
+def stateRecord (n : Nat) (s : State) : ByteArray :=
+  let slots := s.slots.foldl (fun out v => le 8 v.toNat out) .empty
+  ByteArray.emptyWithCapacity 64 |> le 8 0xFFFFFFFFFFFFFFFE |> le 8 n
+    |> (· ++ (sha256 s.mem.bytes).extract 0 24) |> (· ++ (sha256 slots).extract 0 24)
+
 variable {m : Type → Type} [Monad m]
 
-/-- Like `run`, but passes a record to `emit` for every successful step. The state counts steps. -/
-def steps (emit : ByteArray → m Unit) (cfg : Config) (env : Env) (s : State) : StateT Nat m Result := do
+/-- Like `run`, but passes a record to `emit` for every successful step, and with `hashes` also the
+state records. The state counts steps. -/
+def steps (emit : ByteArray → m Unit) (hashes : Bool) (cfg : Config) (env : Env) (s : State) :
+    StateT Nat m Result := do
   match _h : step cfg env s with
   | .next t =>
     let n ← getModify (· + 1)
     if let some i := cfg.fetch s then emit (record cfg env n s t i)
-    steps emit cfg env t
+    if hashes && (n + 1) % stateInterval = 0 then emit (stateRecord (n + 1) t)
+    steps emit hashes cfg env t
   | r => return r
 termination_by s.fuel
 decreasing_by exact step_fuel_lt _h
 
 /-- Like `execute`, but passes the trace to `emit`. Also returns the number of steps. -/
 def execute (emit : ByteArray → m Unit) (module : ByteArray) (cfg : Config) (env : Env) (p : Program)
-    (func : Nat) (args : Array UInt64) (fuel : Nat) : m (Result × Nat) := do
+    (func : Nat) (args : Array UInt64) (fuel : Nat) (hashes : Bool := false) : m (Result × Nat) := do
   emit (header module)
-  let (r, n) ← (executeWith (steps emit cfg env) cfg p func args fuel).run 0
+  let (r, n) ← (executeWith (steps emit hashes cfg env) cfg p func args fuel).run 0
   match r with
   | .done s | .next s => emit (final 0 s)
   | .trap t s => emit (final t.code s)

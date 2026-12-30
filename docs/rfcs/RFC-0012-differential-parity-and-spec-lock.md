@@ -53,9 +53,20 @@ Fields that the table leaves open:
 
 Neither the trapping instruction nor the final `return` emits a step record. The steps of a start function come first, and numbering continues. The file ends with a 64-byte final record: step number `0xFFFFFFFFFFFFFFFF`, function and op index of the ending, ending code as `u16`, `u16` zero, slot height, fuel, the first result or 0, page count as `u64`, and the first 16 bytes of the SHA-256 of memory.
 
-**Why this is complete.** The initial state is a function of the module and arguments. Each flat-code instruction pushes at most one value, writes at most one local, global or memory range, and moves control to a position visible in the next record. A push is visible in the top slot. Values that a branch keeps are at most one and are visible in the same way. Values below the top were pushed by earlier recorded steps. So if two traces are equal up to step n and both implementations follow their own records, their states are equal at n, by induction. The memory hash in the final record catches the remaining case: an implementation that changes state without recording it. In fuzz mode, both sides also hash the memory and the slots every 4,096 steps and compare.
+**Why this is complete.** The initial state is a function of the module and arguments. Each flat-code instruction pushes at most one value, writes at most one local, global or memory range, and moves control to a position visible in the next record. A push is visible in the top slot. Values that a branch keeps are at most one and are visible in the same way. Values below the top were pushed by earlier recorded steps. So if two traces are equal up to step n and both implementations follow their own records, their states are equal at n, by induction. The memory hash in the final record catches the remaining case: an implementation that changes state without recording it. In fuzz mode, both sides also write state records, which bound how long such a change can stay unseen.
 
 The function and op index in the final record are those of the instruction that returned or trapped. If a segment does not fit, no instruction ran and both are 0. The ending is 0 for a return.
+
+**State records.** A trace can be written with state hashes. A 64-byte state record then follows every step record whose step number plus one is a multiple of 4,096:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | u64 | `0xFFFFFFFFFFFFFFFE` |
+| 8 | u64 | Completed steps |
+| 16 | 24 bytes | First 24 bytes of the SHA-256 of memory |
+| 40 | 24 bytes | First 24 bytes of the SHA-256 of the slots in use, from the bottom, each as u64 |
+
+Fuzz runs use state hashes, and golden vectors do not. Without them, the trace is the same except that the state records are missing.
 
 ### Host scripts
 
