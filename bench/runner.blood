@@ -27,7 +27,7 @@ needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
 priv fn version(text: str, name: str) -> str fails { Problem } {
     let at = text.find(name) ?? fail Problem { why: "no version after \"$name\"" }
     let rest = text[at + name.len..].clone()
-    let end = rest.find(" ") ?? rest.len
+    let end = std.num.min(rest.find(" ") ?? rest.len, rest.find("\n") ?? rest.len)
     "${rest[..end].trim()}"
 }
 

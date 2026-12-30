@@ -17,6 +17,7 @@ const FIGURES = [
   ['metering_overhead', 'Extra time for counting fuel', '%', 1],
   ['memory_per_instance', 'Memory of the host for each instance', 'KiB', 1024],
   ['transcript_per_1000_calls', 'Transcript of 1,000 host calls', 'KiB', 1024],
+  ['module_gzip', 'Size of hematome.wasm after gzip', 'KiB', 1024],
 ]
 const GUESTS = { fib: 'Recursive calls', sieve: 'Loads and stores', loop: 'Integer loop' }
 const TARGETS = { native: 'Native build', wasm32: 'WebAssembly build, in Node.js' }
@@ -36,13 +37,14 @@ function figure(report, most) {
     return `<div><dt>${name}</dt><dd><b>${median} ${unit}</b> ${r.samples === 1 ? 'the same in each run' : `quartiles ${q1} to ${q3}`}</dd></div>`
   }))
   const { cpu, cores } = report.runner
+  const { blood, clang, node } = report.toolchain
   return `<h3>${TARGETS[report.target]}</h3>
 ${rows.length ? `<div class="table" tabindex="0" role="region" aria-label="Speed, ${TARGETS[report.target]}"><table class="speed">
 <caption>Million guest instructions in a second. The bar is the median, and the line spans the quartiles.</caption>
 <thead><tr><th scope="col">Guest</th><td class="plot"></td><th scope="col">Median</th><th scope="col">Quartiles</th></tr></thead>
 <tbody>${rows.join('\n')}</tbody></table></div>` : ''}
 ${others.length ? `<dl class="costs">${others.join('\n')}</dl>` : ''}
-<p class="quiet small">${escape(cpu)}, ${cores} cores, runner class ${escape(report.runner.class)}, on ${report.created.slice(0, 10)}, commit ${report.commit.slice(0, 7)}, Blood ${escape(report.toolchain.blood)}, Clang ${escape(report.toolchain.clang)}.</p>`
+<p class="quiet small">${escape(cpu)}, ${cores} cores, runner class ${escape(report.runner.class)}, on ${report.created.slice(0, 10)}, commit ${report.commit.slice(0, 7)}, Blood ${blood}, Clang ${escape(clang)}${node ? `, Node.js ${node}` : ''}.</p>`
 }
 
 /// The figures of all reports. All bars have the same scale. A malformed report is an error, and without

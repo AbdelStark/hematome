@@ -26,8 +26,9 @@ priv struct Loaded { module: Vec<u8>, program: hematome.sandbox.Program, config:
 priv fn load(w: Workload) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
     let bytes = std.sys.Fs.read("$DIR/manifest.json")?
     let manifest = hematome.cap.Manifest.parse(bytes) catch { e => fail Problem { why: "manifest.json: $e" } }
+    // The transcript has the manifest, so the limit belongs there, as in the WebAssembly harness.
+    manifest.limits.fuel = w.fuel
     let config = hematome.sandbox.Config.new(move manifest)
-    config.limits.fuel = w.fuel
     let module = std.sys.Fs.read("$DIR/${w.id}.wasm")?
     Loaded { program: program(w, module, config)?, module: move module, config: move config }
 }

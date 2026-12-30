@@ -11,15 +11,18 @@ const report = (change = {}, inResult = {}) => ({
 })
 const without = (object, name) => Object.fromEntries(Object.entries(object).filter(([n]) => n !== name))
 
-test('a report matches the schema', () => assert.deepEqual(problems(report()), []))
+test('a report matches the schema', () => {
+  assert.deepEqual(problems(report()), [])
+  assert.deepEqual(problems(report({ target: 'wasm32', toolchain: { ...report().toolchain, node: '24.0.0' } }, { id: 'hematome.wasm', metric: 'module_gzip', fuel: 0 })), [])
+})
 
 test('malformed reports do not match', () => {
   const bad = [
     null, [], {}, ...Object.keys(report()).map((name) => without(report(), name)), report({ more: 1 }),
     report({ schema: 'hematome.bench/2' }), report({ commit: 'main' }), report({ created: 'today' }), report({ target: 'arm64' }), report({ results: [] }),
-    report({ runner: { ...report().runner, cores: 0 } }), report({ runner: { ...report().runner, host: 'x' } }), report({ toolchain: { blood: '0.0.27' } }),
+    report({ runner: { ...report().runner, cores: 0 } }), report({ runner: { ...report().runner, host: 'x' } }), report({ toolchain: { blood: '0.0.27' } }), report({ toolchain: { blood: '0.0.27', clang: '18.1.3\nTarget:' } }), report({ toolchain: { ...report().toolchain, node: 'v24' } }),
     ...Object.keys(result).map((name) => report({ results: [without(result, name)] })),
-    ...[{ id: 'other' }, { metric: 'speed' }, { unit: 'mph' }, { samples: 0 }, { samples: 1.5 }, { warmup: -1 }, { fuel: '100' }, { median: null }, { median: '1' },
+    ...[{ id: 'other' }, { metric: 'speed' }, { unit: 'mph' }, { samples: 0 }, { samples: 1.5 }, { warmup: -1 }, { fuel: '100' }, { fuel: -1 }, { median: null }, { median: '1' },
       { median: 9 }, { q1: 1.75 }, { note: 'x' }].map((change) => report({}, change)),
   ]
   for (const r of bad) assert.notEqual(problems(r).length, 0, JSON.stringify(r))
