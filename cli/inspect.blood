@@ -1,0 +1,46 @@
+namespace hematome.cli
+
+/// Prints what a module imports, which grants it needs for that, and what it exports.
+priv fn inspect(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let bytes = read_file(path)?
+    let code = try { hematome.wasm.validate(hematome.wasm.decode(bytes)?)? } catch {
+        hematome.wasm.DecodeError { at, code } => fail Failure { exit: 3, message: "the module is malformed at byte $at: ${variant("$code")}" }
+        hematome.wasm.ValidationError { at, code, .. } => fail Failure { exit: 3, message: "the module is invalid at byte $at: ${variant("$code")}" }
+    }
+    let m = code.module()
+    print("module ${bytes.len()} bytes, SHA-256 ${std.text.to_hex(std.crypto.sha256(bytes).to_vec())}")?
+    for i in m.imports {
+        let need = match hematome.sandbox.host_function(i, m.types) {
+            .Ok(f) => "needs ${f.grant()}"
+            .Err(e) => "cannot link: ${variant("$e")}"
+        }
+        print("import ${shown(i.module)} ${shown(i.field)} ${kind_of(i, m)}, $need")?
+    }
+    for e in m.exports {
+        let what = match e.kind {
+            .Func => "function ${signature_of(m.types[code.signatures()[e.index]])}"
+            .Table => "table"
+            .Memory => "memory"
+            .Global => "global"
+        }
+        print("export ${shown(e.name)} $what")?
+    }
+    for b in m.memories { print("memory ${range_of(b)} pages")? }
+    for b in m.tables { print("table ${range_of(b)} elements")? }
+    if m.start is .Some(f) { print("start function $f")? }
+}
+
+priv fn kind_of(i: hematome.wasm.Import, m: hematome.wasm.Module) -> str {
+    match i.kind {
+        .Func { type } => "function ${signature_of(m.types[type])}"
+        .Table { .. } => "table"
+        .Memory { .. } => "memory"
+        .Global { .. } => "global"
+    }
+}
+
+priv fn signature_of(f: hematome.wasm.FuncType) -> str { "(${types_of(f.params)}) -> (${types_of(f.results)})" }
+
+priv fn types_of(types: [hematome.wasm.ValType]) -> str { std.text.join([if t == .I32 { "i32" } else { "i64" } for t in types], ", ") }
+
+priv fn range_of(b: hematome.wasm.Bounds) -> str { if b.max is .Some(max) { "${b.min} to $max" } else { "${b.min} or more" } }

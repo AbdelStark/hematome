@@ -1,2 +1,30 @@
 /// The hematome command. See RFC-0014.
 namespace hematome.cli
+
+pub fn main() -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
+} { command(std.os.args()) }
+
+/// Runs the command and returns its exit code.
+priv fn command(args: [str]) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
+} {
+    try {
+        match parse_command(args)? {
+            .Run { options } => run(options)?
+            .Inspect { module } => {
+                inspect(module)?
+                0
+            }
+            .Help => {
+                print(USAGE)?
+                0
+            }
+        }
+    } catch {
+        Failure { exit, message } => {
+            std.sys.Stdio.eprintln("hematome: $message")
+            exit
+        }
+    }
+}

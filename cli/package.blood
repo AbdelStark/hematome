@@ -1,8 +1,14 @@
 Package {
     name: "hematome.cli"
+    entry: "hematome.cli.main"
     deps: [
+        Dep { name: "hematome.wasm" }
+        Dep { name: "hematome.vm" }
+        Dep { name: "hematome.taint" }
+        Dep { name: "hematome.cap" }
         Dep { name: "hematome.sandbox" }
         Dep { name: "hematome.host", caps: [.Fs, .Net, .Clock, .Random, .Process, .Scheduler], allow_ffi: true }
     ]
-    caps: [.Fs, .Net, .Clock, .Random, .Stdio, .Process, .Scheduler]
+    caps: [.Fs, .Net, .Clock, .Random, .Stdio, .Env, .Process, .Scheduler]
+    ffi: Ffi {}
 }

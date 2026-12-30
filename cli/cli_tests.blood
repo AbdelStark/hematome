@@ -1,0 +1,284 @@
+namespace hematome.cli
+
+priv fn section(mut out: Vec<u8>, id: u8, contents: [u8]) {
+    out.push(id)
+    // Two bytes are enough for each length here.
+    out.push_bytes([(contents.len() & 0x7F).to_u8() | 0x80, (contents.len() >> 7).to_u8()])
+    out.push_bytes(contents)
+}
+
+/// A request for `url` without a secret, headers or a body, in the encoding of RFC-0005.
+priv fn get(url: str) -> Vec<u8> {
+    let out: Vec<u8> = [1, 0xFF, 0xFF, 0xFF, 0xFF]
+    out.push_u32_le(url.len.to_u32())
+    out.push_str(url)
+    out.push_bytes([0, 0, 0, 0, 0, 0])
+    move out
+}
+
+/// A guest with these exports. Their results are i64, and `add` adds its i32 and its i64 to that.
+///
+/// - `run` returns the time, and `loop` never returns.
+/// - `read` reads `/d/f`, and `sign` signs its path with the secret `key`. Both return the length.
+/// - `send` sends a request for `url`.
+priv fn plugin(url: str) -> Vec<u8> {
+    let request = get(url)
+    let imports: Vec<u8> = [5]
+    for (name, type) in [("clock_now", 0u8), ("fs_read", 1), ("secret_open", 2), ("secret_sign", 3), ("net_send", 4)] {
+        for text in ["hematome_v1", name.clone()] {
+            imports.push(text.len.to_u8())
+            imports.push_str(text)
+        }
+        imports.push_bytes([0, type])
+    }
+    let exports: Vec<u8> = [6]
+    let names = ["run", "read", "sign", "send", "add", "loop"]
+    for i in 0..names.len() {
+        exports.push(names[i].len.to_u8())
+        exports.push_str(names[i])
+        exports.push_bytes([0, 5 + i.to_u8()])
+    }
+    let bodies: Vec<u8> = [6]
+    let codes: Vec<Vec<u8>> = [
+        [0, 0x10, 0, 0x0B]
+        [0, 0x41, 0, 0x41, 4, 0x42, 0, 0x41, 0x80, 2, 0x41, 32, 0x10, 1, 0x0B]
+        [0, 0x41, 4, 0x41, 3, 0x10, 2, 0xA7, 0x41, 0, 0x41, 4, 0x41, 0x80, 2, 0x41, 32, 0x10, 3, 0x0B]
+        [0, 0x41, 16, 0x41, request.len().to_u8(), 0x41, 0x80, 2, 0x41, 0xC0, 0, 0x10, 4, 0x0B]
+        [0, 0x20, 0, 0xAC, 0x20, 1, 0x7C, 0x0B]
+        [0, 0x03, 0x40, 0x0C, 0, 0x0B, 0x42, 0, 0x0B]
+    ]
+    for code in codes {
+        bodies.push(code.len().to_u8())
+        bodies.push_bytes(code)
+    }
+    let data = std.bytes.of_str("/d/fkey")
+    data.resize_u8(16, 0)
+    data.push_bytes(request)
+    let segment: Vec<u8> = [1, 0, 0x41, 0, 0x0B, data.len().to_u8()]
+    segment.push_bytes(data)
+    let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    section(mut m, 1, [
+        6, 0x60, 0, 1, 0x7E, 0x60, 5, 0x7F, 0x7F, 0x7E, 0x7F, 0x7F, 1, 0x7E, 0x60, 2, 0x7F, 0x7F, 1, 0x7E, 0x60, 5, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7E
+        0x60, 4, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7E, 0x60, 2, 0x7F, 0x7E, 1, 0x7E
+    ])
+    section(mut m, 2, imports)
+    section(mut m, 3, [6, 0, 0, 0, 0, 5, 0])
+    section(mut m, 5, [1, 1, 1, 2])
+    section(mut m, 7, exports)
+    section(mut m, 10, bodies)
+    section(mut m, 11, segment)
+    move m
+}
+
+/// The manifest for `plugin`, with `more` sections. Its fuel is 1,000.
+priv fn manifest(port: u16, more: str) -> Vec<u8> {
+    let net = "'net':{'allow_private_addresses':true,'allow':[{'scheme':'http','host':'127.0.0.1','port':$port,'methods':['GET'],'path_prefix':'/','timeout_ms':200}]}"
+    let text = "{'schema':'hematome.manifest/1','limits':{'fuel':1000},$net,'fs':{'mounts':[{'guest':'/d','source':'data'}]},'clock':{'start_ns':7},'secret':{'grants':[{'name':'key','use':'sign'}]}$more}"
+    std.bytes.of_str(text.replace("'", "\""))
+}
+
+/// What the command printed, and its exit code.
+@derive(Eq, Show)
+priv struct Ran { exit: u8, out: str, err: str }
+
+/// Runs the command with the variable `KEY` in the environment. `DIR` in an argument is `root`.
+priv fn hematome(root: str, args: [str]) -> Ran needs {
+    std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
+} fails { std.Malformed } {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        std.sys.Env.Test.set("KEY", "signing-secret")
+        std.sys.Env.Test.set("SHORT", "short")
+        let exit = command([a.replace("DIR", root) for a in args])
+        Ran { exit, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()?.replace(root, "DIR") }
+    }
+}
+
+/// Files for `hematome`: the guest, its manifest, a directory and a secret.
+priv fn install(root: str, port: u16) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/data")?
+    std.sys.Fs.write("$root/data/f", std.bytes.of_str("contents"))?
+    std.sys.Fs.write("$root/key", std.bytes.of_str("signing-secret"))?
+    std.sys.Fs.write("$root/p.wasm", plugin("http://127.0.0.1:$port/"))?
+    std.sys.Fs.write("$root/m.json", manifest(port, ""))?
+}
+
+/// `run` with all bindings, and then `more`.
+priv fn bound(more: [str]) -> Vec<str> {
+    let args: Vec<str> = ["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--mount", "data=DIR/data", "--secret-env", "key=KEY"]
+    for a in more { args.push(a.clone()) }
+    move args
+}
+
+test "each option of run has its effect" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install(root, 1)?
+            let quiet = ""
+            for (more, exit, out, err) in [
+                (["--live"][1..].to_vec(), 0u8, "i64:7\n", quiet.clone()),
+                (["--entry", "read"], 0, "i64:8\n", quiet.clone()),
+                (["--entry", "sign"], 0, "i64:32\n", quiet.clone()),
+                (["--entry", "add", "--arg", "i32:-1", "--arg", "i64:-9223372036854775807"], 0, "i64:-9223372036854775808\n", quiet.clone()),
+                (["--entry", "add", "--arg", "i32:4294967295", "--arg", "i64:18446744073709551615"], 0, "i64:-2\n", quiet.clone()),
+                (["--entry", "loop"], 4, "", "trap 8 OutOfFuel in function 10, instruction 0, byte BYTE\n"),
+                (["--fuel", "1"], 4, "", "trap 8 OutOfFuel in function 5, instruction 0, byte BYTE\n"),
+                (["--fuel", "1000"], 0, "i64:7\n", quiet.clone()),
+                (["--live"], 0, "i64:7\n", "live network: the TLS implementation is not audited; allowed: http://127.0.0.1:1\n"),
+            ] {
+                let ran = hematome(root, bound(more))?
+                // The place in the file is not interesting here.
+                let place = std.text.find(ran.err, "byte ") ?? 0
+                if err.contains("BYTE") { ran.err = "${ran.err[..place]}byte BYTE\n" }
+                assert ran == Ran { exit, out: out.clone(), err: err.clone() }
+            }
+        })?
+    }
+}
+
+test "each name gets its own directory and secret, in any order" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install(root, 1)?
+            std.sys.Fs.make_dir_all("$root/empty")?
+            let two = std.text.from_utf8_slice(manifest(1, ""))?.replace("\"mounts\":[", "\"mounts\":[{\"guest\":\"/e\",\"source\":\"empty\"},")
+            std.sys.Fs.write("$root/m.json", std.bytes.of_str(two))?
+            assert hematome(root, bound(["--mount", "empty=DIR/empty", "--entry", "read"]))? == Ran { exit: 0, out: "i64:8\n", err: "" }
+            let args = ["run", "--secret-file", "key=DIR/key", "--mount", "empty=DIR/empty", "--mount", "data=DIR/data", "--entry", "sign", "--manifest", "DIR/m.json", "DIR/p.wasm"]
+            assert hematome(root, args)? == Ran { exit: 0, out: "i64:32\n", err: "" }
+        })?
+    }
+}
+
+test "a mistake on the command line is told, and nothing runs" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install(root, 1)?
+            for (more, exit, message) in [
+                (["--fuel", "1001"].to_vec(), 2u8, "--fuel is above the 1000 of the manifest"), (["--fuel", "x"], 2, "--fuel needs a number"),
+                (["--fuel", "1", "--fuel", "1"], 2, "--fuel is there twice"), (["--fuel"], 2, "--fuel needs a value"),
+                (["--entry", "no"], 2, "the module exports no function \"no\""), (["--entry", "run", "--entry", "run"], 2, "--entry is there twice"),
+                (["--arg", "i32:1"], 2, "the function \"run\" takes other arguments"), (["--arg", "f32:1"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"f32:1\""),
+                (["--arg", "i32:4294967296"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i32:4294967296\""),
+                (["--arg", "i32:-2147483649"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i32:-2147483649\""),
+                (["--arg", "i64:18446744073709551616"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i64:18446744073709551616\""),
+                (["--mount", "data=/"], 2, "the mount \"data\" is bound twice"), (["--mount", "other=/"], 2, "the manifest has no mount \"other\""),
+                (["--mount", "other"], 2, "--mount needs NAME=VALUE"), (["--mount", "=/"], 2, "--mount needs NAME=VALUE"),
+                (["--secret-file", "key=DIR/key"], 2, "the secret \"key\" is bound twice"), (["--secret-env", "other=KEY"], 2, "the manifest has no secret \"other\""),
+                (["--record", "x"], 2, "unknown option \"--record\""), (["second.wasm"], 2, "MODULE is there twice"),
+            ] {
+                assert hematome(root, bound(more))? == Ran { exit, out: "", err: "hematome: $message\n" }
+            }
+            for (args, exit, message) in [
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json"].to_vec(), 2u8, "the secret \"key\" of the manifest is not bound"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=KEY"], 2, "the mount \"data\" of the manifest is not bound"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=UNSET", "--mount", "data=DIR/data"], 2, "the environment has no variable \"UNSET\""),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=SHORT", "--mount", "data=DIR/data"], 2, "the secret \"key\" does not have 8 to 4096 bytes, or is a token with other characters than visible ASCII"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-file", "key=DIR/none", "--mount", "data=DIR/data"], 1, "cannot read \"DIR/none\": No such file or directory"),
+                (["run", "DIR/p.wasm"], 2, "run needs --manifest FILE"), (["run", "--manifest", "DIR/m.json"], 2, "run needs a module"),
+                (["run", "DIR/none", "--manifest", "DIR/m.json"], 1, "cannot read \"DIR/none\": No such file or directory"),
+                (["run", "DIR/m.json", "--manifest", "DIR/m.json"], 3, "the module is malformed at byte 0, code 2"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/p.wasm"], 3, "the manifest is wrong at \"byte 0\": Syntax"),
+                (["inspect"], 2, "inspect takes one module"), (["inspect", "DIR/m.json"], 3, "the module is malformed at byte 0: BadMagic"),
+            ] {
+                assert hematome(root, args)? == Ran { exit, out: "", err: "hematome: $message\n" }
+            }
+            assert hematome(root, [])?.exit == 2 && hematome(root, ["walk"])?.err.starts_with("hematome: unknown command \"walk\"\nusage: ")
+            assert hematome(root, ["--help"])? == Ran { exit: 0, out: "$USAGE\n", err: "" }
+            let closed = hematome(root, ["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=KEY", "--mount", "data=DIR/none"])?
+            assert closed.exit == 1 && closed.err.starts_with("hematome: cannot open the directory \"DIR/none\"")
+        })?
+    }
+}
+
+test "a denied call has its own exit code and its reason" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install(root, 1)?
+            std.sys.Fs.write("$root/p.wasm", plugin("http://other.test/"))?
+            let ran = hematome(root, bound(["--entry", "send"]))?
+            assert ran.exit == 5 && ran.out == "" && ran.err.starts_with("trap 12 CapabilityDenied in function 8, instruction 4, byte ")
+            assert ran.err.ends_with("\nhost call 0 was denied: NetHost\n")
+        })?
+    }
+}
+
+test "without --live no connection is made" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+            defer std.sys.Net.close_quiet(move listener)
+            std.sys.Net.set_nonblocking(listener, true)?
+            install(root, std.sys.Net.local_port(listener)?)?
+            assert hematome(root, bound(["--entry", "send"]))? == Ran { exit: 0, out: "i64:-6\n", err: "" }
+            assert !was_reached(listener)
+            // Nobody answers, so the live run ends with a timeout.
+            assert hematome(root, bound(["--entry", "send", "--live"]))?.out == "i64:-5\n" && was_reached(listener)
+        })?
+    }
+}
+
+priv fn was_reached(listener: std.os.Fd) -> bool needs { std.sys.Net } {
+    match try std.sys.Net.accept_nonblocking(listener) {
+        .Ok(peer) => { std.sys.Net.close_quiet(move peer); true }
+        .Err(_) => false
+    }
+}
+
+test "secrets are read as they are, and a token without the end of its line" {
+    let sections = "'net':{'allow':[{'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/'}]},'secret':{'grants':[{'name':'t','use':'bearer','hosts':['a']},{'name':'k','use':'sign'}]}"
+    let m = hematome.cap.Manifest.parse(std.bytes.of_str("{'schema':'hematome.manifest/1',$sections}".replace("'", "\"")))?
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("hematome", { root =>
+            std.sys.Fs.write("$root/t", std.bytes.of_str("bearer-secret\n"))?
+            std.sys.Fs.write("$root/k", std.bytes.of_str("signing-secret\n"))?
+            // The order is not the one of the manifest.
+            let secrets = read_secrets(m, [("k", .File { path: "$root/k" }), ("t", .File { path: "$root/t" })])?
+            provide { hematome.taint.Vault.Held(move secrets) } {
+                let (tag, want) = (Vec.zeroed_u8(32), Vec.zeroed_u8(32))
+                std.crypto.hmac_sha256_into(std.bytes.of_str("signing-secret\n"), std.bytes.of_str("m"), mut want)
+                assert hematome.taint.Vault.leaks(std.bytes.of_str("bearer-secret")) && !hematome.taint.Vault.hmac_sha256(0, std.bytes.of_str("m"), mut tag)
+                assert hematome.taint.Vault.hmac_sha256(1, std.bytes.of_str("m"), mut tag) && tag == want
+            }
+        })?
+    }
+}
+
+test "inspect shows what a module needs" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install(root, 1)?
+            let bytes = plugin("http://127.0.0.1:1/")
+            let hash = std.text.to_hex(std.crypto.sha256(bytes).to_vec())
+            assert hematome(root, ["inspect", "DIR/p.wasm"])? == Ran { exit: 0, err: "", out: "module ${bytes.len()} bytes, SHA-256 $hash
+import \"hematome_v1\" \"clock_now\" function () -> (i64), needs clock
+import \"hematome_v1\" \"fs_read\" function (i32, i32, i64, i32, i32) -> (i64), needs fs
+import \"hematome_v1\" \"secret_open\" function (i32, i32) -> (i64), needs secret
+import \"hematome_v1\" \"secret_sign\" function (i32, i32, i32, i32, i32) -> (i64), needs secret
+import \"hematome_v1\" \"net_send\" function (i32, i32, i32, i32) -> (i64), needs net
+export \"run\" function () -> (i64)
+export \"read\" function () -> (i64)
+export \"sign\" function () -> (i64)
+export \"send\" function () -> (i64)
+export \"add\" function (i32, i64) -> (i64)
+export \"loop\" function () -> (i64)
+memory 1 to 2 pages
+" }
+            // It imports a memory and a global from `env`, and has a table and a start function.
+            let other: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+            section(mut other, 1, [1, 0x60, 0, 0])
+            section(mut other, 2, [2, 3, 0x65, 0x6E, 0x76, 1, 0x6D, 2, 0, 1, 3, 0x65, 0x6E, 0x76, 1, 0x67, 3, 0x7E, 0])
+            section(mut other, 3, [1, 0])
+            section(mut other, 4, [1, 0x70, 1, 2, 3])
+            section(mut other, 8, [0])
+            section(mut other, 10, [1, 2, 0, 0x0B])
+            std.sys.Fs.write("$root/other.wasm", other)?
+            let ran = hematome(root, ["inspect", "DIR/other.wasm"])?
+            assert ran.exit == 0 && ran.out.ends_with("
+import \"env\" \"m\" memory, cannot link: UnknownModule
+import \"env\" \"g\" global, cannot link: UnknownModule
+table 2 to 3 elements
+start function 0
+")
+        })?
+    }
+}
