@@ -1,0 +1,106 @@
+namespace hematome.wasm
+
+/// One flat-code instruction (RFC-0002). `code` is the WebAssembly opcode, or one of the two codes below for
+/// the control transfers that `if` and `else` compile to.
+///
+/// For branches, `arg` is the index of the target op in `Validated.ops`. The top bit of `drop`
+/// says whether the branch carries a result; the other bits count the slots to remove below it.
+/// A count of 32,767 or more does not fit: `drop` then holds 32,767 and `imm` holds the count.
+///
+/// For the rest, `arg` is an index or a memory offset and `imm` is a constant. `br_table` has its
+/// first entry in `Validated.targets` in `arg`, and the number of entries before the default in
+/// `imm`.
+@derive(Copy, Eq, Show)
+pub struct Op {
+    pub code: u16
+    pub drop: u16
+    pub arg: u32
+    pub imm: u64
+}
+
+/// Branch when the top slot is zero. An `if` compiles to it.
+pub const OP_BR_UNLESS: u16 = 0x104
+/// Unconditional jump from the end of a then-arm past the else-arm.
+pub const OP_JUMP: u16 = 0x105
+
+pub const DROP_KEEP: u16 = 0x8000
+pub const DROP_LONG: u16 = 0x7FFF
+
+/// Packs a branch effect into `drop` and `imm`.
+pub fn Op.branch(code: u16, arg: u32, keep: bool, count: u64) -> Op {
+    let k: u16 = if keep { DROP_KEEP } else { 0 }
+    if count >= DROP_LONG { Op { code, drop: k | DROP_LONG, arg, imm: count } } else { Op { code, drop: k | count.to_u16(), arg, imm: 0 } }
+}
+
+/// Number of slots that a branch removes below its result.
+@inline
+pub fn Op.dropped(op: Op) -> u64 {
+    let n = op.drop & DROP_LONG
+    if n == DROP_LONG { op.imm } else { n.to_u64() }
+}
+
+@inline
+pub fn Op.keeps(op: Op) -> bool { op.drop & DROP_KEEP != 0 }
+
+/// One entry of a `br_table`.
+@derive(Copy, Eq, Show)
+pub struct Target {
+    pub op: u32
+    pub drop: u32
+    pub keep: bool
+}
+
+/// A function of the module, compiled to flat code.
+@derive(Copy, Eq, Show)
+pub struct Func {
+    /// Canonical type: equal signatures have equal numbers.
+    pub type: u32
+    pub params: u32
+    pub results: u32
+    /// Declared locals, without the parameters.
+    pub locals: u32
+    /// Greatest operand height of any reachable instruction.
+    pub height: u32
+    /// First op in `Validated.ops`, and one past the last.
+    pub entry: u32
+    pub end: u32
+}
+
+/// Value of a constant expression, as far as it is known before linking.
+@derive(Copy, Eq, Show)
+pub enum Init { Const { bits: u64 }, Global { index: u32 } }
+
+/// The flat code of all functions of a module.
+priv struct Code {
+    ops: Vec<Op>
+    offsets: Vec<u32>
+    targets: Vec<Target>
+}
+
+/// A module that passed every check, with its functions as flat code. Only `validate` can create one.
+pub struct Validated {
+    priv module: Module
+    priv types: Vec<u32>
+    priv signatures: Vec<u32>
+    priv funcs: Vec<Func>
+    priv code: Code
+    priv globals: Vec<Init>
+    priv elements: Vec<Init>
+    priv data: Vec<Init>
+}
+
+/// The decoded module. Its instructions and labels are gone, because flat code replaces them.
+pub fn Validated.module(v: Validated) -> view Module { v.module }
+/// For each declared type, the lowest index of an equal type.
+pub fn Validated.types(v: Validated) -> [u32] { v.types }
+/// The type of each function, imports first, as in `types`.
+pub fn Validated.signatures(v: Validated) -> [u32] { v.signatures }
+/// The functions that the module defines.
+pub fn Validated.funcs(v: Validated) -> [Func] { v.funcs }
+pub fn Validated.ops(v: Validated) -> [Op] { v.code.ops }
+/// Module byte offset of the instruction behind each op.
+pub fn Validated.offsets(v: Validated) -> [u32] { v.code.offsets }
+pub fn Validated.targets(v: Validated) -> [Target] { v.code.targets }
+pub fn Validated.global_inits(v: Validated) -> [Init] { v.globals }
+pub fn Validated.element_offsets(v: Validated) -> [Init] { v.elements }
+pub fn Validated.data_offsets(v: Validated) -> [Init] { v.data }
