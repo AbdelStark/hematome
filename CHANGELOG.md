@@ -22,6 +22,8 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 - `Program.invoke_recorded`, which also returns a transcript of the host calls, a codec for transcript files, and `hematome.sandbox.replay`, which runs a module again from a transcript without any host service
 - `hematome run --record`, `hematome replay`, `hematome inspect` for transcripts, and `inspect --json`
 - Fault layers for tests: `hematome.trace.NetTransport.Faulted` and `FsStore.Faulted`, with a plan from a seed
+- Runs and replays in slices: `Program.start`, `Run.step`, `start_replay` and `Replaying.step`
+- `hematome.wasm` runs and replays modules in sessions, with a host in memory. The exports are internal to the demo page
 - Escape suite: 29 modules that attack the sandbox and ten kinds of misuse that the compiler must refuse, on each pull request
 - `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section and one for its size. The baseline is 57,568 bytes after gzip, for a module without the interpreter
 - CI on Linux x86-64 and macOS arm64 with a verified compiler archive

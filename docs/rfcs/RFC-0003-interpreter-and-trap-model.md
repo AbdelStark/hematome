@@ -58,6 +58,11 @@ pub fn Machine.initialize(mut m: Machine, code: hematome.wasm.Validated) -> Stop
 pub fn Machine.invoke(
     mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]
 ) -> Stop needs { HostBus }
+
+pub fn Machine.hold(mut m: Machine)
+pub fn Machine.release(mut m: Machine, fuel: u64)
+pub fn Machine.is_paused(m: Machine, stop: Stop) -> bool
+pub fn Machine.resume(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus }
 ```
 
 Locals and operands share `slots`. A frame's locals start at `base`, and its operands follow. Arguments pushed by the caller become the callee's first locals without copying. `slots` is allocated once at `max_value_slots`, and a call checks that the callee's declared maximum operand height fits before entering it. The validator computes that height.
@@ -67,6 +72,12 @@ Table entries store the function index plus one; zero means uninitialized.
 ### Instantiation
 
 `Machine.new` allocates memory, table and globals. `Machine.initialize` checks all element segments (trap 5) and then all data segments (trap 4) before it copies any of them. It then runs the start function, which shares fuel and limits with the calls that follow.
+
+### Slices
+
+A caller that must not block, such as the worker of the demo page, runs a guest in slices. `hold` takes the fuel away from the machine, and `release` gives a part of it back. When that part is used up, the machine stops like one without fuel, and `is_paused` tells the two apart. After another `release`, `resume` goes on.
+
+The loop has no counter of its own for this. An instruction that cannot be paid for changes nothing, so it is tried again. The exception is `memory.grow`, which keeps its base unit when it cannot pay for its pages. The machine gives that unit back if more fuel is held. The guest and the traces see the fuel that is held as part of what is left. A run in slices therefore has the same steps, fuel, memory and ending as one without, and the golden vectors run with slices of 1, 7 and 10,000 units to check it.
 
 ### Arithmetic
 

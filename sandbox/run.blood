@@ -3,7 +3,7 @@ namespace hematome.sandbox
 
 /// What the machine does next.
 @derive(Copy, Eq)
-priv enum Phase { New, Starting, Running }
+priv enum Phase { New, Starting, Running, Ended }
 
 /// An instance and the call that it is for.
 priv struct Activity {
@@ -22,23 +22,32 @@ priv fn new_activity(p: Program, func: u32, args: [hematome.vm.Value], limits: h
 
 /// Goes on until the run ends, or until the machine has used up its fuel and more is held.
 priv fn advance(mut a: Activity, p: Program) -> Option<Outcome> needs { hematome.vm.HostBus } {
-    let taken = std.mem.replace(mut a.trace, .None)
-    if move taken is .Some(trace) {
-        let stop = advance_traced(mut a, p, mut trace)
-        a.trace = .Some(move trace)
-        return outcome_of(a, p, stop)
+    // The machine would try the last instruction again, with its host call.
+    assert a.phase != .Ended
+    let trace = std.mem.replace(mut a.trace, .None)
+    let stop = if move trace is .Some(t) {
+        let stop = go_on_traced(mut a, p, mut t)
+        a.trace = .Some(move t)
+        stop
+    } else {
+        go_on(mut a, p)
     }
+    let outcome = outcome_of(a, p, stop)
+    if outcome.is_some() { a.phase = .Ended }
+    move outcome
+}
+
+priv fn go_on(mut a: Activity, p: Program) -> hematome.vm.Stop needs { hematome.vm.HostBus } {
     let stop = if a.phase == .New { a.machine.initialize(p.code) } else { a.machine.resume(p.code) }
     if a.phase == .New { a.phase = .Starting }
     if a.phase == .Starting && stop == .Finished {
         a.phase = .Running
         stop = a.machine.invoke(p.code, a.func, a.args)
     }
-    outcome_of(a, p, stop)
+    stop
 }
 
-/// The same with a trace.
-priv fn advance_traced(mut a: Activity, p: Program, mut trace: hematome.vm.Trace) -> hematome.vm.Stop needs { hematome.vm.HostBus } {
+priv fn go_on_traced(mut a: Activity, p: Program, mut trace: hematome.vm.Trace) -> hematome.vm.Stop needs { hematome.vm.HostBus } {
     let stop = if a.phase == .New { a.machine.initialize_traced(p.code, mut trace) } else { a.machine.resume_traced(p.code, mut trace) }
     if a.phase == .New { a.phase = .Starting }
     if a.phase == .Starting && stop == .Finished {
@@ -91,7 +100,7 @@ pub fn Program.start(p: Program, entry: str, args: [hematome.vm.Value]) -> Run n
 }
 
 /// Runs up to `max_steps` steps of the program that made this run. Gives the outcome at the end, and
-/// `None` before it. A run that has ended has no more steps, so do not call this again.
+/// `None` before it. Another call after the end is a mistake of the caller, and traps.
 ///
 /// The layers are those of this call. One that counts starts again in each slice, such as `Clock.Policed`
 /// in virtual mode or a fault layer. The caller has to give it the count of the slices before.

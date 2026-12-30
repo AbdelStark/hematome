@@ -80,10 +80,13 @@ pub fn Machine.initialize_traced(
 pub fn Machine.invoke_traced(
     mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64], mut trace: Trace
 ) -> Stop needs { HostBus }
+pub fn Machine.resume_traced(mut m: Machine, code: hematome.wasm.Validated, mut trace: Trace) -> Stop needs { HostBus }
 pub fn Trace.finish(move t: Trace, m: Machine, code: hematome.wasm.Validated, stop: Stop) -> Vec<u8>
 ```
 
-These functions are for `parity`. The embedding API does not trace.
+`resume_traced` goes on after a [pause](RFC-0003-interpreter-and-trap-model.md#slices).
+
+These functions are for `parity`. The inspector of the demo page needs only a few steps, so `Trace.window(module, first, count)` keeps no others, and `Trace.bytes` gives the header and the step records. `Run.observe` in `sandbox` passes such a trace to a run. `invoke` does not trace.
 
 ### Host scripts
 

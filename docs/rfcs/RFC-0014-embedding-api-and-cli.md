@@ -44,6 +44,10 @@ provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) 
 
 `load` validates and links, so an embedder can check a plugin at install time and run it later. `Program` is immutable and reusable. `Program.invoke_recorded` also returns the [transcript](RFC-0010-transcript-and-replay.md#recorder), and `Program.invoke_machine` the machine too, for tests that search the final memory.
 
+`Program.start` gives a `Run` for a caller that has other work to do while a guest runs. `Run.step(program, max_steps)` returns `None` until the run ends, and then the `Outcome`. A call after that is a mistake of the embedder, and traps. The slices have no influence on it. The layers are those of each call of `step`, so a layer that counts starts again in each slice, and the caller has to give it the count of the slices before. `start_replay` and `Replaying.step` do the same for a replay. `invoke_recorded` and `replay` are one step without a limit.
+
+`Report.json` writes the report of `hematome run --json`.
+
 An embedder writes a custom handler as a layer for a host-facing service such as `NetTransport`. Implementing a guest-facing service directly bypasses the policy, and the documentation warns about it.
 
 To see how a plugin handles a host that fails, put the fault layers below the policy. This gives a fault to about 100 of 1,000 requests, and the same ones for the same seed:

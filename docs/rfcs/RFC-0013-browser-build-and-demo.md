@@ -41,13 +41,47 @@ A gate parses the output and requires an empty import section (INV-WEB-1). With 
 
 | Export | Purpose |
 |---|---|
-| `hm_open(module, config) -> u64` | Load and link; returns a session or 0 |
-| `hm_step(session, max_steps) -> u32` | Run up to `max_steps`; returns a status |
-| `hm_read(session, what, mut out) -> u64` | Copy the report, a trace window, a transcript or an error |
+| `hm_open(module, config) -> u64` | Load and link; returns a session |
+| `hm_step(session, max_steps: u64) -> u32` | Run up to `max_steps`; returns a status |
+| `hm_read(session, what: u32, mut out) -> u64` | Copy the report, a trace window, a transcript or an error |
 | `hm_replay(module, transcript) -> u64` | Start a replay session |
 | `hm_close(session)` | Free the session |
 
-Sessions live in the standard library's keyed box store behind an opaque integer, which needs no unsafe code. Stepping in bounded slices lets the worker report progress and accept a stop message.
+`module`, `config`, `transcript` and `out` are each a pointer and a length. The exports are internal: only the worker calls them, from the same commit.
+
+Sessions live in the standard library's keyed box store behind an opaque integer, which needs no unsafe code. The integer is never 0 and is not used again after `hm_close`. A number that is no session is an error and not a trap. Stepping in bounded [slices](RFC-0003-interpreter-and-trap-model.md#slices) lets the worker report progress and accept a stop message. The slices have no influence on the result.
+
+A module or a config that is refused also gives a session, so that the page can read the reason. `hm_open` and `hm_replay` return 0 only if there is no room for a session.
+
+| Status | Meaning |
+|---|---|
+| 0 | No such session |
+| 1 | Paused; there are more steps |
+| 2 | The run has ended |
+| 3 | Refused; nothing ran |
+
+| `what` | Content |
+|---|---|
+| 0 | After the end: the report `hematome.report/1` of [RFC-0014](RFC-0014-embedding-api-and-cli.md) |
+| 1 | After the end: the transcript file |
+| 2 | The header of a step trace and the step records in the window of the config, so far |
+| 3 | For a refused session: JSON with `kind` and `message` |
+
+`hm_read` returns the length of the whole content, copies as much as fits into `out`, and returns 0 if there is nothing. `kind` is `config`, `manifest`, `module`, `link`, `entry` or `replay`. A `message` can have text from the module or the config, so the page treats it as text of the guest.
+
+The config is JSON:
+
+| Field | Meaning |
+|---|---|
+| `manifest` | The text of a manifest |
+| `entry`, `args` | As for the command; `run` and none if absent |
+| `secrets` | One text for each grant in the manifest |
+| `files` | Objects with `mount`, `path` and `contents` |
+| `replies` | Objects with `status`, `headers` and `body`. The first request gets the first reply. A request without one is `UNREACHABLE` |
+| `seed`, `faults` | The seed, as decimal text, and how many of 1,000 calls that get past the policy have a [fault](RFC-0010-transcript-and-replay.md#fault-injection) |
+| `trace_first`, `trace_count` | The window of the step trace |
+
+The layers are made anew for each slice. The session keeps what they count: the files, the position in the replies and the number of calls that can have faults. The virtual clock starts at the reading that comes next.
 
 A Blood trap poisons the module instance. The worker treats it as a defect, reports it, and starts a new instance.
 

@@ -14,7 +14,7 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `sandbox/` | Embedding facade; binds guest imports to `cap` services | all above | `[]` | no |
 | `host/` | Live adapters: directory-backed `Fs`, HTTP transport, OS clock | `cap`, `taint`, `http`, `tls`, `sandbox` (test) | `[.Fs, .Net, .Clock, .Random, .Process, .Scheduler]` | `std.os.Libc` only |
 | `cli/` | `hematome run`, `inspect`, `replay` | `wasm`, `vm`, `taint`, `cap`, `trace`, `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio, .Env, .Process, .Scheduler]` | `std.os.Libc` only |
-| `web/` | `@export` surface of `hematome.wasm` | `sandbox` | `[]` | exports only |
+| `web/` | `@export` surface of `hematome.wasm`, with a host in memory | `vm`, `taint`, `cap`, `trace`, `sandbox` | `[]` | exports only |
 | `bridge/` | Optional signer and fault-plan adapters for sibling libraries | `cap`, `trace` | `[]` | no |
 | `escapes/` | Adversarial modules and refusal cases, cross-target replay | `vm`, `taint`, `cap`, `trace`, `sandbox` | `[.Fs, .Stdio, .Env, .Random]` | exports only |
 | `parity/` | Conformance runner, module generator, trace comparison | `wasm`, `vm`, `sandbox` | `[.Fs, .Stdio, .Env, .Process]` | no |

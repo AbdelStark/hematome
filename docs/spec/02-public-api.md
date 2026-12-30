@@ -39,6 +39,12 @@ pub fn Program.invoke_recorded(p: Program, entry: str, args: [hematome.vm.Value]
 
 pub fn replay(module: [u8], transcript: [u8], check_policy: bool) -> Outcome fails { ReplayError }
 
+pub fn Program.start(p: Program, entry: str, args: [hematome.vm.Value]) -> Run needs { hematome.cap.Fuel } fails { InvokeError }
+pub fn Run.step(mut r: Run, p: Program, max_steps: u64) -> Option<Outcome> needs { .. }
+pub fn Run.transcript(r: Run) -> view hematome.trace.Transcript
+pub fn start_replay(module: [u8], transcript: [u8], check_policy: bool) -> Replaying fails { ReplayError }
+pub fn Replaying.step(mut r: Replaying, max_steps: u64) -> Option<Outcome>
+
 pub bundle Offline = { .. }
 ```
 
@@ -53,6 +59,7 @@ The caller chooses behavior by providing layers. The same `invoke` runs live, in
 | Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore`, `Clock.Policed` over `host.WallClock` |
 | Test with faults | `trace.NetTransport.Faulted` and `trace.FsStore.Faulted` between a policy and its transport or store, with a `trace.FaultPlan` such as `FaultPlan.Seeded` |
 | Record | Any of the above, with `invoke_recorded` for `invoke` |
+| Run in slices | Any of the above, with `start` and `step`. [RFC-0014](../rfcs/RFC-0014-embedding-api-and-cli.md) says what a layer that counts needs |
 | Replay | None. `replay` has no `needs` row |
 
 `Outcome` is always returned for a guest-caused ending. `fails` is reserved for misuse by the embedder, such as naming an export that does not exist.

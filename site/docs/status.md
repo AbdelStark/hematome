@@ -18,7 +18,7 @@ There is no release. The packages have no stable interface.
 | `cli` | `hematome run`, `hematome replay` and `hematome inspect`, with a report for people or as JSON |
 | `escapes` | A runner for hostile modules with its first cases, and a script that runs your own module |
 | `parity` | Golden vectors, module generator and trace comparison between the two machines |
-| Browser build | The core compiles to WebAssembly with an empty import section |
+| `web` | `hematome.wasm`, which runs and replays modules in sessions with a host in memory. Its import section is empty. The page does not use it yet |
 
 The embedding API and the command run modules. Neither is stable, so do not build on them yet.
 
