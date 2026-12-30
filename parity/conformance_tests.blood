@@ -1,0 +1,85 @@
+namespace hematome.parity
+
+/// Exports `f`, which returns 7, and `t`, which traps.
+const GUEST: [u8; 43] = [
+    0, 0x61, 0x73, 0x6D, 1, 0, 0, 0
+    1, 5, 1, 0x60, 0, 1, 0x7F
+    3, 3, 2, 0, 0
+    7, 9, 2, 1, 0x66, 0, 0, 1, 0x74, 0, 1
+    10, 10, 2, 4, 0, 0x41, 7, 0x0B, 3, 0, 0, 0x0B
+]
+/// Imports `f` of `m` and exports it again.
+const USER: [u8; 31] = [
+    0, 0x61, 0x73, 0x6D, 1, 0, 0, 0
+    1, 5, 1, 0x60, 0, 1, 0x7F
+    2, 7, 1, 1, 0x6D, 1, 0x66, 0, 0
+    7, 5, 1, 1, 0x67, 0, 0
+]
+/// Has a function type with an `f32` parameter.
+const FLOAT: [u8; 15] = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0, 1, 5, 1, 0x60, 1, 0x7D, 0]
+
+/// Loads the guest at line 1, and then runs `commands`, which have single quotes.
+priv fn run(commands: [str], skipped: [Skipped]) -> Report fails { std.json.Bad } {
+    let modules: Map<str, Vec<u8>> = Map.new()
+    modules.insert("guest", GUEST.to_vec())
+    modules.insert("user", USER.to_vec())
+    modules.insert("float", FLOAT.to_vec())
+    let all: Vec<str> = ["{'type':'module','line':1,'filename':'guest','class':'retained'}"]
+    for c in commands { all.push(c.clone()) }
+    let json = "{'source_filename':'','commands':[${std.text.join(all, ",")}]}"
+    run_script(json.replace("'", "\""), modules, skipped)?
+}
+
+/// A command that calls `field`.
+priv fn about(type: str, line: u64, field: str, rest: str) -> str {
+    "{'type':'$type','line':$line,'class':'retained','action':{'type':'invoke','field':'$field','args':[]},$rest}"
+}
+
+priv fn returns(line: u64, field: str, value: str) -> str {
+    about("assert_return", line, field, "'expected':[{'type':'i32','value':'$value'}]")
+}
+
+test "results and traps are compared with the script" {
+    let good = run([returns(2, "f", "7"), about("assert_trap", 3, "t", "'text':'unreachable'")], [])?
+    assert good.passed == 2 && good.failures.is_empty()
+    let bad = run([
+        returns(2, "f", "8")
+        about("assert_return", 3, "f", "'expected':[]")
+        returns(4, "t", "7")
+        about("assert_trap", 5, "f", "'text':'unreachable'")
+        about("assert_trap", 6, "t", "'text':'integer overflow'")
+        returns(7, "x", "7")
+    ], [])?
+    assert bad.passed == 0 && bad.failures.len() == 6
+    for i in 0..6u64 { assert bad.failures[i].starts_with("${i + 2}: ") }
+}
+
+test "modules link by registered name" {
+    let user = "{'type':'module','line':3,'filename':'user','class':'retained'}"
+    let linked = run(["{'type':'register','line':2,'as':'m'}", user.clone(), returns(4, "g", "7")], [])?
+    assert linked.passed == 1 && linked.failures.is_empty()
+    assert run([user], [])?.failures.len() == 1
+}
+
+test "a refusal must have the reason that the script gives" {
+    assert run(["{'type':'module','line':2,'filename':'float','class':'float'}"], [])?.refused == 1
+    for command in [
+        "{'type':'module','line':2,'filename':'guest','class':'float'}"
+        "{'type':'module','line':2,'filename':'absent','class':'retained'}"
+        "{'type':'assert_malformed','line':2,'filename':'absent','class':'retained'}"
+        "{'type':'assert_malformed','line':2,'filename':'float','class':'retained'}"
+        "{'type':'assert_invalid','line':2,'filename':'guest','class':'retained'}"
+        "{'type':'assert_unlinkable','line':2,'filename':'user','text':'unknown import','class':'retained'}"
+        "{'type':'unheard_of','line':2,'class':'retained'}"
+    ] {
+        let r = run([command.clone()], [])?
+        assert r.passed == 0 && r.failures.len() == 1
+    }
+}
+
+test "a skipped line must exist and does not count as passed" {
+    let wrong = [returns(2, "f", "8")]
+    let r = run(wrong, [Skipped { reason: "", lines: [2] }])?
+    assert r.passed == 0 && r.skipped == 1 && r.failures.is_empty()
+    assert run(wrong, [Skipped { reason: "", lines: [2, 9] }])?.failures.len() == 1
+}

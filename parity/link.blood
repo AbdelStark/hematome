@@ -1,0 +1,205 @@
+/// Links modules with each other and with the `spectest` module of the WebAssembly test suite. This
+/// is for tests only: the sandbox links guests to capabilities and to nothing else (RFC-0005).
+namespace hematome.parity
+
+/// Where an imported function leads: to a function of `spectest` that prints, or to another instance.
+@derive(Copy)
+priv enum Link { Print, Func { instance: u64, func: u32 } }
+
+priv struct Instance {
+    code: hematome.wasm.Validated
+    /// One entry for each imported function, and for each imported global.
+    links: Vec<Link>
+    globals: Vec<hematome.wasm.GlobalType>
+}
+
+/// The machines of all instances, in the same order. One is missing while it runs.
+priv struct Machines { all: std.sync.Mutex<Vec<Option<hematome.vm.Machine>>> }
+
+@derive(Copy, Eq, Show)
+priv enum LinkError {
+    UnknownImport
+    IncompatibleImport
+    /// No instance is registered under the name of the module.
+    NotLoaded
+    /// The import is a memory, table or mutable global of another instance. The machine cannot share
+    /// them.
+    Shared
+}
+
+/// Instantiation or the start function trapped.
+@derive(Copy, Eq, Show)
+priv struct StartTrap { code: hematome.vm.Trap }
+
+/// The definition behind an export. `own` is false if it belongs to an instance.
+priv enum Extern {
+    Func { type: hematome.wasm.FuncType, link: Link }
+    Table { bounds: hematome.wasm.Bounds, own: bool }
+    Memory { bounds: hematome.wasm.Bounds, own: bool }
+    Global { type: hematome.wasm.GlobalType, value: u64 }
+}
+
+/// `spectest`, without the members that need floats. Every module gets its own table and memory.
+priv fn spectest(name: str) -> Option<Extern> {
+    match name {
+        "print" => .Some(.Func { type: hematome.wasm.FuncType { params: [], results: [] }, link: .Print })
+        "print_i32" => .Some(.Func { type: hematome.wasm.FuncType { params: [.I32], results: [] }, link: .Print })
+        "global_i32" => .Some(.Global { type: hematome.wasm.GlobalType { value: .I32, mutable: false }, value: 666 })
+        "table" => .Some(.Table { bounds: hematome.wasm.Bounds { min: 10, max: .Some(20) }, own: true })
+        "memory" => .Some(.Memory { bounds: hematome.wasm.Bounds { min: 1, max: .Some(2) }, own: true })
+        _ => .None
+    }
+}
+
+priv struct World {
+    instances: Vec<Instance>
+    machines: Machines
+    /// Names given by `register`.
+    registered: Map<str, u64>
+}
+
+priv fn new_world() -> World {
+    World { instances: [], machines: Machines { all: std.sync.Mutex.new([]) }, registered: Map.new() }
+}
+
+priv fn close(move w: World) {
+    let World { machines: Machines { all }, .. } = move w
+    let _ = std.sync.Mutex.into_inner(move all)
+}
+
+/// The export `name` of an instance.
+priv fn find(w: World, at: u64, name: str) -> Option<Extern> {
+    let i = w.instances[at]
+    let module = i.code.module()
+    for e in module.exports {
+        if e.name != name { continue }
+        let index = e.index.to_u64()
+        return .Some(match e.kind {
+            .Func => Extern.Func {
+                type: module.types[i.code.signatures()[index]].clone()
+                link: if index < i.links.len() { i.links[index] } else { .Func { instance: at, func: e.index } }
+            }
+            .Table => .Table { bounds: module.tables[0], own: false }
+            .Memory => {
+                let min = w.machines.inspect(at).0.to_u32()
+                .Memory { bounds: hematome.wasm.Bounds { min, max: module.memories[0].max }, own: false }
+            }
+            .Global => .Global {
+                type: if index < i.globals.len() { i.globals[index] } else { module.globals[index - i.globals.len()].type }
+                value: w.machines.inspect(at).1[index]
+            }
+        })
+    }
+    .None
+}
+
+/// The memory size and the globals of a machine that is not running.
+priv fn Machines.inspect(ms: Machines, at: u64) -> (u64, Vec<u64>) {
+    ms.all.with { all =>
+        let .Some(m) = all[at] else { assert false }
+        (m.memory().pages(), m.globals().to_vec())
+    }
+}
+
+/// Whether limits `have` are at least as strict as `want` (4.5.3.4 of the specification).
+priv fn within(have: hematome.wasm.Bounds, want: hematome.wasm.Bounds) -> bool {
+    have.min >= want.min && match (have.max, want.max) {
+        (_, .None) => true
+        (.None, .Some(_)) => false
+        (.Some(h), .Some(w)) => h <= w
+    }
+}
+
+/// Decodes, validates, links and starts a module, and returns the index of the instance. With
+/// `copy`, an import of a memory, table or mutable global of another instance gets a copy. That is
+/// only right for a module that fails to start and writes nothing.
+priv fn load(mut w: World, bytes: [u8], copy: bool) -> u64
+fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, LinkError, StartTrap } {
+    let _ = hematome.wasm.validate(hematome.wasm.decode(bytes)?)?
+    // The machine has no imported memory or table. Both become definitions, which keep index 0.
+    let module = hematome.wasm.decode(bytes)?
+    let links: Vec<Link> = []
+    let globals: Vec<hematome.wasm.GlobalType> = []
+    let values: Vec<u64> = []
+    let kept: Vec<hematome.wasm.Import> = []
+    for i in std.mem.take(mut module.imports) {
+        let found = if i.module == "spectest" { spectest(i.field) } else {
+            let .Some(at) = w.registered.lookup(i.module) else { fail LinkError.NotLoaded }
+            find(w, at, i.field)
+        }
+        let .Some(have) = found else { fail LinkError.UnknownImport }
+        match (i.kind, have) {
+            (.Func { type }, .Func { type: actual, link }) if module.types[type] == actual => links.push(link)
+            (.Global { type }, .Global { type: actual, value }) if type == actual => {
+                if type.mutable && !copy { fail LinkError.Shared }
+                globals.push(type)
+                values.push(value)
+            }
+            (.Table { bounds }, .Table { bounds: actual, own }) if within(actual, bounds) => {
+                if !own && !copy { fail LinkError.Shared }
+                module.tables.push(actual)
+                continue
+            }
+            (.Memory { bounds }, .Memory { bounds: actual, own }) if within(actual, bounds) => {
+                if !own && !copy { fail LinkError.Shared }
+                module.memories.push(actual)
+                continue
+            }
+            _ => fail LinkError.IncompatibleImport
+        }
+        kept.push(hematome.wasm.Import { module: i.module.clone(), field: i.field.clone(), kind: i.kind })
+    }
+    module.imports = move kept
+    // The machine only starts functions that the module defines, so an import is called below.
+    let start = module.start
+    let imported = start is .Some(f) && f.to_u64() < links.len()
+    if imported { module.start = .None }
+    let code = hematome.wasm.validate(move module)?
+    let limits = hematome.vm.Limits { fuel: 1 << 62, max_memory_pages: hematome.wasm.MAX_PAGES, max_host_calls: std.u32.MAX }
+    let .Ok(machine) = try hematome.vm.Machine.new(code, limits, values) else { assert false }
+    let at = w.instances.len()
+    w.instances.push(Instance { code: move code, links: move links, globals: move globals })
+    let stop = {
+        provide { HostBus.Linked(w.instances.view_of(), w.machines, at) } { machine.initialize(w.instances[at].code) }
+    }
+    w.machines.all.with { all => all.push(.Some(move machine)) }
+    match stop {
+        .Finished => {}
+        .Trapped { code } => fail StartTrap { code }
+    }
+    if imported && start is .Some(f) {
+        if call(w.instances, w.machines, at, f, []) is .Err(code) { fail StartTrap { code } }
+    }
+    at
+}
+
+/// Calls function `func` of the instance `at`, which can be an import, and returns its result.
+priv fn call(instances: [Instance], machines: Machines, at: u64, func: u32, args: [u64]) -> Result<Option<u64>, hematome.vm.Trap> {
+    let i = instances[at]
+    if func.to_u64() < i.links.len() {
+        return match i.links[func] {
+            .Print => .Ok(.None)
+            .Func { instance, func: target } => call(instances, machines, instance, target, args)
+        }
+    }
+    // A call back into an instance that is running would need it twice.
+    let .Some(m) = machines.all.with { all => std.mem.replace(mut all[at], .None) } else { assert false }
+    let stop = provide { HostBus.Linked(instances, machines, at) } { m.invoke(i.code, func, args) }
+    let result: Option<u64> = if m.stack().is_empty() { .None } else { .Some(m.stack()[0]) }
+    machines.all.with { all => all[at] = .Some(move m) }
+    match stop {
+        .Finished => .Ok(result)
+        .Trapped { code } => .Err(code)
+    }
+}
+
+/// The imports of the instance `me`.
+layer HostBus.Linked(instances: view [Instance], machines: view Machines, me: u64): hematome.vm.HostBus {
+    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { hematome.vm.Buffers {} }
+    fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult {
+        match call(instances, machines, me, import, args) {
+            .Ok(result) => .Value { bits: result ?? 0, written: 0 }
+            .Err(code) => .Trap { code }
+        }
+    }
+}

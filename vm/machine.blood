@@ -82,7 +82,8 @@ priv fn constant(init: hematome.wasm.Init, imported_globals: [u64]) -> u64 {
 
 /// Fills table and memory from the segments of the module and runs its start function, with the
 /// same fuel and limits as the calls that follow. Checks all segments before it copies any, element
-/// segments first.
+/// segments first. The start function must not be an import. No host function of RFC-0005 has its
+/// type, so linking refuses such a module.
 pub fn Machine.initialize(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus } {
     let none = Untraced {}
     m.initialize_with(code, mut none)

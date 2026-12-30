@@ -1,0 +1,18 @@
+{
+  "binary": [{
+    "reason": "The module also has an f32 type, which is refused before the malformed part is read.",
+    "lines": [474]
+  }],
+  "elem": [{
+    "reason": "An instance shares a memory, a table or a mutable global with another one. The machine has no imported memory or table, and copies imported globals.",
+    "lines": [357, 366, 367, 370, 379, 380, 381]
+  }],
+  "imports": [{
+    "reason": "The module imports from `test`, which has floats and is refused.",
+    "lines": [19, 98, 99, 101, 103, 104, 107, 116, 120, 124, 128, 132, 140, 144, 148, 152, 160, 164, 168, 172, 176, 181, 185, 189, 231, 235, 244, 248, 252, 322, 323, 324, 335, 344, 348, 361, 365, 369, 417, 418, 419, 428, 437, 441, 454, 458, 462]
+  }],
+  "linking": [{
+    "reason": "An instance shares a memory, a table or a mutable global with another one. The machine has no imported memory or table, and copies imported globals.",
+    "lines": [50, 68, 69, 71, 72, 75, 77, 81, 83, 154, 170, 172, 173, 175, 176, 178, 179, 181, 182, 188, 190, 192, 279, 288, 289, 291, 293, 306, 314, 315, 316, 317, 318, 319, 320, 321, 371, 387, 388]
+  }]
+}
