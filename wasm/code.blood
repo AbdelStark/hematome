@@ -95,6 +95,8 @@ pub fn Validated.module(v: Validated) -> view Module { v.module }
 pub fn Validated.types(v: Validated) -> [u32] { v.types }
 /// The type of each function, imports first, as in `types`.
 pub fn Validated.signatures(v: Validated) -> [u32] { v.signatures }
+/// Number of imported functions. Their indices come before those of `funcs`.
+pub fn Validated.imported(v: Validated) -> u32 { (v.signatures.len() - v.funcs.len()).to_u32() }
 /// The functions that the module defines.
 pub fn Validated.funcs(v: Validated) -> [Func] { v.funcs }
 pub fn Validated.ops(v: Validated) -> [Op] { v.code.ops }
