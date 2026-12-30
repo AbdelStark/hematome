@@ -1,7 +1,7 @@
 /// The hematome-parity command. `README.md` describes it.
 namespace hematome.parity
 
-const USAGE: str = "usage: blood run parity -- conformance [--supplement]"
+const USAGE: str = "usage: blood run parity -- conformance [--supplement]\n       blood run parity -- golden"
 const CORPUS: str = ".cache/corpus"
 
 /// A script as far as its files are concerned.
@@ -62,20 +62,35 @@ priv fn supplement() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     total.failures.is_empty() && total.passed != 0
 }
 
+/// Returns whether the machine equals every golden vector.
+priv fn golden_vectors() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}")?
+    for d in different { std.sys.Stdio.eprintln(d) }
+    std.sys.Stdio.write_out("golden: $count vectors, ${different.len()} different\n")?
+    count != 0 && different.is_empty()
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
-    let extra = args.len() == 2 && args[1] == "--supplement"
-    if args.is_empty() || args[0] != "conformance" || (args.len() != 1 && !extra) {
-        std.sys.Stdio.eprintln(USAGE)
-        return 2
-    }
-    try { if (if extra { supplement()? } else { conformance()? }) { 0 } else { 1 } } catch {
+    let command = std.text.join(args, " ")
+    try {
+        let ok = match command {
+            "conformance" => conformance()?
+            "conformance --supplement" => supplement()?
+            "golden" => golden_vectors()?
+            _ => {
+                std.sys.Stdio.eprintln(USAGE)
+                return 2
+            }
+        }
+        if ok { 0 } else { 1 }
+    } catch {
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")
             1
         }
         _ => {
-            std.sys.Stdio.eprintln("a file of the corpus is malformed")
+            std.sys.Stdio.eprintln("an input file is malformed")
             1
         }
     }

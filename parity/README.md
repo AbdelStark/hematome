@@ -48,6 +48,26 @@ blood run parity -- conformance --supplement
 
 The model starts a new instance for each call, and the runner does not. A function in a supplement must therefore set up all the state that it reads.
 
+## Golden vectors
+
+`golden/VERSION/` has runs of the model at that version. `blood run parity -- golden` repeats them in the machine and compares the traces, for the version that [`vm/spec_version.blood`](../vm/spec_version.blood) pins. `blood test` does the same. Together the vectors execute every opcode and end with every trap code.
+
+| File | Contents |
+|---|---|
+| `index.json` | For each vector: module, arguments, fuel, ending code, and SHA-256 of the trace |
+| `MODULE.wasm` | A module that exports `run`. Several vectors can share one |
+| `VECTOR.hmhs` | The [host script](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#host-scripts), if the vector has one. Without one, every host call is denied |
+| `VECTOR.hmst` | The [trace](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#step-trace-format), if it has at most 4,096 steps |
+
+To add a vector, write a module in [`vectors/`](vectors/) and add a line to the list in [`golden.mjs`](golden.mjs). Then write the directory again:
+
+```sh
+node parity/golden.mjs                 # needs lake, and wat2wasm from WABT 1.0.42
+node --test parity/golden.test.mjs     # every opcode and trap code still occurs
+```
+
+`golden.mjs` refuses to run if `spec/` has changes that are not committed. Never edit the directory by hand: CI writes it again and fails if the result differs. [The spec lock](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#spec-lock) applies to it.
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.

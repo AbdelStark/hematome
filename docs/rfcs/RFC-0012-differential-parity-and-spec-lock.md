@@ -95,7 +95,7 @@ The n-th host call receives the n-th reply, whatever it asks for. `fuel_remainin
 
 `parity/golden/<spec-version>/` holds, for each vector, the `.wasm` file, its arguments and host script, and the SHA-256 of its trace. Traces of at most 4,096 steps are stored in full, so that a failure can be read without running Lean. There is at least one vector for each opcode and each trap code.
 
-`hematome-parity regen` rewrites the directory from the Lean executable. It refuses to run if `spec/` has uncommitted changes.
+`node parity/golden.mjs` rewrites the directory of the version in `spec/VERSION` from the Lean executable. It refuses to run if `spec/` has uncommitted changes. The modules come from `parity/vectors/`, and `index.json` lists the vectors. The implementation is compared with the directory of the version that it pins.
 
 ### Generated modules
 

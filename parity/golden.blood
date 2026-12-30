@@ -1,0 +1,78 @@
+/// Compares the machine with the golden vectors of the model version that it follows (RFC-0012).
+namespace hematome.parity
+
+/// An entry of `index.json`. `parity/golden.mjs` writes it.
+@derive(std.Json)
+priv struct Vector { name: str, module: str, args: Vec<str>, fuel: u64, host: bool, stored: bool, sha256: str }
+
+/// Why a vector could not run. This is an error in its files, not a difference.
+priv struct BadVector { what: str }
+
+/// The trace of the exported function `entry`, called on a new instance.
+pub fn trace_run(
+    module: [u8], entry: str, args: [u64], fuel: u64, script: HostScript, state_hashes: bool
+) -> Vec<u8> fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, hematome.vm.MemoryTooLarge, BadVector } {
+    let v = hematome.wasm.validate(hematome.wasm.decode(module)?)?
+    let .Some(functions) = host_functions(v.module()) else { fail BadVector { what: "imports something other than host functions" } }
+    let found: Option<u32> = .None
+    for e in v.module().exports { if e.name == entry && e.kind == .Func { found = .Some(e.index) } }
+    let .Some(func) = found else { fail BadVector { what: "exports no function $entry" } }
+    let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel }, [])?
+    let trace = hematome.vm.Trace.new(module, state_hashes)
+    provide { HostBus.Scripted(functions.view_of(), script) } {
+        let stop = m.initialize_traced(v, mut trace)
+        if stop == .Finished { stop = m.invoke_traced(v, func, args, mut trace) }
+        trace.finish(m, v, stop)
+    }
+}
+
+/// The value in `i32:7` or `i64:7`, which is unsigned.
+priv fn argument(text: str) -> u64 fails { BadVector } {
+    let digits = std.text.strip_prefix(text, "i32:") ?? (std.text.strip_prefix(text, "i64:") ?? "")
+    std.num.parse_u64(digits) catch { _ => fail BadVector { what: "not an argument: $text" } }
+}
+
+/// Runs the vectors in `dir` and returns their number and one line for each that differs.
+pub fn golden(dir: str) -> (u64, Vec<str>)
+needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let vectors = std.json.decode<Vec<Vector>>(std.sys.Fs.read_text("$dir/index.json")?)?
+    let different: Vec<str> = []
+    for v in vectors {
+        let module = std.sys.Fs.read("$dir/${v.module}.wasm")?
+        let script = if v.host { HostScript.read(std.sys.Fs.read("$dir/${v.name}.hmhs")?)? } else { HostScript {} }
+        let run: Result<Vec<u8>, str> = try {
+            let args: Vec<u64> = []
+            for a in v.args { args.push(argument(a)?) }
+            .Ok(trace_run(module, "run", args, v.fuel, script, false)?)
+        } catch {
+            hematome.wasm.DecodeError { code, at } => .Err("$code at $at")
+            hematome.wasm.ValidationError { code, at } => .Err("$code at $at")
+            hematome.vm.MemoryTooLarge { pages } => .Err("$pages pages at the start")
+            BadVector { what } => .Err(what)
+        }
+        let got = match move run {
+            .Ok(trace) => trace
+            .Err(why) => {
+                different.push("${v.name}: did not run: $why")
+                continue
+            }
+        }
+        // The file is for people and for the first difference. The hash decides.
+        let same = std.text.to_hex(std.crypto.sha256(got).to_vec()) == v.sha256
+        if v.stored {
+            let want = std.sys.Fs.read("$dir/${v.name}.hmst")?
+            if got != want { different.push("${v.name}: differs from its trace at record ${first_difference(want, got)}") }
+            else if !same { different.push("${v.name}: its trace does not have the hash in index.json") }
+        } else if !same {
+            different.push("${v.name}: differs")
+        }
+    }
+    (vectors.len(), different)
+}
+
+/// The number of the first record that differs in two traces that are not equal.
+priv fn first_difference(a: [u8], b: [u8]) -> u64 {
+    let at = 0
+    while at < a.len() && at < b.len() && a[at] == b[at] { at += 1 }
+    if at < 40 { 0 } else { (at - 40) / 64 }
+}

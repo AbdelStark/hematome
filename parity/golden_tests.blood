@@ -1,0 +1,39 @@
+namespace hematome.parity
+
+test "the machine equals every golden vector" {
+    provide { std.sys.Host } {
+        let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}")?
+        assert count > 0 && different.is_empty()
+    }
+}
+
+test "the first difference is a record number" {
+    let a: Vec<u8> = Vec.filled(40 + 3 * 64, 0)
+    for (at, record) in [(0u64, 0u64), (40, 0), (103, 0), (104, 1), (231, 2)] {
+        let b = a.clone()
+        b[at] = 1
+        assert first_difference(a, b) == record
+    }
+    // One trace is a prefix of the other.
+    assert first_difference(a, a[0..104]) == 1
+}
+
+test "a host script is read up to its last byte" {
+    let file: Vec<u8> = [0x48, 0x4D, 0x48, 0x53, 1, 0, 2, 0, 0, 0, 7, 8, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9]
+    let script = HostScript.read(file)?
+    assert script.credential == [7, 8] && script.replies.len() == 1
+    assert script.replies[0].result == 5 && script.replies[0].bytes == [9]
+    for end in 0..file.len() {
+        // Without the reply it is a script too.
+        assert (try HostScript.read(file[0..end])).is_ok() == (end == 12)
+    }
+}
+
+test "a credential is found wherever it starts" {
+    let script = HostScript { credential: [7, 8] }
+    for (bytes, found) in [([7u8, 8, 0], true), ([0, 7, 8], true), ([7, 0, 8], false), ([7, 7, 8], true)] {
+        assert leaks(script, bytes) == found
+    }
+    let empty: Vec<u8> = []
+    assert !leaks(script, [8]) && !leaks(HostScript {}, [7, 8]) && !leaks(script, empty)
+}
