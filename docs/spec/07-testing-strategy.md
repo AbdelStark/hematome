@@ -29,7 +29,7 @@ The scope excludes floating point, so each command is classified mechanically:
 
 A survey of the corpus at that commit counted 18,438 assertions: 3,837 in float-free modules, of which 430 are text-only, and 14,601 float-bearing. The converted corpus has the same counts. [`parity/corpus.json`](../../parity/corpus.json) records them for each file, and any change to them fails CI. This prevents a classifier bug from silently shrinking coverage.
 
-Fifteen corpus files retain nothing, among them `left-to-right`, `unwind`, `unreachable` and `memory_redundancy`. Integer-only equivalents of the control-flow cases in those files are written by hand and stored in `parity/supplement/`.
+Fifteen corpus files retain nothing, among them `left-to-right`, `unwind`, `unreachable` and `memory_redundancy`. Integer-only equivalents of the control-flow cases in those files are written by hand and stored in [`parity/supplement/`](../../parity/README.md#supplements). Both implementations run them.
 
 Two mappings need care. The corpus expects `call stack exhausted`, which corresponds to trap 9 or 10. Its spectest imports are provided by a test-only linker table that is not reachable from `sandbox`.
 

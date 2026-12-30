@@ -1,8 +1,8 @@
 /// The hematome-parity command. `README.md` describes it.
 namespace hematome.parity
 
-const USAGE: str = "usage: blood run parity -- conformance"
-const CORPUS: str = ".cache/corpus/converted"
+const USAGE: str = "usage: blood run parity -- conformance [--supplement]"
+const CORPUS: str = ".cache/corpus"
 
 /// A script as far as its files are concerned.
 @derive(std.Json)
@@ -15,29 +15,38 @@ priv struct FileList { commands: Vec<FileCommand> }
 @derive(Copy, std.Json)
 priv struct Count { retained: u64 }
 
-/// Runs every script of the corpus. Returns whether nothing failed and nothing was left out.
-priv fn conformance() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let skipped = std.json.decode<Map<str, Vec<Skipped>>>(std.sys.Fs.read_text("parity/skipped.json")?)?
-    let files: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(CORPUS)? if e.name.ends_with(".json")]
+/// Runs every script in `dir` and prints what failed and the totals.
+priv fn run_scripts(dir: str, skipped: Map<str, Vec<Skipped>>) -> Report
+needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let files: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(dir)? if e.name.ends_with(".json")]
     files.sort()
     let total = Report {}
     for file in files {
         let name = std.text.strip_suffix(file, ".json") ?? file
-        let json = std.sys.Fs.read_text("$CORPUS/$file")?
+        let json = std.sys.Fs.read_text("$dir/$file")?
         let modules: Map<str, Vec<u8>> = Map.new()
         for c in std.json.decode<FileList>(json)?.commands {
-            if c.filename is .Some(f) && c.class != "text" { modules.insert(f.clone(), std.sys.Fs.read("$CORPUS/$f")?) }
+            if c.filename is .Some(f) && c.class != "text" { modules.insert(f.clone(), std.sys.Fs.read("$dir/$f")?) }
         }
         let none: Vec<Skipped> = []
         let here: view Vec<Skipped> = skipped.get_view(name) ?? none
         let r = run_script(json, modules, here.view_of())?
-        for f in r.failures { std.sys.Stdio.eprintln("$name.wast:$f") }
         total.passed += r.passed
         total.skipped += r.skipped
         total.refused += r.refused
-        for f in r.failures { total.failures.push(f.clone()) }
+        for f in r.failures {
+            std.sys.Stdio.eprintln("$name.wast:$f")
+            total.failures.push(f.clone())
+        }
     }
     std.sys.Stdio.write_out("conformance: ${total.passed} assertions passed, ${total.skipped} skipped, ${total.failures.len()} commands failed, ${total.refused} modules with floats refused\n")?
+    total
+}
+
+/// Returns whether nothing failed and nothing was left out.
+priv fn conformance() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let skipped = std.json.decode<Map<str, Vec<Skipped>>>(std.sys.Fs.read_text("parity/skipped.json")?)?
+    let total = run_scripts("$CORPUS/converted", skipped)?
     let counts = std.json.decode<Map<str, Count>>(std.sys.Fs.read_text("parity/corpus.json")?)?
     let .Some(want) = counts.get_view("total") else { fail std.Malformed { at: 0 } }
     let ran = total.passed + total.skipped
@@ -48,13 +57,19 @@ priv fn conformance() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sy
     total.failures.is_empty()
 }
 
+priv fn supplement() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let total = run_scripts("$CORPUS/supplement", Map.new())?
+    total.failures.is_empty() && total.passed != 0
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
-    if args.len() != 1 || args[0] != "conformance" {
+    let extra = args.len() == 2 && args[1] == "--supplement"
+    if args.is_empty() || args[0] != "conformance" || (args.len() != 1 && !extra) {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
-    try { if conformance()? { 0 } else { 1 } } catch {
+    try { if (if extra { supplement()? } else { conformance()? }) { 0 } else { 1 } } catch {
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("$path: $kind")
             1

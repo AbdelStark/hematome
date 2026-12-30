@@ -1,6 +1,6 @@
 // Fetches the WebAssembly 1.0 test corpus, converts it with WABT, and sorts its assertions into the
 // classes of docs/spec/07-testing-strategy.md#conformance-profile. Fails if the number in any class
-// differs from corpus.json. Needs wast2json and wasm-objdump on the PATH.
+// differs from corpus.json. Also converts the supplements, which must be free of floats. Needs wast2json and wasm-objdump on the PATH.
 // usage: node parity/corpus.mjs [--update]
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -76,6 +76,18 @@ export function count(commands) {
   return n
 }
 
+/// Converts the scripts of `supplement/` to `dir` and returns their commands by name.
+export function convertSupplements(dir) {
+  const source = fileURLToPath(new URL('supplement/', import.meta.url))
+  return Object.fromEntries(readdirSync(source).sort().map((f) => {
+    const name = f.slice(0, -'.wast'.length)
+    const commands = convert(name, readFileSync(join(source, f), 'latin1'), dir)
+    const other = commands.find((c) => c.class !== 'retained')
+    if (other) throw new Error(`${f}:${other.line}: a supplement must not have floats or quoted text`)
+    return [name, commands]
+  }))
+}
+
 export const add = (a, b) => Object.fromEntries(Object.entries(a).map(([k, v]) => [k, v + b[k]]))
 
 /// One line for each script whose counts differ, also if only one side has it.
@@ -88,8 +100,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (version !== WABT) throw new Error(`wast2json: need version ${WABT}, have ${version}`)
   const cache = join(root, '.cache', 'corpus')
   execFileSync(join(root, 'tools/fetch.sh'), [`https://github.com/WebAssembly/spec/archive/${COMMIT}.tar.gz`, cache])
-  const [source, dir] = [join(cache, 'source'), join(cache, 'converted')]
-  for (const d of [source, dir]) {
+  const [source, dir, supplement] = ['source', 'converted', 'supplement'].map((d) => join(cache, d))
+  for (const d of [source, dir, supplement]) {
     rmSync(d, { recursive: true, force: true })
     mkdirSync(d)
   }
@@ -99,6 +111,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const name = f.slice(0, -'.wast'.length)
     files[name] = count(convert(name, readFileSync(join(source, f), 'latin1'), dir))
   }
+  convertSupplements(supplement)
   const total = Object.values(files).reduce(add)
   if (process.argv[2] === '--update') {
     const lines = Object.entries({ total, ...files }).map(([f, n]) => `  ${JSON.stringify(f)}: ${JSON.stringify(n)}`)

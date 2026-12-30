@@ -23,6 +23,31 @@ A refusal counts only if it has the right reason: a module with floats must fail
 | `linking`, `elem` | 38 | They need a memory, a table or a mutable global that two instances share |
 | `binary` | 1 | The malformed module also has a float type, which is refused first |
 
+## Supplements
+
+Fifteen scripts of the corpus have assertions but no retained one, because each of their modules has a float somewhere. The cases in them that are not about floats are written again for integers in `supplement/`:
+
+| Supplement | Replaces | Cases |
+|---|---|---|
+| [`left-to-right`](supplement/left-to-right.wast) | `left-to-right` | Order of evaluation of operands, for every integer operator, store, call and `select` |
+| [`unwind`](supplement/unwind.wast) | `unwind` | Operands that a branch or `return` removes, and unreachable code after it |
+| [`unreachable`](supplement/unreachable.wast) | `unreachable` | `unreachable` in place of each kind of operand |
+| [`memory_redundancy`](supplement/memory_redundancy.wast) | `memory_redundancy` | Loads after overlapping stores |
+| [`endianness`](supplement/endianness.wast) | `endianness` | Byte order of loads and stores |
+| [`conversions`](supplement/conversions.wast) | `conversions` | Wrap and extend |
+
+The other nine test floats only and have no supplement: `f32`, `f32_bitwise`, `f32_cmp`, `f64`, `f64_bitwise`, `f64_cmp`, `float_exprs`, `float_memory` and `float_misc`.
+
+Both implementations run them:
+
+```sh
+node parity/corpus.mjs
+blood run parity -- conformance --supplement
+(cd spec && lake build hematome-spec) && node --test parity/supplement.test.mjs
+```
+
+The model starts a new instance for each call, and the runner does not. A function in a supplement must therefore set up all the state that it reads.
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.
