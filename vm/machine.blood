@@ -39,20 +39,81 @@ pub struct Machine {
     priv op: u64
     priv fuel: u64
     priv steps: u64
+    priv host_calls: u32
     priv limits: Limits
 }
 
-/// A machine with `limits.fuel` and the given memory and globals. An `i32` is zero-extended.
-pub fn Machine.new(limits: Limits, move memory: Memory, move globals: Vec<u64>) -> Machine {
+/// The module needs more memory at the start than `max_memory_pages` allows.
+@derive(Copy, Eq, Show)
+pub struct MemoryTooLarge { pub pages: u32 }
+
+/// Allocates an instance of the module. `imported_globals` are the values of its imported globals.
+/// Table and memory are empty until `initialize`.
+pub fn Machine.new(
+    code: hematome.wasm.Validated, limits: Limits, imported_globals: [u64]
+) -> Machine fails { MemoryTooLarge } {
+    let module = code.module()
+    let memory = if module.memories.is_empty() {
+        Memory.new(0, 0)
+    } else {
+        let bounds = module.memories[0]
+        if bounds.min > limits.max_memory_pages { fail MemoryTooLarge { pages: bounds.min } }
+        Memory.new(bounds.min, bounds.max ?? hematome.wasm.MAX_PAGES)
+    }
+    let globals: Vec<u64> = []
+    for g in imported_globals { globals.push(g) }
+    for init in code.global_inits() { globals.push(constant(init, imported_globals)) }
+    let elements = if module.tables.is_empty() { 0 } else { module.tables[0].min }
     Machine {
-        memory: move memory, table: [], globals: move globals, slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
-        frames: Vec.with_capacity(limits.max_call_depth.to_u64()), func: 0, op: 0, fuel: limits.fuel, steps: 0, limits
+        memory: move memory, table: Vec.filled(elements.to_u64(), EMPTY), globals: move globals
+        slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
+        frames: Vec.with_capacity(limits.max_call_depth.to_u64())
+        func: 0, op: 0, fuel: limits.fuel, steps: 0, host_calls: 0, limits
+    }
+}
+
+/// Value of a constant expression, which can only refer to imported globals.
+priv fn constant(init: hematome.wasm.Init, imported_globals: [u64]) -> u64 {
+    match init {
+        .Const { bits } => bits
+        .Global { index } => imported_globals[index]
+    }
+}
+
+/// Fills table and memory from the segments of the module and runs its start function, with the
+/// same fuel and limits as the calls that follow. Checks all segments before it copies any, element
+/// segments first.
+pub fn Machine.initialize(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus } {
+    let module = code.module()
+    let elements = [constant(i, m.globals) for i in code.element_offsets()]
+    let data = [constant(i, m.globals).to_u32() for i in code.data_offsets()]
+    for i in 0..elements.len() {
+        if elements[i] + module.elements[i].funcs.len() > m.table.len() { return .Trapped { code: .TableOutOfBounds } }
+    }
+    for i in 0..data.len() {
+        // A segment is shorter than the module, so its length fits 32 bits.
+        let length = module.data[i].bytes.len().to_u32()
+        if m.memory.slice(data[i], length).is_none() { return .Trapped { code: .MemoryOutOfBounds } }
+    }
+    for i in 0..elements.len() {
+        let at = elements[i]
+        for f in module.elements[i].funcs {
+            m.table[at] = f + 1
+            at += 1
+        }
+    }
+    for i in 0..data.len() { let _ = m.memory.write(data[i], module.data[i].bytes) }
+    match module.start {
+        .Some(func) => m.invoke(code, func, [])
+        .None => .Finished
     }
 }
 
 pub fn Machine.fuel(m: Machine) -> u64 { m.fuel }
 /// Completed steps. The instruction that ended a run is not one of them.
 pub fn Machine.steps(m: Machine) -> u64 { m.steps }
+/// Host calls that ran, including those that the host denied.
+pub fn Machine.host_calls(m: Machine) -> u32 { m.host_calls }
 pub fn Machine.memory(m: Machine) -> view Memory { m.memory }
 pub fn Machine.globals(m: Machine) -> [u64] { m.globals }
 /// Slots in use: the result after a return, and locals and operands of all frames after a trap.
@@ -60,7 +121,7 @@ pub fn Machine.stack(m: Machine) -> [u64] { m.slots[0..m.top] }
 
 /// Calls a function that the module defines, with arguments of the right types. `func` counts
 /// imports too. An `i32` argument is zero-extended.
-pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]) -> Stop {
+pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]) -> Stop needs { HostBus } {
     m.frames.clear()
     // Arguments that exceed the limit still fit, so that `enter` can report the trap.
     while m.slots.len() < args.len() { m.slots.push(0) }
@@ -112,6 +173,27 @@ priv fn resolve(table: [u32], code: hematome.wasm.Validated, index: u32, type: u
     func
 }
 
+/// Pays for a host call, checks its limit and its ranges, and then calls the host. The caller has
+/// paid for the step.
+priv fn call_host(
+    mut m: Machine, func: u32, args: [u64], mut fuel: u64
+) -> u64 needs { HostBus } fails { Trap } {
+    let used = HostBus.buffers(func, args)
+    let request = used.inputs[0].len.to_u64() + used.inputs[1].len.to_u64()
+    let cost = host_call_cost(request, used.output.len.to_u64()) - STEP_COST
+    if fuel < cost { fail Trap.OutOfFuel }
+    fuel -= cost
+    if m.host_calls >= m.limits.max_host_calls { fail Trap.HostCallLimit }
+    for r in [used.inputs[0], used.inputs[1], used.output] {
+        if m.memory.slice(r.addr, r.len).is_none() { fail Trap.MemoryOutOfBounds }
+    }
+    m.host_calls += 1
+    match HostBus.call(func, args, mut m.memory, fuel) {
+        .Value { bits } => bits
+        .Trap { code } => fail code
+    }
+}
+
 /// Removes `count` slots, below the top one if the branch carries it. Returns the new top.
 @inline
 @overflow(wrap)
@@ -129,7 +211,7 @@ priv fn unwind(mut slots: [u64], sp: u64, keep: bool, count: u64) -> u64 {
 /// The registers live in locals and go back to the machine at the end. Validation guarantees that
 /// operands and targets exist, so the bounds checks of the compiler never fire.
 @overflow(wrap)
-priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated) fails { Trap } {
+priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated) needs { HostBus } fails { Trap } {
     let ops = code.ops()
     let funcs = code.funcs()
     let targets = code.targets()
@@ -185,20 +267,36 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
             0x10 | 0x11 => {
                 let indirect = i.code == 0x11
                 let func = if indirect { resolve(m.table, code, slots[sp - 1].to_u32(), i.arg)? } else { i.arg }
-                m.fuel = fuel
-                m.top = if indirect { sp - 1 } else { sp }
-                let entered = try m.enter(mut slots, func, funcs[func - imported], next)
-                fuel = m.fuel
-                match entered {
-                    .Ok(_) => {
-                        base = m.frames[m.frames.len() - 1].base.to_u64()
-                        sp = m.top
-                        next = m.op
+                let top = if indirect { sp - 1 } else { sp }
+                if func < imported {
+                    let type = code.module().types[code.signatures()[func]]
+                    let first = top - type.params.len()
+                    match try call_host(mut m, func, slots[first..top], mut fuel) {
+                        .Ok(bits) => {
+                            sp = first + type.results.len()
+                            if sp != first { slots[first] = bits }
+                        }
+                        .Err(t) => {
+                            if t == .OutOfFuel { fuel += STEP_COST } else { sp = top }
+                            fail t
+                        }
                     }
-                    // The table index is still on the stack.
-                    .Err(t) => {
-                        if t == .OutOfFuel { fuel += STEP_COST }
-                        fail t
+                } else {
+                    m.fuel = fuel
+                    m.top = top
+                    let entered = try m.enter(mut slots, func, funcs[func - imported], next)
+                    fuel = m.fuel
+                    match entered {
+                        .Ok(_) => {
+                            base = m.frames[m.frames.len() - 1].base.to_u64()
+                            sp = m.top
+                            next = m.op
+                        }
+                        // The table index is still on the stack.
+                        .Err(t) => {
+                            if t == .OutOfFuel { fuel += STEP_COST }
+                            fail t
+                        }
                     }
                 }
             }

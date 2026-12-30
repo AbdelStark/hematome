@@ -2,8 +2,6 @@
 /// of checks.
 namespace hematome.wasm
 
-const MAX_PAGES: u32 = 65536
-
 /// Operand types. `ANY` is the bottom type that unreachable code produces.
 const ANY: u8 = 0
 const I32: u8 = 1

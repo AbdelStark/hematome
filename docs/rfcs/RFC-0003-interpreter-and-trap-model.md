@@ -39,23 +39,34 @@ pub struct Machine {
     priv table: Vec<u32>
     priv globals: Vec<u64>
     priv slots: Vec<u64>
-    priv top: u32
+    priv top: u64
     priv frames: Vec<Frame>
     priv func: u32
-    priv op: u32
+    priv op: u64
     priv fuel: u64
     priv steps: u64
+    priv host_calls: u32
     priv limits: Limits
 }
 
 pub enum Stop { Finished, Trapped { code: Trap } }
 
-pub fn Machine.run(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus }
+pub fn Machine.new(
+    code: hematome.wasm.Validated, limits: Limits, imported_globals: [u64]
+) -> Machine fails { MemoryTooLarge }
+pub fn Machine.initialize(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus }
+pub fn Machine.invoke(
+    mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]
+) -> Stop needs { HostBus }
 ```
 
 Locals and operands share `slots`. A frame's locals start at `base`, and its operands follow. Arguments pushed by the caller become the callee's first locals without copying. `slots` is allocated once at `max_value_slots`, and a call checks that the callee's declared maximum operand height fits before entering it. The validator computes that height.
 
 Table entries store the function index plus one; zero means uninitialized.
+
+### Instantiation
+
+`Machine.new` allocates memory, table and globals. `Machine.initialize` checks all element segments (trap 5) and then all data segments (trap 4) before it copies any of them. It then runs the start function, which shares fuel and limits with the calls that follow.
 
 ### Arithmetic
 
@@ -82,13 +93,26 @@ A module can plan for step 1, because the Wasm specification defines it. Step 2 
 `vm` does not know about capabilities. It calls:
 
 ```blood
+pub struct Range { pub addr: u32, pub len: u32 }
+pub struct Buffers { pub inputs: [Range; 2], pub output: Range }
+pub enum HostResult { Value { bits: u64 }, Trap { code: Trap } }
+
 pub service HostBus {
-    fn call(import: u32, args: [u64], mut memory: Memory, mut fuel: u64) -> HostResult;
+    fn buffers(import: u32, args: [u64]) -> Buffers
+    fn call(import: u32, args: [u64], mut memory: Memory, fuel: u64) -> HostResult
 }
-@derive(Copy) pub enum HostResult { Value { bits: u64 }, Trap { code: Trap } }
 ```
 
-`sandbox` provides the layer that decodes arguments and dispatches to `cap` services. Blood resolves service calls at compile time.
+A host call runs in this order:
+
+1. `buffers` says which memory the call uses. It has no effect.
+2. The machine charges for the call from the lengths of the buffers ([RFC-0004](RFC-0004-fuel-metering.md#cost-table-version-1)).
+3. It checks `max_host_calls` (trap 14) and all ranges (trap 4).
+4. `call` does the work. It receives the fuel that is left.
+
+The cost and the range checks are therefore in the machine, and no `HostBus` layer can skip them.
+
+`sandbox` provides the layer that decodes requests and dispatches to `cap` services. Blood resolves service calls at compile time.
 
 ### Determinism
 

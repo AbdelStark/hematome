@@ -75,9 +75,19 @@ priv fn operator(op: u8) -> hematome.wasm.Validated fails { hematome.wasm.Decode
     module([Source { params, results: [result], locals: [0], code }])?
 }
 
+/// For modules without imports.
+layer HostBus.Unused: HostBus {
+    fn buffers(import: u32, args: [u64]) -> Buffers { assert false }
+    fn call(import: u32, args: [u64], mut memory: Memory, fuel: u64) -> HostResult { assert false }
+}
+
+priv fn launch(mut m: Machine, v: hematome.wasm.Validated, func: u32, args: [u64]) -> Stop {
+    provide { HostBus.Unused } { m.invoke(v, func, args) }
+}
+
 priv fn run(v: hematome.wasm.Validated, args: [u64]) -> Result<u64, Trap> {
-    let m = Machine.new(Limits { fuel: 1000, max_value_slots: 64, max_call_depth: 4 }, Memory.new(0, 0), [0, 0])
-    match m.invoke(v, 0, args) {
+    let .Ok(m) = try Machine.new(v, Limits { fuel: 1000, max_value_slots: 64, max_call_depth: 4 }, []) else { assert false }
+    match launch(mut m, v, 0, args) {
         .Finished => .Ok(m.stack()[0])
         .Trapped { code } => .Err(code)
     }
@@ -220,8 +230,8 @@ test "locals, globals, drop and select" {
         0x20, 3, 0x42, 7, 0x23, 0, 0x1B  // select(local 3, 7, global 0)
     ] }])?
     for (condition, want) in [(0u64, 7u64), (1, 0x123456789), (0x80000000, 0x123456789)] {
-        let m = Machine.new(Limits { fuel: 15, max_value_slots: 16 }, Memory.new(0, 0), [0, 0])
-        assert m.invoke(v, 0, [condition, 0x123456789]) == .Finished
+        let m = Machine.new(v, Limits { fuel: 15, max_value_slots: 16 }, [])?
+        assert launch(mut m, v, 0, [condition, 0x123456789]) == .Finished
         assert m.stack() == [want] && m.globals() == [condition, 0x123456789]
         // One unit for the two locals and one for each op. The final return is paid for, but it is
         // not a step.
@@ -232,8 +242,8 @@ test "locals, globals, drop and select" {
 test "fuel is charged before each instruction" {
     let v = module([Source { params: [], results: [I32], locals: [0], code: [0x41, 1, 0x41, 0, 0x6D] }])?
     for fuel in 0..5u64 {
-        let m = Machine.new(Limits { fuel, max_value_slots: 16 }, Memory.new(0, 0), [0, 0])
-        let stop = m.invoke(v, 0, [])
+        let m = Machine.new(v, Limits { fuel, max_value_slots: 16 }, [])?
+        let stop = launch(mut m, v, 0, [])
         // The division traps with its operands on the stack, after it is paid for.
         let (code, steps, left, height): (Trap, u64, u64, u64) =
             if fuel < 3 { (.OutOfFuel, fuel, 0, fuel) } else { (.IntegerDivideByZero, 2, fuel - 3, 2) }
@@ -248,22 +258,22 @@ test "locals and operands must fit before the function starts" {
         0x41, 1, 0x41, 2, 0x41, 3, 0x1A, 0x1A, 0x1A
     ] }])?
     for slots in [0u32, 1, 2, 12, 13] {
-        let m = Machine.new(Limits { fuel: 8, max_value_slots: slots }, Memory.new(0, 0), [0, 0])
-        let stop = m.invoke(v, 0, [5, 6])
+        let m = Machine.new(v, Limits { fuel: 8, max_value_slots: slots }, [])?
+        let stop = launch(mut m, v, 0, [5, 6])
         if slots == 13 {
             assert stop == .Finished && m.steps() == 6 && m.stack().is_empty()
         } else {
             assert stop == .Trapped { code: .ValueStackExceeded } && m.stack() == [5, 6] && m.fuel() == 7
         }
     }
-    let m = Machine.new(Limits { fuel: 0, max_value_slots: 0 }, Memory.new(0, 0), [0, 0])
-    assert m.invoke(v, 0, [5, 6]) == .Trapped { code: .OutOfFuel } && m.stack() == [5, 6]
+    let m = Machine.new(v, Limits { fuel: 0, max_value_slots: 0 }, [])?
+    assert launch(mut m, v, 0, [5, 6]) == .Trapped { code: .OutOfFuel } && m.stack() == [5, 6]
 }
 
 /// Runs function 0 with these limits and returns the machine for inspection.
 priv fn finish(v: hematome.wasm.Validated, args: [u64], limits: Limits) -> (Stop, Machine) {
-    let m = Machine.new(limits, Memory.new(1, 4), [0, 0])
-    let stop = m.invoke(v, 0, args)
+    let .Ok(m) = try Machine.new(v, limits, []) else { assert false }
+    let stop = launch(mut m, v, 0, args)
     (stop, move m)
 }
 
@@ -356,9 +366,9 @@ test "a callee that does not fit traps before any write" {
         Source { params: [I32], results: [], locals: [1, 2, I64], code: [0x41, 1, 0x41, 1, 0x41, 1, 0x1A, 0x1A, 0x1A] }
     ])?
     assert finish(v, [], Limits { fuel: 100, max_value_slots: 7 }).0 == .Finished
-    let m = Machine.new(Limits { fuel: 100, max_value_slots: 6 }, Memory.new(0, 0), [0, 0])
+    let m = Machine.new(v, Limits { fuel: 100, max_value_slots: 6 }, [])?
     for i in 0..6u64 { m.slots[i] = 1000 + i }
-    assert m.invoke(v, 0, []) == .Trapped { code: .ValueStackExceeded }
+    assert launch(mut m, v, 0, []) == .Trapped { code: .ValueStackExceeded }
     assert m.slots == [7, 8, 1002, 1003, 1004, 1005] && m.top == 2 && m.frames.len() == 1 && m.func == 0 && m.op == 2
     // The call and its two locals are paid for.
     assert m.steps() == 2 && m.fuel() == 96
@@ -395,9 +405,9 @@ test "call_indirect checks bounds, then the element, then the type" {
         (4, .Err(.UninitializedElement)), (5, .Err(.TableOutOfBounds)), (0xFFFFFFFF, .Err(.TableOutOfBounds))
     ]
     for (index, want) in cases {
-        let m = Machine.new(Limits { fuel: 100, max_value_slots: 32 }, Memory.new(0, 0), [0, 0])
+        let m = Machine.new(v, Limits { fuel: 100, max_value_slots: 32 }, [])?
         m.table = table.clone()
-        match m.invoke(v, 0, [index]) {
+        match launch(mut m, v, 0, [index]) {
             .Finished => assert want == .Ok(m.stack()[0])
             // The call costs one unit, and its operands stay.
             .Trapped { code } => assert want == .Err(code) && m.stack() == [index, 40, index] && m.fuel() == 97 && m.steps() == 2
@@ -414,9 +424,9 @@ test "an indirect call has the cost and limits of a direct one" {
         (6u64, 9u32, 2u32, Stop.Finished, 0u64), (3, 9, 2, .Trapped { code: .OutOfFuel }, 2)
         (6, 8, 2, .Trapped { code: .ValueStackExceeded }, 2), (6, 8, 1, .Trapped { code: .CallDepthExceeded }, 2)
     ] {
-        let m = Machine.new(Limits { fuel, max_value_slots: slots, max_call_depth: depth }, Memory.new(0, 0), [0, 0])
+        let m = Machine.new(v, Limits { fuel, max_value_slots: slots, max_call_depth: depth }, [])?
         m.table = [2]
-        assert m.invoke(v, 0, []) == stop && m.fuel() == left
+        assert launch(mut m, v, 0, []) == stop && m.fuel() == left
         assert m.stack().len() == if stop == .Finished { 0 } else { 1 }
     }
 }

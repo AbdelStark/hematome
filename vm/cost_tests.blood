@@ -18,8 +18,8 @@ test "a call pays for the locals of the callee" {
         let (stop, m) = finish(v, [], Limits { fuel: 100 })
         assert stop == .Finished && m.fuel() == 100 - cost - 2
         // An entry from outside is not a step, and pays for the locals only.
-        let direct = Machine.new(Limits { fuel: 100 }, Memory.new(0, 0), [0, 0])
-        assert direct.invoke(v, 1, []) == .Finished && direct.fuel() == 100 - (cost - 1) - 1
+        let direct = Machine.new(v, Limits { fuel: 100 }, [])?
+        assert launch(mut direct, v, 1, []) == .Finished && direct.fuel() == 100 - (cost - 1) - 1
     }
 }
 
