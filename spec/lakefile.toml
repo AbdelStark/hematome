@@ -1,0 +1,8 @@
+name = "hematome-spec"
+defaultTargets = ["Hematome", "Statements"]
+
+[[lean_lib]]
+name = "Hematome"
+
+[[lean_lib]]
+name = "Statements"

@@ -31,7 +31,14 @@ node tools/links.mjs
 node --test 'tools/*.test.mjs'
 ```
 
-CI installs the compiler with `tools/install-blood.sh`, which refuses an archive that does not match `tools/blood.sha256`.
+The proof gates need Lean 4.37.0, which `elan` installs from `spec/lean-toolchain`. [spec/README.md](spec/README.md) explains them:
+
+```sh
+node spec/gate/gate.mjs
+node --test 'spec/gate/*.test.mjs'
+```
+
+CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that does not match `tools/downloads.sha256`.
 
 ## Core rules
 

@@ -8,5 +8,6 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 
 - Specification corpus, RFCs 0001 to 0016 and the implementation tracker
 - Blood workspace with the package graph of section 01
+- Lean project for the reference model, with gates for forbidden words, warnings, axioms and weakened theorems
 - Gates for core purity and documentation links
 - CI on Linux x86-64 and macOS arm64 with a verified compiler archive

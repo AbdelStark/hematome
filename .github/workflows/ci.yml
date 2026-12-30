@@ -38,6 +38,24 @@ jobs:
           node-version: 24
       - run: node tools/links.mjs
 
+  spec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: |
+          archive=lean-4.37.0-linux.tar.zst
+          tools/fetch.sh "https://github.com/leanprover/lean4/releases/download/v4.37.0/$archive" "$HOME/lean"
+          tar --zstd -xf "$HOME/lean/$archive" -C "$HOME/lean" --strip-components 1
+          echo "$HOME/lean/bin" >> "$GITHUB_PATH"
+      - run: node spec/gate/gate.mjs
+      - run: node --test 'spec/gate/*.test.mjs'
+
   blood:
     strategy:
       fail-fast: false
@@ -54,7 +72,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/blood/*.tar.gz
-          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/blood.sha256') }}
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
       - run: |
           tools/install-blood.sh "$HOME/blood"
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"

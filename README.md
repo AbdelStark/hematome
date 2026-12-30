@@ -17,6 +17,7 @@ One Blood workspace (`workspace.blood`). Each Blood package is named `hematome.<
 
 | Directory | Contents |
 |---|---|
+| `spec/` | Lean 4 model and its proofs |
 | `wasm/` | Binary decoder, validator, flat code |
 | `vm/` | Interpreter, memory, tables, fuel, traps |
 | `taint/` | Linear types for sensitive bytes, scanner, vault, audit sink |
