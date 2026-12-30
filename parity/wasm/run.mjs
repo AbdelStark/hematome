@@ -1,44 +1,12 @@
 // Runs the conformance scripts, the golden vectors and generated modules in the machine as WebAssembly,
 // and compares the outputs with those of the native machine as bytes. The scripts come from
 // `node parity/corpus.mjs`. usage: node parity/wasm/run.mjs [SEEDS]
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { imports } from '../../tools/wasm-imports.mjs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { blood, build, root } from './machine.mjs'
 
-const root = fileURLToPath(new URL('../..', import.meta.url))
 const seeds = Number(process.argv[2] ?? 500)
-const blood = (...args) => execFileSync('blood', args, { cwd: root, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] })
-
-const file = join(root, '.cache/parity.wasm')
-mkdirSync(dirname(file), { recursive: true })
-blood('build', 'hematome.parity', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '--release', '-o', file)
-const bytes = readFileSync(file)
-if (imports(bytes).length > 0) throw new Error(`the module has imports: ${imports(bytes)}`)
-const module = new WebAssembly.Module(bytes)
-
-/// Calls an export in a new instance, because a trap would leave an old one unusable. Byte arrays
-/// become a pointer and a length.
-function output(name, ...args) {
-  const wasm = new WebAssembly.Instance(module, {}).exports
-  wasm.__wasm_call_ctors()
-  const buffer = (length) => [wasm.blood_alloc(Math.max(length, 1), 16) >>> 0, length]
-  const out = buffer(1 << 16)
-  const flat = args.flatMap((a) => {
-    if (!(a instanceof Uint8Array)) return [BigInt(a)]
-    const at = buffer(a.length)
-    new Uint8Array(wasm.memory.buffer, ...at).set(a)
-    return at
-  })
-  try {
-    const length = Number(wasm[name](...flat, ...out))
-    if (length > out[1]) throw new Error(`the output has ${length} bytes`)
-    return Buffer.from(new Uint8Array(wasm.memory.buffer, out[0], length))
-  } catch (e) {
-    return Buffer.from(`${name}: ${e.message}\n`)
-  }
-}
+const output = build('parity')
 
 const read = (...path) => readFileSync(join(...path))
 const lines = []

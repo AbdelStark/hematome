@@ -68,6 +68,13 @@ priv fn compared(c: Case, first: Evidence, second: Evidence, canaries: [Canary])
     judged(c, first.ending.clone(), move problems)
 }
 
+/// The lines about a case. They have no random text, so they are equal on each target.
+priv fn report(name: str, r: CaseResult) -> str {
+    let lines: Vec<str> = ["${if r.problems.is_empty() { "held" } else { "FAILED" }} $name: ${r.ending}\n"]
+    for p in r.problems { lines.push("  $p\n") }
+    std.text.join(lines, "")
+}
+
 priv fn broken(move why: str) -> CaseResult { CaseResult { ending: "no run", problems: [move why] } }
 
 /// A guest that returns has escaped, whatever the case expects.

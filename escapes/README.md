@@ -44,6 +44,8 @@ A guest that returns fails its case, whatever `expect` says.
 
 The runner runs each case twice and compares everything that the runs left behind. It also searches the final guest memory, the outcome, the audit log and the requests for each canary, as it is, in hex and in base64. It does not search guest memory for a canary that the module contains.
 
+`node escapes/wasm.mjs` runs the cases in the machine as WebAssembly too, and requires the same lines as from the native command. `coverage.test.mjs` checks that a case or a [golden vector](../parity/README.md#golden-vectors) ends with each trap code.
+
 To add a case, write the four files, predict the ending from the source, and compare it with what the runner prints. Do not copy an ending that you cannot explain.
 
 ## Refusal cases
