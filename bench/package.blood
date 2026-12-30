@@ -1,5 +1,5 @@
 Package {
     name: "hematome.bench"
-    deps: [Dep { name: "hematome.sandbox" }]
+    deps: [Dep { name: "hematome.vm" }, Dep { name: "hematome.cap" }, Dep { name: "hematome.sandbox" }]
     caps: [.Fs, .Stdio]
 }

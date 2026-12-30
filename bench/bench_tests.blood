@@ -1,0 +1,31 @@
+namespace hematome.bench
+
+// About 190 million instructions, in a debug build.
+@timeout(secs: 120)
+test "each workload returns its result within its fuel" {
+    provide { std.sys.Host } {
+        let all = workloads()?
+        assert [w.id.clone() for w in all] == ["fib", "sieve", "loop", "tiny", "calls"]
+        for w in all { assert returned(run(load(w)?, w.args)?, w.result) }
+    }
+}
+
+test "the reduced sizes agree with the Lean model" {
+    provide { std.sys.Host } {
+        for w in workloads()? {
+            let o = run(load(w)?, w.reduced.args)?
+            assert returned(o, w.reduced.result) && o.steps == w.reduced.steps && o.fuel_left == w.reduced.fuel_left
+        }
+    }
+}
+
+test "a wrong result, a trap and another type are noticed" {
+    provide { std.sys.Host } {
+        let w = workloads()?[0].clone()
+        let fib = load(w)?
+        let o = run(fib, ["i32:10"])?
+        assert returned(o, "i32:55") && !returned(o, "i32:56") && !returned(o, "i64:55") && !returned(o, "55")
+        w.fuel = 1000
+        assert !returned(run(load(w)?, ["i32:10"])?, "i32:55")
+    }
+}
