@@ -1,0 +1,167 @@
+/// Files in directories of the host. Each step of a path is opened relative to the directory before it
+/// and follows no link, so no change to the tree can lead a guest out of its mount. See RFC-0007.
+namespace hematome.host
+
+/// The directories behind the mounts of a manifest, in the order of the mounts.
+pub linear struct MountDirs { priv dirs: Vec<std.os.DirFd> }
+
+pub fn MountDirs.new() -> MountDirs { MountDirs { dirs: Vec.new_linear() } }
+
+/// Opens the directory of the next mount. `path` is from the embedder, so links in it are followed.
+pub fn MountDirs.add(mut m: MountDirs, path: str) needs { std.os.Libc } fails { std.os.Errno } {
+    m.dirs.push_linear(std.os.DirFd.open_dir(path)?)
+}
+
+pub fn MountDirs.close(move m: MountDirs) needs { std.os.Libc } {
+    let MountDirs { dirs } = move m
+    dirs.drain_with { move dir => dir.close_quiet() }
+}
+
+/// Serves `dirs` until the run ends, and closes them then. A mount without a directory is `Io`.
+pub layer DirStore(move dirs: MountDirs): hematome.cap.FsStore needs { std.os.Libc } {
+    defer MountDirs.close(move dirs)
+    fn read(mount: u32, path: hematome.taint.Cleared, offset: u64, max: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        read_at(dirs, mount, path.view(), offset, max)?
+    }
+    fn write(mount: u32, path: hematome.taint.Cleared, offset: u64, move data: hematome.taint.Cleared, how: hematome.cap.WriteHow) -> u32 fails { hematome.cap.CapError } {
+        defer data.finish()
+        write_at(dirs, mount, path.view(), offset, data.view(), how)?
+    }
+    fn stat(mount: u32, path: hematome.taint.Cleared) -> hematome.cap.FileInfo fails { hematome.cap.CapError } {
+        stat_at(dirs, mount, path.view())?
+    }
+    fn list(mount: u32, path: hematome.taint.Cleared, start: u32, max: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        hematome.cap.encode_entries(entries_at(dirs, mount, path.view())?, start, max)?
+    }
+}
+
+priv fn read_at(m: MountDirs, mount: u32, path: [u8], offset: u64, max: u32) -> Vec<u8> needs { std.os.Libc } fails { hematome.cap.CapError } {
+    let file = open_file(m, mount, path, std.os.O_RDONLY)?
+    defer std.os.close_quiet(move file)
+    let size = size_of(file)?
+    let out = Vec.zeroed_u8(std.num.min(max.to_u64(), size - std.num.min(offset, size)))
+    let done = 0u64
+    while done < out.len() {
+        let n = try { file.pread(mut out[done..], offset + done)? } catch { _ => fail hematome.cap.CapError.Io }
+        if n == 0 { break }
+        done += n
+    }
+    out.truncate(done)
+    move out
+}
+
+priv fn write_at(m: MountDirs, mount: u32, path: [u8], offset: u64, data: [u8], how: hematome.cap.WriteHow) -> u32 needs { std.os.Libc } fails { hematome.cap.CapError } {
+    let file = open_file(m, mount, path, std.os.O_WRONLY | if how.create { std.os.O_CREAT } else { 0 })?
+    defer std.os.close_quiet(move file)
+    let _ = size_of(file)?
+    try {
+        // Not with `O_TRUNC`, because only now it is sure that this is a file.
+        if how.truncate { std.os.ftruncate(mut file, 0)? }
+        let done = 0u64
+        while done < data.len() { done += file.pwrite(data[done..], offset.saturating_add(done))? }
+    } catch { _ => fail hematome.cap.CapError.Io }
+    data.len().to_u32()
+}
+
+priv fn stat_at(m: MountDirs, mount: u32, path: [u8]) -> hematome.cap.FileInfo needs { std.os.Libc } fails { hematome.cap.CapError } {
+    let (directory, name) = split_last(path)
+    let parent = open_directory(m, mount, directory)?
+    defer parent.close_quiet()
+    let st = try { parent.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW)? } catch { e => fail refusal(parent, name, e) }
+    match kind_of(st) {
+        .File => hematome.cap.FileInfo { size: std.sys.stat_size(st).to_u64(), kind: .File }
+        .Dir => hematome.cap.FileInfo { size: 0, kind: .Directory }
+        .Symlink => fail hematome.cap.CapError.Denied { reason: .FsSymlink }
+        .Other => fail hematome.cap.CapError.Io
+    }
+}
+
+/// The files and directories in a directory. A guest can use nothing else, so links, devices and names
+/// that are not UTF-8 are left out.
+priv fn entries_at(m: MountDirs, mount: u32, path: [u8]) -> Vec<(Vec<u8>, hematome.cap.FileKind)> needs { std.os.Libc } fails { hematome.cap.CapError } {
+    let directory = open_directory(m, mount, path)?
+    defer directory.close_quiet()
+    let found = try { directory.list_dir()? } catch { _ => fail hematome.cap.CapError.Io }
+    let entries: Vec<(Vec<u8>, hematome.cap.FileKind)> = []
+    for e in found {
+        match e.kind {
+            .File => entries.push((std.bytes.of_str(e.name), .File))
+            .Dir => entries.push((std.bytes.of_str(e.name), .Directory))
+            .Symlink | .Other => ()
+        }
+    }
+    move entries
+}
+
+/// Opens a directory below a mount one component at a time.
+priv fn open_directory(m: MountDirs, mount: u32, path: [u8]) -> std.os.DirFd needs { std.os.Libc } fails { hematome.cap.CapError } {
+    if mount.to_u64() >= m.dirs.len_linear() { fail hematome.cap.CapError.Io }
+    // A descriptor of its own, because the position in a list belongs to the descriptor.
+    let at = step(m.dirs.view_linear()[mount.to_u64()], [0x2E])?
+    let start = 0u64
+    while start < path.len() {
+        let end = start
+        while end < path.len() && path[end] != 0x2F { end += 1 }
+        let next = try { step(at, path[start..end])? } catch {
+            e => {
+                at.close_quiet()
+                fail e
+            }
+        }
+        at.close_quiet()
+        at = move next
+        start = end + 1
+    }
+    move at
+}
+
+priv fn step(from: std.os.DirFd, name: [u8]) -> std.os.DirFd needs { std.os.Libc } fails { hematome.cap.CapError } {
+    try { from.open_dir_at_nofollow_bytes(name)? } catch { e => fail refusal(from, name, e) }
+}
+
+/// Opens the last component without following it, and without waiting for the other end of a pipe.
+priv fn open_file(m: MountDirs, mount: u32, path: [u8], flags: i32) -> std.os.Fd needs { std.os.Libc } fails { hematome.cap.CapError } {
+    if path.is_empty() { fail hematome.cap.CapError.IsDir }
+    let (directory, name) = split_last(path)
+    let parent = open_directory(m, mount, directory)?
+    defer parent.close_quiet()
+    let all = flags | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC
+    try { parent.open_at_bytes(name, all, 0o666)? } catch { e => fail refusal(parent, name, e) }
+}
+
+/// The size of a regular file. Anything else is refused.
+priv fn size_of(file: std.os.Fd) -> u64 needs { std.os.Libc } fails { hematome.cap.CapError } {
+    let st = try { file.fstat()? } catch { _ => fail hematome.cap.CapError.Io }
+    match kind_of(st) {
+        .File => std.sys.stat_size(st).to_u64()
+        .Dir => fail hematome.cap.CapError.IsDir
+        _ => fail hematome.cap.CapError.Io
+    }
+}
+
+priv fn kind_of(st: std.sys.CStat) -> std.sys.FileKind {
+    match std.sys.stat_mode(st) & 0xF000 {
+        0x8000 => .File
+        0x4000 => .Dir
+        0xA000 => .Symlink
+        _ => .Other
+    }
+}
+
+/// The directory and the last component. The mount itself is `.` in itself.
+priv fn split_last(path: [u8]) -> ([u8], [u8]) from { path } {
+    let start = 0u64
+    for i in 0..path.len() { if path[i] == 0x2F { start = i + 1 } }
+    (path[..if start == 0 { 0 } else { start - 1 }], if path.is_empty() { "." } else { path[start..] })
+}
+
+/// Why `name` could not be opened. Systems disagree about the code for a link, so this looks at it.
+priv fn refusal(parent: std.os.DirFd, name: [u8], e: std.os.Errno) -> hematome.cap.CapError needs { std.os.Libc } {
+    if e.code == std.os.ENOENT { return .NotFound }
+    if e.code == std.os.EISDIR { return .IsDir }
+    if e.code != std.os.ELOOP && e.code != std.os.ENOTDIR { return .Io }
+    if (try parent.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW)) is .Ok(st) && kind_of(st) == .Symlink {
+        return .Denied { reason: .FsSymlink }
+    }
+    if e.code == std.os.ENOTDIR { .NotDir } else { .Io }
+}

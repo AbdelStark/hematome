@@ -61,15 +61,29 @@ pub service FsStore {
 `path` is relative to the mount and already checked. It is empty for the mount itself.
 
 - `FsStore.Memory(files)` keeps paths and contents in a vector of the embedder, who finds the files there after the run. The browser and the tests use it. It has no symlinks and no empty directories. All its files together have at most 64 MiB, and a write beyond that is `IO`, because one byte at a high offset would otherwise fill the memory of the host.
-- `host.DirStore` holds one directory descriptor per mount.
+- `host.DirStore(dirs)` holds one directory descriptor per mount, and closes them when the run ends.
+
+```blood
+namespace hematome.host
+
+pub linear struct MountDirs { .. }
+pub fn MountDirs.new() -> MountDirs
+pub fn MountDirs.add(mut m: MountDirs, path: str) needs { std.os.Libc } fails { std.os.Errno }
+pub fn MountDirs.close(move m: MountDirs) needs { std.os.Libc }
+pub layer DirStore(move dirs: MountDirs): hematome.cap.FsStore needs { std.os.Libc } { .. }
+```
+
+The embedder adds the directories in the order of the mounts, so a missing one is an error before the guest runs. Links in the path that the embedder gives are followed.
 
 ### Live walk
 
-For each component except the last, `DirStore` calls `open_dir_at_nofollow` on the current descriptor. The last component is opened relative to its parent with no-follow and close-on-exec flags. The result must be a regular file for read and write; devices, sockets and FIFOs give `IO`. Files are opened non-blocking so that a FIFO cannot stall the open.
+For each component except the last, `DirStore` calls `open_dir_at_nofollow` on the current descriptor. The last component is opened relative to its parent with no-follow and close-on-exec flags. The result must be a regular file for read and write; devices, sockets and FIFOs give `IO`. Files are opened non-blocking so that a FIFO cannot stall the open. A file is truncated only after this check.
+
+`list` leaves out links, devices, sockets, FIFOs and names that are not UTF-8, because a guest cannot use them.
 
 A symlink in any position gives reason `FsSymlink`, even when its target is inside the mount. The PRD requires rejecting only links that leave the root. Deciding that requires following the link, which opens a window for replacement and makes the result depend on files outside the mount. The refusal depends only on the mount's own contents, which the guest is allowed to see.
 
-`FsSymlink` is the one reason that comes from the store rather than from `check_fs`. INV-CAP-2 still holds for denied resources, because the link itself is an allowed resource.
+`FsSymlink` is the one reason that comes from the store rather than from `check_fs`. `Fs.Policed` records it in the audit log like the others. INV-CAP-2 still holds for denied resources, because the link itself is an allowed resource.
 
 `std.os.DirFd` operations need `std.os.Libc`. That is why `DirStore` lives in `host`.
 
@@ -98,6 +112,7 @@ Writes are not atomic. A run that ends in a trap leaves earlier writes in place.
 
 - Mounts that contain symlinks, such as some package trees, are only partly readable.
 - Each call walks the path again.
+- The host compares names. On a file system that ignores case, as on macOS by default, `/data/A` opens a file named `a`. This cannot lead out of the mount, but a run can differ between hosts.
 
 ## Migration / Rollout
 

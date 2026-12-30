@@ -8,7 +8,7 @@ pub layer Fs.Policed(manifest: view Manifest): Fs needs { FsStore, hematome.tain
         let place = enter(manifest, move path, .None, call)?
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        released(FsStore.read(mount, inner, offset, max)?, max, call, FS)?
+        released(try { FsStore.read(mount, inner, offset, max)? } catch { e => fail refused(e, inner, call) }, max, call, FS)?
     }
     fn write(call: u64, move path: hematome.taint.Tainted, offset: u64, move data: hematome.taint.Tainted, how: WriteHow) -> u32 fails { CapError } {
         let end = offset.saturating_add(data.peek_uninspected().len())
@@ -21,19 +21,20 @@ pub layer Fs.Policed(manifest: view Manifest): Fs needs { FsStore, hematome.tain
         }
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        FsStore.write(mount, inner, offset, clear(move data, call, FS, .LeakOutbound)?, how)?
+        let content = clear(move data, call, FS, .LeakOutbound)?
+        try { FsStore.write(mount, inner, offset, move content, how)? } catch { e => fail refused(e, inner, call) }
     }
     fn stat(call: u64, move path: hematome.taint.Tainted) -> FileInfo fails { CapError } {
         let place = enter(manifest, move path, .None, call)?
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        FsStore.stat(mount, inner)?
+        try { FsStore.stat(mount, inner)? } catch { e => fail refused(e, inner, call) }
     }
     fn list(call: u64, move path: hematome.taint.Tainted, start: u32, max: u32) -> Vec<u8> fails { CapError } {
         let place = enter(manifest, move path, .None, call)?
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        released(FsStore.list(mount, inner, start, max)?, max, call, FS)?
+        released(try { FsStore.list(mount, inner, start, max)? } catch { e => fail refused(e, inner, call) }, max, call, FS)?
     }
 }
 
@@ -51,4 +52,12 @@ needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
     whole.finish()
     // Only `inspect` makes a `Cleared`, so the shorter path goes through it again.
     Place { mount, path: clear(hematome.taint.Tainted.from_guest(move inner), call, FS, .LeakOutbound)? }
+}
+
+/// Records a denial that the store decided about, which is only the one of a link.
+priv fn refused(e: CapError, path: hematome.taint.Cleared, call: u64) -> CapError needs { hematome.taint.Audit } {
+    if e is .Denied { reason } {
+        hematome.taint.Audit.record(hematome.taint.AuditEvent { call, capability: FS, reason: reason.code(), request_len: path.view().len() })
+    }
+    e
 }
