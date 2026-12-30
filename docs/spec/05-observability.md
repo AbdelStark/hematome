@@ -61,7 +61,7 @@ Tracing is a compile-time variant of the interpreter loop, not a runtime flag, s
 | Blocked reply | Length and reason only | Length, reason | Count | no |
 | Credential bytes | never | never | never | never |
 | Credential digest | never | never | never | never |
-| Secret name | Inside the manifest hash only | no | no | no |
+| Secret name | In the embedded manifest | no | no | no |
 
 A scanner-blocked request gets no digest, because a digest of data that contains a guessable secret can be searched offline. A credential digest is excluded for the same reason.
 
