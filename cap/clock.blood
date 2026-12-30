@@ -1,0 +1,31 @@
+namespace hematome.cap
+
+/// Gives the time that the manifest allows. In virtual mode it asks no source, so the time of the host
+/// cannot get to the guest, whatever source is there. In quantized mode the time never goes back.
+pub layer Clock.Policed(manifest: view Manifest): Clock needs { ClockSource, hematome.taint.Audit } {
+    // The number of calls in virtual mode, and the latest answer in quantized mode.
+    let state: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn now(call: u64) -> u64 fails { CapError } {
+        match manifest.clock {
+            .None => fail deny_clock(call)
+            .Some(.Virtual { start_ns, tick_ns }) => virtual_ns(start_ns, tick_ns, state.fetch_add(1, .Relaxed))
+            .Some(.Quantized { quantum_ns }) => {
+                let coarse = std.num.min(ClockSource.now(), MAX_I64) / quantum_ns * quantum_ns
+                let latest = std.num.max(coarse, state.load(.Relaxed))
+                state.store(latest, .Relaxed)
+                latest
+            }
+        }
+    }
+}
+
+/// The reading `n`, from 0. It stays at the highest i64, because a guest takes a negative one for an error.
+priv fn virtual_ns(start_ns: u64, tick_ns: u64, n: u64) -> u64 {
+    std.num.min(start_ns.saturating_add(tick_ns.saturating_mul(n)), MAX_I64)
+}
+
+/// A source that counts, for a program without a clock and for tests.
+pub layer ClockSource.Virtual(start_ns: u64, tick_ns: u64): ClockSource {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn now() -> u64 { virtual_ns(start_ns, tick_ns, calls.fetch_add(1, .Relaxed)) }
+}

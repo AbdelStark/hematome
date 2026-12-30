@@ -18,7 +18,7 @@ pub service FsStore {
 }
 
 pub service ClockSource {
-    /// Nanoseconds.
+    /// Nanoseconds since 1970, or since any start for a source that is not a clock.
     fn now() -> u64
 }
 

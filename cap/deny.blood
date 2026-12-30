@@ -14,6 +14,12 @@ priv fn deny(move data: hematome.taint.Tainted, call: u64, capability: u8, reaso
     .Denied { reason }
 }
 
+priv fn deny_clock(call: u64) -> CapError needs { hematome.taint.Audit } {
+    let reason = Reason.ClockNotGranted
+    hematome.taint.Audit.record(hematome.taint.AuditEvent { call, capability: CLOCK, reason: reason.code(), request_len: 0 })
+    .Denied { reason }
+}
+
 pub layer Net.DenyAll: Net needs { hematome.taint.Audit } {
     fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError } {
         let _ = max_reply
@@ -41,11 +47,7 @@ pub layer Fs.DenyAll: Fs needs { hematome.taint.Audit } {
 }
 
 pub layer Clock.DenyAll: Clock needs { hematome.taint.Audit } {
-    fn now(call: u64) -> u64 fails { CapError } {
-        let reason = Reason.ClockNotGranted
-        hematome.taint.Audit.record(hematome.taint.AuditEvent { call, capability: CLOCK, reason: reason.code(), request_len: 0 })
-        fail CapError.Denied { reason }
-    }
+    fn now(call: u64) -> u64 fails { CapError } { fail deny_clock(call) }
 }
 
 pub layer Secret.DenyAll: Secret needs { hematome.taint.Audit } {

@@ -1,0 +1,47 @@
+namespace hematome.cap
+
+/// Answers with the numbers in `readings`, one after the other.
+priv layer ClockSource.Listed(readings: view [u64]): ClockSource {
+    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn now() -> u64 { readings[next.fetch_add(1, .Relaxed)] }
+}
+
+/// What a guest gets for a call after each of `readings`, or the error.
+priv fn times(clock: str, readings: [u64]) -> Vec<Result<u64, CapError>> fails { ManifestError } {
+    let m = Manifest.parse(with(clock))?
+    let got: Vec<Result<u64, CapError>> = []
+    provide { hematome.taint.Audit.Discard, ClockSource.Listed(readings), Clock.Policed(m) } {
+        for i in 0..readings.len() { got.push(try Clock.now(i)) }
+    }
+    move got
+}
+
+test "virtual time depends on nothing but the number of calls" {
+    let host = [999u64, 5, 7]
+    assert times("'clock':{'start_ns':100,'tick_ns':10}", host)? == [.Ok(100), .Ok(110), .Ok(120)]
+    assert times("'clock':{}", host)? == [.Ok(0), .Ok(1000000), .Ok(2000000)]
+    assert times("'clock':{'start_ns':7,'tick_ns':0}", host)? == [.Ok(7), .Ok(7), .Ok(7)]
+    let end = 0x7FFFFFFFFFFFFFFFu64
+    assert times("'clock':{'start_ns':${end - 1},'tick_ns':1}", host)? == [.Ok(end - 1), .Ok(end), .Ok(end)]
+    assert times("'clock':{'start_ns':$end,'tick_ns':$end}", host)? == [.Ok(end), .Ok(end), .Ok(end)]
+}
+
+test "quantized time is rounded down and never goes back" {
+    let quantized = "'clock':{'mode':'quantized','quantum_ns':1000000}"
+    assert times(quantized, [1999999, 2000000, 999999, 0, 2999999, 3000001])? == [.Ok(1000000), .Ok(2000000), .Ok(2000000), .Ok(2000000), .Ok(2000000), .Ok(3000000)]
+    assert times("'clock':{'mode':'quantized','quantum_ns':5000000}", [4999999, 14999999])? == [.Ok(0), .Ok(10000000)]
+    // A guest would take a negative number for an error.
+    assert times(quantized, [0xFFFFFFFFFFFFFFFF])? == [.Ok(0x7FFFFFFFFFFFFFFF / 1000000 * 1000000)]
+}
+
+test "a run without a clock gets no time" {
+    let m = Manifest.parse(with("'fuel':{}"))?
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    defer { let _ = std.sync.Mutex.into_inner(move events) }
+    provide { hematome.taint.Audit.Memory(events), ClockSource.Virtual(5, 1), Clock.Policed(m) } {
+        assert (try Clock.now(8)) == .Err(.Denied { reason: .ClockNotGranted })
+        // The source was not asked.
+        assert ClockSource.now() == 5 && ClockSource.now() == 6
+    }
+    assert events.with { mut all => all.clone() } == [hematome.taint.AuditEvent { call: 8, capability: 3, reason: 300, request_len: 0 }]
+}

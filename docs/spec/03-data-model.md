@@ -206,6 +206,8 @@ The manifest is JSON with schema identifier `hematome.manifest/1`. [RFC-0006](..
 
 `max_file_bytes` limits where a write may end. It does not limit reads, and files that are longer already stay as they are. Symbolic links below a mount are refused, even if they stay in it. A package tree with such links is thus only partly readable, and a copy with the links resolved can be mounted instead.
 
+In `virtual` mode the n-th call of `clock_now`, from 0, returns `start_ns + n * tick_ns`. In `quantized` mode it returns the time of the host, rounded down to a multiple of `quantum_ns`.
+
 A name has 1 to 255 bytes of visible ASCII without `=`, because the command line takes `NAME=VALUE`.
 
 ## Binary formats
