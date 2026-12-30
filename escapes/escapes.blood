@@ -40,17 +40,17 @@ priv fn run_all() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fa
     failed == 0 && !names.is_empty()
 }
 
-/// Writes a module and its transcript for each case and for the example.
+/// Writes a module and its transcript for each case, and for the example, which `replay.mjs` puts there.
 priv fn record_all(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for e in std.sys.Fs.list(CASES)? {
         let module = std.sys.Fs.read("$CASES/${e.name}/guest.wasm")?
         std.sys.Fs.write("$dir/${e.name}.hmtr", case_transcript(std.sys.Fs.read_text("$CASES/${e.name}/case.json")?, module, std.sys.Fs.read("$CASES/${e.name}/manifest.json")?, 0))?
         std.sys.Fs.write("$dir/${e.name}.wasm", module)?
     }
-    for (name, granted) in [("example", true), ("example-denied", false)] {
-        std.sys.Fs.write("$dir/$name.hmtr", example_transcript(granted, 0))?
-        std.sys.Fs.write("$dir/$name.wasm", hematome.examples.PLUGIN.to_vec())?
-    }
+    let (module, manifest) = (std.sys.Fs.read("$dir/example.wasm")?, std.sys.Fs.read("$dir/example.json")?)
+    std.sys.Fs.write("$dir/example.hmtr", example_transcript(module, manifest, true, 0))?
+    std.sys.Fs.write("$dir/example-denied.hmtr", example_transcript(module, manifest, false, 0))?
+    std.sys.Fs.write("$dir/example-denied.wasm", module)?
 }
 
 /// Replays each transcript in `dir` and writes how it ended.

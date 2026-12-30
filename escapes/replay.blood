@@ -10,14 +10,14 @@ priv fn case_transcript(case: str, module: [u8], manifest: [u8], skew: u64) -> V
 }
 
 /// The transcript of the example, with the clock that its manifest grants or without any capability.
-priv fn example_transcript(granted: bool, skew: u64) -> Vec<u8> {
-    record_example(granted, skew) catch { r => std.bytes.of_str(report("example", r)) }
+priv fn example_transcript(module: [u8], manifest: [u8], granted: bool, skew: u64) -> Vec<u8> {
+    record_example(module, manifest, granted, skew) catch { r => std.bytes.of_str(report("example", r)) }
 }
 
-priv fn record_example(granted: bool, skew: u64) -> Vec<u8> fails { CaseResult } {
-    let manifest = hematome.cap.Manifest.parse(std.bytes.of_str(hematome.examples.MANIFEST)) catch { e => fail broken("$e") }
-    let config = hematome.sandbox.Config.new(move manifest)
-    let plugin = hematome.sandbox.load(hematome.examples.PLUGIN, config) catch { e => fail broken("$e") }
+priv fn record_example(module: [u8], manifest: [u8], granted: bool, skew: u64) -> Vec<u8> fails { CaseResult } {
+    let policy = hematome.cap.Manifest.parse(manifest) catch { e => fail broken("$e") }
+    let config = hematome.sandbox.Config.new(move policy)
+    let plugin = hematome.sandbox.load(module, config) catch { e => fail broken("$e") }
     let born = [hematome.vm.Value.I64 { bits: 958 }]
     let result = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) } {
         if granted {

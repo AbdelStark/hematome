@@ -8,15 +8,22 @@ import { blood, build, root } from '../parity/wasm/machine.mjs'
 const output = build('escapes')
 const cases = join(root, 'escapes/cases')
 
+// The example is a program with its module and its manifest in the source.
+const source = readFileSync(join(root, 'examples/embed.blood'), 'utf8')
+const module = Buffer.from(source.match(/ PLUGIN: .*= \[([^\]]*)\]/)[1].trim().split(/[\s,]+/).map(Number))
+const manifest = Buffer.from(JSON.parse(source.match(/ MANIFEST: str = (".*")/)[1]))
+
 /// The transcripts that WebAssembly makes. Its clock is wrong by `skew`.
 const record = (names, skew) => names.map((name) => {
-  if (name.startsWith('example')) return output('hmtest_example', name === 'example' ? 1 : 0, skew)
+  if (name.startsWith('example')) return output('hmtest_example', module, manifest, name === 'example' ? 1 : 0, skew)
   const read = (file) => readFileSync(join(cases, name, file))
   return output('hmtest_record', read('case.json'), read('guest.wasm'), read('manifest.json'), skew)
 })
 
 const dir = mkdtempSync(join(tmpdir(), 'hematome-replay-'))
 try {
+  writeFileSync(join(dir, 'example.wasm'), module)
+  writeFileSync(join(dir, 'example.json'), manifest)
   blood('run', 'escapes', '--', 'record', dir)
   const names = readdirSync(dir).filter((f) => f.endsWith('.wasm')).map((f) => f.slice(0, -5)).sort()
   const read = (name, type) => readFileSync(join(dir, `${name}.${type}`))

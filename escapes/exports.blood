@@ -22,8 +22,8 @@ pub fn export_record(case: [u8], module: [u8], manifest: [u8], skew: u64, mut ou
 
 /// The transcript of the example.
 @export("hmtest_example")
-pub fn export_example(granted: u64, skew: u64, mut out: [u8]) -> u64 {
-    copy(example_transcript(granted == 1, skew), mut out)
+pub fn export_example(module: [u8], manifest: [u8], granted: u64, skew: u64, mut out: [u8]) -> u64 {
+    copy(example_transcript(module, manifest, granted == 1, skew), mut out)
 }
 
 /// How the replay of a transcript ended.
