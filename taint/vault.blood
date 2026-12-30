@@ -14,7 +14,8 @@ pub enum CredentialUse {
 @derive(Copy, Eq, Show)
 pub struct BadSecret { pub index: u32 }
 
-priv const MAX_SECRETS: u64 = 16
+/// Credentials in one set, and grants in one manifest.
+pub const MAX_SECRETS: u64 = 16
 
 priv linear struct Held { use_for: CredentialUse, credential: Credential, needles: Vec<Needle> }
 

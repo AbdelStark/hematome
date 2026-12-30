@@ -58,21 +58,22 @@ PRD section 2 requires "explicit method, host, path-prefix, and payload-size all
 
 - `schema` is required. Everything else is optional.
 - An absent section means that the capability is not granted, and imports that need it fail to link. An empty `allow` list links but denies every request.
-- `limits` accepts the fields of `Limits` ([03-data-model](../spec/03-data-model.md#run-limits)). CLI flags may lower a limit but not raise it.
+- [Section 03](../spec/03-data-model.md#capability-manifest) has a table of all fields with their values and defaults.
+- `limits` accepts the fields of `Limits` ([03-data-model](../spec/03-data-model.md#run-limits)). `cap` has its own type for them, `RunLimits`, because it does not depend on `vm`. CLI flags may lower a limit but not raise it.
 - Within a rule, `scheme`, `host`, `methods` and `path_prefix` are required. `port` defaults to 443 for `https` and 80 for `http`. The size and time fields default to the values shown.
 - Unknown fields, duplicate keys, and non-integer numbers fail with the JSON path of the problem. The standard JSON decoder's treatment of duplicates is not relied on: the manifest reader walks the key list and rejects repeats itself.
 - The file may be at most 1 MiB.
 
-The manifest hash in transcripts is the SHA-256 of a canonical re-encoding with sorted keys and all defaults written out. Two files that mean the same thing hash equally.
+The manifest hash in transcripts is the SHA-256 of a canonical re-encoding with sorted keys and all defaults written out. Two files that mean the same thing hash equally. In particular, `methods` and `hosts` are sets and are written in byte order, and an absent `fuel` or `limits` section is written with its defaults. The order of rules, mounts and grants stays, because the handle of a secret is the index of its grant.
 
 ### Network policy
 
 The URL parser accepts a narrow grammar and rejects everything else with `NetUrl`:
 
 - `http` or `https`, in lowercase.
-- A host of lowercase ASCII letters, digits, `-` and `.`, or an IPv4 dotted quad with no leading zeros. No user information, no trailing dot, no empty label. Internationalized names must arrive in ASCII form. IPv6 literals are not supported in v0.1.
+- A host of lowercase ASCII letters, digits, `-` and `.`, or an IPv4 dotted quad with no leading zeros. No user information, no trailing dot, no empty label. Internationalized names must arrive in ASCII form. A label has at most 63 bytes and a host 253. If the last label is a number or starts with `0x`, the host must be a dotted quad, because a resolver may read `127.1` as an address. IPv6 literals are not supported in v0.1.
 - An optional decimal port from 1 to 65535.
-- A path that starts with `/`. Percent escapes must be well formed. An escape that decodes to `/`, `\`, `.` or a control byte is rejected, and so is any `.` or `..` segment. No normalization happens, so the checked path is the sent path.
+- A path that starts with `/` and has only the characters that RFC 3986 allows in a path. Percent escapes must be well formed. An escape that decodes to `/`, `\`, `.` or a control byte is rejected, and so is any `.` or `..` segment. No normalization happens, so the checked path is the sent path.
 - An optional query. No fragment.
 
 A rule matches when scheme, host, port and method are equal and the path starts with `path_prefix`. A prefix must begin with `/`. It matches at a segment boundary: `/v1` matches `/v1` and `/v1/x`, not `/v10`. Host matching is exact; wildcards are not supported.

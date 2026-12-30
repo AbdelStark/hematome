@@ -1,0 +1,214 @@
+namespace hematome.cap
+
+/// A manifest with each section and each field. `'` stands for `"`.
+priv const FULL: str = "{'schema':'hematome.manifest/1','on_denied':'errno','limits':{'fuel':5,'max_memory_pages':1,'max_call_depth':2,'max_value_slots':3,'max_host_calls':4,'max_transcript_bytes':6},'net':{'allow':[{'scheme':'https','host':'api.example.com','port':8443,'methods':['POST','GET'],'path_prefix':'/v1/','max_request_bytes':7,'max_reply_bytes':8,'timeout_ms':9}],'allow_private_addresses':true},'fs':{'mounts':[{'guest':'/data','source':'fixtures','write':true,'max_file_bytes':10}]},'clock':{'mode':'virtual','start_ns':11,'tick_ns':12},'secret':{'grants':[{'name':'api','use':'bearer','hosts':['api.example.com'],'max_uses':13},{'name':'key','use':'sign','max_message_bytes':14,'max_uses':15}]},'fuel':{'readable':true}}"
+
+priv const FULL_CANONICAL: str = "{'clock':{'mode':'virtual','start_ns':11,'tick_ns':12},'fs':{'mounts':[{'guest':'/data','max_file_bytes':10,'source':'fixtures','write':true}]},'fuel':{'readable':true},'limits':{'fuel':5,'max_call_depth':2,'max_host_calls':4,'max_memory_pages':1,'max_transcript_bytes':6,'max_value_slots':3},'net':{'allow':[{'host':'api.example.com','max_reply_bytes':8,'max_request_bytes':7,'methods':['GET','POST'],'path_prefix':'/v1/','port':8443,'scheme':'https','timeout_ms':9}],'allow_private_addresses':true},'on_denied':'errno','schema':'hematome.manifest/1','secret':{'grants':[{'hosts':['api.example.com'],'max_uses':13,'name':'api','use':'bearer'},{'max_message_bytes':14,'max_uses':15,'name':'key','use':'sign'}]}}"
+
+priv fn json(text: str) -> Vec<u8> { std.bytes.of_str(text.replace("'", "\"")) }
+
+/// A manifest with these sections besides the schema.
+priv fn with(sections: str) -> Vec<u8> { json("{'schema':'hematome.manifest/1',$sections}") }
+
+/// `path problem` for a manifest that is refused, or `ok`.
+priv fn verdict(bytes: [u8]) -> str {
+    try {
+        let _ = Manifest.parse(bytes)?
+        "ok"
+    } catch { ManifestError { at, problem } => "$at ${"$problem".replace("ManifestProblem.", "")}" }
+}
+
+priv fn canonical(bytes: [u8]) -> str fails { ManifestError, std.Malformed } {
+    std.text.from_utf8_slice(Manifest.parse(bytes)?.canonical())?
+}
+
+test "each field is read, and the canonical form is fixed" {
+    assert canonical(json(FULL))? == FULL_CANONICAL.replace("'", "\"")
+    assert canonical(json(FULL_CANONICAL))? == FULL_CANONICAL.replace("'", "\"")
+}
+
+test "defaults are written out" {
+    let limits = "'limits':{'fuel':100000000,'max_call_depth':1024,'max_host_calls':10000,'max_memory_pages':256,'max_transcript_bytes':67108864,'max_value_slots':65536}"
+    let none = "{'fuel':{'readable':false},$limits,'on_denied':'trap','schema':'hematome.manifest/1'}".replace("'", "\"")
+    assert canonical(json("{'schema':'hematome.manifest/1'}"))? == none
+    assert canonical(with("'limits':{},'fuel':{},'on_denied':'trap'"))? == none
+    let sections = "'net':{'allow':[{'scheme':'http','host':'b','methods':['GET'],'path_prefix':'/'},{'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/'}]},'fs':{'mounts':[{'guest':'/','source':'s'}]},'clock':{},'secret':{'grants':[{'name':'n','use':'bearer','hosts':['a']},{'name':'m','use':'sign'}]}"
+    let rule = "'max_reply_bytes':1048576,'max_request_bytes':65536,'methods':['GET'],'path_prefix':'/'"
+    assert canonical(with(sections))? == "{'clock':{'mode':'virtual','start_ns':0,'tick_ns':1000000},'fs':{'mounts':[{'guest':'/','max_file_bytes':1048576,'source':'s','write':false}]},'fuel':{'readable':false},$limits,'net':{'allow':[{'host':'b',$rule,'port':80,'scheme':'http','timeout_ms':10000},{'host':'a',$rule,'port':443,'scheme':'https','timeout_ms':10000}],'allow_private_addresses':false},'on_denied':'trap','schema':'hematome.manifest/1','secret':{'grants':[{'hosts':['a'],'max_uses':1000,'name':'n','use':'bearer'},{'max_message_bytes':65536,'max_uses':1000,'name':'m','use':'sign'}]}}".replace("'", "\"")
+    assert canonical(with("'clock':{'mode':'quantized'}"))?.starts_with("{\"clock\":{\"mode\":\"quantized\",\"quantum_ns\":1000000},")
+}
+
+test "an empty section is a grant, and an absent one is none" {
+    let m = Manifest.parse(with("'net':{},'fs':{},'secret':{}"))?
+    assert m.net == .Some(NetGrant { allow: [], allow_private_addresses: false }) && m.fs == .Some([]) && m.secret == .Some([])
+    let none = Manifest.parse(json("{'schema':'hematome.manifest/1'}"))?
+    assert none.net == .None && none.fs == .None && none.secret == .None && none.clock == .None && !none.fuel_readable
+}
+
+/// Writes a value with the keys of each object in random order, and escapes and spaces that mean
+/// nothing.
+priv fn shuffled(mut rng: std.rand.Rng, n: std.json.DocNode) -> str fails { std.NotFound } {
+    if n.is_object() {
+        let items: Vec<str> = []
+        let fields = n.fields()
+        while fields.next(n) is .Some(f) {
+            let key = f.key_str()
+            let first = std.bytes.of_str(key)[0].to_u64()
+            let name = if rng.below(2) == 0 { std.json.encode(key) } else { "\"\\u00${std.enc.hex_str([first.to_u8()])}${key[1..]}\"" }
+            items.insert(rng.below(items.len() + 1), " $name : ${shuffled(mut rng, f.value)?}")?
+        }
+        return "{${std.text.join(items, ",")}\n}"
+    }
+    if n.is_array() {
+        let items: Vec<str> = []
+        let elements = n.elems()
+        while elements.next(n) is .Some(e) { items.push(shuffled(mut rng, e)?) }
+        return "[${std.text.join(items, " ,")}]"
+    }
+    n.encode()
+}
+
+test "the canonical form does not depend on the order of keys" {
+    let rng = std.rand.seeded(48)
+    let doc = std.json.Doc.parse_bytes(json(FULL))?
+    for _ in 0..200 {
+        assert canonical(std.bytes.of_str(shuffled(mut rng, doc.root())?))? == FULL_CANONICAL.replace("'", "\"")
+    }
+}
+
+test "a repeated key is refused in each object" {
+    let rule = "'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/'"
+    for (sections, expected) in [
+        ("'fuel':{},'fuel':{}", "$[\"fuel\"]"),
+        ("'fuel':{},'\\u0066uel':{}", "$[\"fuel\"]"),
+        ("'limits':{'fuel':1,'fuel':1}", "$.limits[\"fuel\"]"),
+        ("'net':{'allow':[],'allow':[]}", "$.net[\"allow\"]"),
+        ("'net':{'allow':[{$rule},{$rule,'host':'b'}]}", "$.net.allow[1][\"host\"]"),
+        ("'fs':{'mounts':[],'mounts':[]}", "$.fs[\"mounts\"]"),
+        ("'fs':{'mounts':[{'guest':'/a','guest':'/b','source':'s'}]}", "$.fs.mounts[0][\"guest\"]"),
+        ("'clock':{'mode':'virtual','mode':'virtual'}", "$.clock[\"mode\"]"),
+        ("'secret':{'grants':[],'grants':[]}", "$.secret[\"grants\"]"),
+        ("'secret':{'grants':[{'name':'a','use':'sign','name':'b'}]}", "$.secret.grants[0][\"name\"]"),
+        ("'fuel':{'readable':true,'readable':false}", "$.fuel[\"readable\"]"),
+    ] {
+        assert verdict(with(sections)) == "$expected DuplicateField"
+    }
+}
+
+test "problems have the path of their field" {
+    let rule = "'scheme':'https','host':'a.b','methods':['GET'],'path_prefix':'/v1'"
+    for (sections, expected) in [
+        ("'nett':{}", "$[\"nett\"] UnknownField"),
+        ("'a\\nb':{}", "$[\"a\\nb\"] UnknownField"),
+        ("'on_denied':'ignore'", "$.on_denied BadValue"),
+        ("'on_denied':null", "$.on_denied WrongType"),
+        ("'net':null", "$.net WrongType"),
+        ("'limits':{'fuel':1.0}", "$.limits.fuel WrongType"),
+        ("'limits':{'fuel':1e3}", "$.limits.fuel WrongType"),
+        ("'limits':{'fuel':-1}", "$.limits.fuel WrongType"),
+        ("'limits':{'fuel':'1'}", "$.limits.fuel WrongType"),
+        ("'limits':{'fuel':18446744073709551616}", "$.limits.fuel WrongType"),
+        ("'limits':{'fuel':18446744073709551615}", "ok"),
+        ("'limits':{'max_memory_pages':65536}", "ok"),
+        ("'limits':{'max_memory_pages':65537}", "$.limits.max_memory_pages OutOfRange"),
+        ("'limits':{'max_call_depth':4294967296}", "$.limits.max_call_depth OutOfRange"),
+        ("'net':{'allow':{}}", "$.net.allow WrongType"),
+        ("'net':{'allow':[1]}", "$.net.allow[0] WrongType"),
+        ("'net':{'allow':[{}]}", "$.net.allow[0].scheme MissingField"),
+        ("'net':{'allow':[{'scheme':'ftp'}]}", "$.net.allow[0].scheme BadValue"),
+        ("'net':{'allow':[{'scheme':'http','host':'A'}]}", "$.net.allow[0].host BadValue"),
+        ("'net':{'allow':[{'scheme':'http','host':'a'}]}", "$.net.allow[0].methods MissingField"),
+        ("'net':{'allow':[{'scheme':'http','host':'a','methods':[]}]}", "$.net.allow[0].methods BadValue"),
+        ("'net':{'allow':[{'scheme':'http','host':'a','methods':['GET','get']}]}", "$.net.allow[0].methods[1] BadValue"),
+        ("'net':{'allow':[{'scheme':'http','host':'a','methods':[1]}]}", "$.net.allow[0].methods[0] WrongType"),
+        ("'net':{'allow':[{'scheme':'http','host':'a','methods':['GET','PUT','GET']}]}", "$.net.allow[0].methods Repeated"),
+        ("'net':{'allow':[{$rule,'port':0}]}", "$.net.allow[0].port OutOfRange"),
+        ("'net':{'allow':[{$rule,'port':65536}]}", "$.net.allow[0].port OutOfRange"),
+        ("'net':{'allow':[{$rule,'timeout_ms':0}]}", "$.net.allow[0].timeout_ms OutOfRange"),
+        ("'net':{'allow':[{'scheme':'http','host':'a','methods':['GET'],'path_prefix':'v1'}]}", "$.net.allow[0].path_prefix BadValue"),
+        ("'fs':{'mounts':[{'guest':'/a/../b','source':'s'}]}", "$.fs.mounts[0].guest BadValue"),
+        ("'fs':{'mounts':[{'guest':'/a','source':'x=y'}]}", "$.fs.mounts[0].source BadValue"),
+        ("'fs':{'mounts':[{'guest':'/a','source':'s','write':1}]}", "$.fs.mounts[0].write WrongType"),
+        ("'clock':{'mode':'live'}", "$.clock.mode BadValue"),
+        ("'clock':{'quantum_ns':1000000}", "$.clock[\"quantum_ns\"] UnknownField"),
+        ("'clock':{'mode':'quantized','tick_ns':1}", "$.clock[\"tick_ns\"] UnknownField"),
+        ("'clock':{'mode':'quantized','quantum_ns':999999}", "$.clock.quantum_ns OutOfRange"),
+        ("'clock':{'start_ns':9223372036854775808}", "$.clock.start_ns OutOfRange"),
+        ("'secret':{'grants':[{'name':'a','use':'header'}]}", "$.secret.grants[0].use BadValue"),
+        ("'secret':{'grants':[{'name':'a','use':'sign','hosts':['a.b']}]}", "$.secret.grants[0][\"hosts\"] UnknownField"),
+        ("'secret':{'grants':[{'name':'a','use':'bearer','max_message_bytes':1}]}", "$.secret.grants[0][\"max_message_bytes\"] UnknownField"),
+        ("'secret':{'grants':[{'name':'a','use':'sign'},{'name':'a','use':'sign'}]}", "$.secret.grants[1].name Repeated"),
+        ("'secret':{'grants':[{'name':'a','use':'bearer','hosts':['a.b']}]}", "$.secret.grants[0].hosts HostNotInNet"),
+        ("'net':{'allow':[{$rule}]},'secret':{'grants':[{'name':'a','use':'bearer','hosts':['a.b']}]}", "ok"),
+        ("'net':{'allow':[{'scheme':'http','host':'a.b','methods':['GET'],'path_prefix':'/'}]},'secret':{'grants':[{'name':'a','use':'bearer','hosts':['a.b']}]}", "$.secret.grants[0].hosts HostNotInNet"),
+    ] {
+        assert "$sections: ${verdict(with(sections))}" == "$sections: $expected"
+    }
+    assert verdict(json("{}")) == "$.schema MissingField"
+    assert verdict(json("{'schema':'hematome.manifest/2'}")) == "$.schema BadValue"
+    assert verdict(json("[]")) == "$ WrongType"
+    assert verdict(json("{'schema':'hematome.manifest/1'} 1")) == "byte 33 Syntax"
+    // A replacement character would make equal paths of different ones.
+    assert verdict(with("'fs':{'mounts':[{'guest':'/\\ud800','source':'s'}]}")).ends_with(" Syntax")
+}
+
+test "mounts may not nest" {
+    for (paths, expected) in [
+        ("/a /ab /a-b /b/c", "ok"),
+        ("/a /a", "$.fs.mounts[1].guest NestedMount"),
+        ("/a/b /a-b /c /a", "$.fs.mounts[0].guest NestedMount"),
+        ("/a /a! /b /a/b/c", "$.fs.mounts[3].guest NestedMount"),
+        ("/a /", "$.fs.mounts[0].guest NestedMount"),
+    ] {
+        let mounts: Vec<str> = []
+        for p in std.text.split(paths, " ") { mounts.push("{'guest':'$p','source':'s'}") }
+        assert verdict(with("'fs':{'mounts':${listed(mounts)}}")) == expected
+    }
+}
+
+test "there are at most 16 grants of secrets" {
+    let grants: Vec<str> = []
+    for i in 0..16 { grants.push("{'name':'n$i','use':'sign'}") }
+    assert verdict(with("'secret':{'grants':${listed(grants)}}")) == "ok"
+    grants.push("{'name':'last','use':'sign'}")
+    assert verdict(with("'secret':{'grants':${listed(grants)}}")) == "$.secret.grants OutOfRange"
+}
+
+test "a file has at most 1 MiB" {
+    let bytes = json(FULL)
+    while bytes.len() < 1048576 { bytes.push(0x20) }
+    assert verdict(bytes) == "ok"
+    bytes.push(0x20)
+    assert verdict(bytes) == "$ TooLarge"
+}
+
+test "arbitrary bytes end in a manifest or an error" {
+    let rng = std.rand.seeded(1)
+    let full = json(FULL)
+    let accepted = 0u64
+    for _ in 0..20000 {
+        let bytes = full.clone()
+        for _ in 0..1 + rng.below(3) {
+            let at = rng.below(bytes.len())
+            match rng.below(4) {
+                0 => { bytes[at] = rng.below(256).to_u8() }
+                1 => { bytes[at] = full[rng.below(full.len())] }
+                2 => { bytes.truncate(at + 1) }
+                _ => {
+                    // Copies a part, which repeats keys and opens lists.
+                    let from = rng.below(full.len())
+                    let part = full[from..std.num.min(from + rng.below(40), full.len())].to_vec()
+                    let rest = bytes[at..].to_vec()
+                    bytes.truncate(at)
+                    bytes.push_bytes(part)
+                    bytes.push_bytes(rest)
+                }
+            }
+        }
+        let m = try { Manifest.parse(bytes)? } catch { ManifestError { .. } => continue }
+        accepted += 1
+        let once = m.canonical()
+        assert Manifest.parse(once)? == m
+    }
+    assert accepted > 100
+}

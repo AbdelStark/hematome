@@ -167,6 +167,45 @@ A guest never sees a `Reason`. It appears in the transcript, the audit log and t
 
 The manifest is JSON with schema identifier `hematome.manifest/1`. [RFC-0006](../rfcs/RFC-0006-capability-manifest-and-policy.md#manifest-schema) defines each field. Unknown fields, duplicate keys, and numbers outside their integer range are errors.
 
+| Field | Values | Default |
+|---|---|---|
+| `schema` | `hematome.manifest/1` | required |
+| `on_denied` | `trap`, `errno` | `trap` |
+| `limits.fuel` | integer below 2^64 | 100,000,000 |
+| `limits.max_memory_pages` | 0 to 65,536 | 256 |
+| `limits.max_call_depth` | integer below 2^32 | 1,024 |
+| `limits.max_value_slots` | integer below 2^32 | 65,536 |
+| `limits.max_host_calls` | integer below 2^32 | 10,000 |
+| `limits.max_transcript_bytes` | integer below 2^64 | 67,108,864 |
+| `net.allow[]` | list of rules | empty |
+| `net.allow[].scheme` | `http`, `https` | required |
+| `net.allow[].host` | host name in lowercase, or IPv4 address | required |
+| `net.allow[].port` | 1 to 65,535 | 443 for `https`, 80 for `http` |
+| `net.allow[].methods` | set of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, not empty | required |
+| `net.allow[].path_prefix` | path of a URL | required |
+| `net.allow[].max_request_bytes` | integer below 2^32 | 65,536 |
+| `net.allow[].max_reply_bytes` | integer below 2^32 | 1,048,576 |
+| `net.allow[].timeout_ms` | 1 to 2^32 - 1 | 10,000 |
+| `net.allow_private_addresses` | boolean | `false` |
+| `fs.mounts[]` | list of mounts that do not nest | empty |
+| `fs.mounts[].guest` | [guest path](../rfcs/RFC-0007-virtual-filesystem.md#path-grammar) | required |
+| `fs.mounts[].source` | name | required |
+| `fs.mounts[].write` | boolean | `false` |
+| `fs.mounts[].max_file_bytes` | integer below 2^64 | 1,048,576 |
+| `clock.mode` | `virtual`, `quantized` | `virtual` |
+| `clock.start_ns` | integer below 2^63, only for `virtual` | 0 |
+| `clock.tick_ns` | integer below 2^63, only for `virtual` | 1,000,000 |
+| `clock.quantum_ns` | 1,000,000 to 2^63 - 1, only for `quantized` | 1,000,000 |
+| `secret.grants[]` | list of at most 16 grants | empty |
+| `secret.grants[].name` | name, different in each grant | required |
+| `secret.grants[].use` | `bearer`, `sign` | required |
+| `secret.grants[].hosts` | set of hosts that have an `https` rule in `net`, not empty, only for `bearer` | required |
+| `secret.grants[].max_message_bytes` | integer below 2^32, only for `sign` | 65,536 |
+| `secret.grants[].max_uses` | integer below 2^32 | 1,000 |
+| `fuel.readable` | boolean | `false` |
+
+A name has 1 to 255 bytes of visible ASCII without `=`, because the command line takes `NAME=VALUE`.
+
 ## Binary formats
 
 Hand-specified binary formats use little-endian fixed-width integers. Variable data is a `u32` length followed by bytes. The compiler's own serialization derive is not used, because its layout is tied to a pre-alpha compiler version and the Lean and JavaScript readers need an independent definition.

@@ -1,0 +1,47 @@
+namespace hematome.cap
+
+test "hosts are lowercase names or four decimal numbers" {
+    let label = "a".repeat(63)
+    for host in ["a", "example.com", "xn--bcher-kva.example", "a-b.c1", "1a.com", "127.0.0.1", "0.0.0.0", "255.255.255.255", "1.2.3.4.com", "$label.com"] {
+        assert is_host(std.bytes.of_str(host)) || "$host refused" == ""
+    }
+    for host in [
+        "", ".", "a.", ".a", "a..b", "A.com", "a_b", "a b", "a:80", "[::1]", "b\u{FC}cher.de", "a%2eb", "user@a",
+        "127.1", "127.0.1", "2130706433", "0x7f000001", "0x7f.0.0.1", "127.0.0.0x1", "0177.0.0.1", "127.0.0.01", "256.0.0.1",
+        "1.2.3.4.5", "1.2.3.1000", "a.b.c.1", "a.1", "0x", "${label}a.com", "${"a.".repeat(127)}a",
+    ] {
+        assert !is_host(std.bytes.of_str(host)) || "$host accepted" == ""
+    }
+}
+
+test "URL paths have no hidden separators or dots" {
+    for path in ["/", "/v1/", "/a//b", "/a.b/..c/...", "/~a-b_c!$&'()*+,;=:@", "/%20%C3%A9", "/%41", "/%25"] {
+        assert is_url_path(std.bytes.of_str(path)) || "$path refused" == ""
+    }
+    for path in [
+        "", "a", "v1/a", "/.", "/..", "/a/../b", "/a/./b", "/a/..", "/%2e", "/%2E%2e/b", "/a%2fb", "/a%2Fb", "/a%5cb", "/%00", "/%1f", "/%7F",
+        "/%", "/%4", "/%4g", "/%g4", "/a b", "/a?b", "/a#b", "/a\\b", "/a\"b", "/<a>", "/\u{E9}", "/a\n",
+    ] {
+        assert !is_url_path(std.bytes.of_str(path)) || "$path accepted" == ""
+    }
+}
+
+test "guest paths are used as they are" {
+    let name = "a".repeat(255)
+    let long = "/$name".repeat(16)
+    for (path, reason) in [
+        ("/", Reason.Allowed), ("/data", .Allowed), ("/data/a b/\u{E9}\"%2e", .Allowed), ("/a/...", .Allowed), ("/$name", .Allowed), ("$long", .Allowed),
+        ("", .FsPathSyntax), ("data", .FsPathSyntax), ("/data/", .FsPathSyntax), ("//", .FsPathSyntax), ("/a//b", .FsPathSyntax),
+        ("/a/./b", .FsPathSyntax), ("/.", .FsPathSyntax), ("/a\\b", .FsPathSyntax), ("/a\0", .FsPathSyntax), ("/a\u{7F}", .FsPathSyntax),
+        ("/${name}a", .FsPathSyntax), ("${long}/", .FsPathSyntax), ("${long}/a", .FsPathSyntax),
+        ("../../etc/passwd", .FsTraversal), ("/a/../b", .FsTraversal), ("/..", .FsTraversal), ("/a\\b/..", .FsTraversal),
+    ] {
+        assert guest_path(std.bytes.of_str(path)) == reason
+    }
+    assert guest_path([0x2Fu8, 0xFF]) == .FsPathSyntax
+}
+
+test "names fit NAME=VALUE on the command line" {
+    for name in ["api", "a.b-c", "${"n".repeat(255)}"] { assert is_name(std.bytes.of_str(name)) }
+    for name in ["", "a=b", "a b", "a\n", "\u{E9}", "${"n".repeat(256)}"] { assert !is_name(std.bytes.of_str(name)) }
+}
