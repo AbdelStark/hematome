@@ -3,3 +3,6 @@ namespace hematome.wasm
 
 /// Size of one page of linear memory in bytes.
 pub const PAGE_BYTES: u64 = 65536
+
+/// Structural limits of section 03. They are fixed in v0.1.
+const MAX_NAME_BYTES: u64 = 4096

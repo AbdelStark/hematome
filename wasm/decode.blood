@@ -1,0 +1,46 @@
+/// Binary decoder for WebAssembly 1.0 without floating point. See RFC-0002.
+namespace hematome.wasm
+
+const MAGIC: [u8; 4] = [0x00, 0x61, 0x73, 0x6D]
+const VERSION: [u8; 4] = [0x01, 0x00, 0x00, 0x00]
+const LAST_SECTION: u8 = 11
+
+/// A section and a cursor over exactly its contents.
+priv struct Section {
+    id: u8
+    contents: Cursor
+}
+
+/// Checks the magic number and the version.
+priv fn header(mut c: Cursor) fails { DecodeError } {
+    if c.remaining() < 4 { c.refuse(.UnexpectedEnd)? }
+    if !c.take(4)?.eq(MAGIC) { fail DecodeError { at: 0, code: .BadMagic } }
+    if c.remaining() < 4 { c.refuse(.UnexpectedEnd)? }
+    if !c.take(4)?.eq(VERSION) { fail DecodeError { at: 4, code: .BadVersion } }
+}
+
+/// Moves past the next section and returns it, or `None` at the end of the module. Custom sections
+/// are checked for a valid name and skipped. `last` is the id of the section before, or 0.
+priv fn next_section(mut c: Cursor, last: u8) -> Option<Section> from { c } fails { DecodeError } {
+    while c.remaining() > 0 {
+        let at = c.offset()
+        let id = c.byte()?
+        let size = c.u32()?.to_u64()
+        let contents = c.split(size)?
+        if id == 0 {
+            let _ = name(mut contents)?
+            continue
+        }
+        if id > LAST_SECTION { fail DecodeError { at, code: .UnknownSection } }
+        if id <= last { fail DecodeError { at, code: .SectionOrder } }
+        return .Some(Section { id, contents })
+    }
+    .None
+}
+
+priv fn name(mut c: Cursor) -> str fails { DecodeError } {
+    let n = c.count(MAX_NAME_BYTES)?
+    let at = c.offset()
+    let raw = c.take(n)?
+    std.bytes.to_str(raw) catch { std.Malformed { .. } => fail DecodeError { at, code: .MalformedUtf8 } }
+}

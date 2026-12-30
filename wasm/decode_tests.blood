@@ -1,0 +1,64 @@
+namespace hematome.wasm
+
+/// Reads the header and every section, and ignores the contents. Returns the section ids.
+priv fn frames(bytes: [u8]) -> Vec<u8> fails { DecodeError } {
+    let c = Cursor.new(bytes)
+    header(mut c)?
+    let ids: Vec<u8> = []
+    let last: u8 = 0
+    while next_section(mut c, last)? is .Some(s) {
+        last = s.id
+        ids.push(last)
+    }
+    ids
+}
+
+priv fn framed(sections: [u8]) -> Result<Vec<u8>, DecodeError> {
+    let bytes: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    bytes.push_bytes(sections)
+    try frames(bytes)
+}
+
+test "magic number and version" {
+    assert framed([])?.len() == 0
+    assert refused(try frames([]), 0, .UnexpectedEnd)
+    assert refused(try frames([0, 0x61, 0x73]), 0, .UnexpectedEnd)
+    assert refused(try frames([1, 0x61, 0x73, 0x6D]), 0, .BadMagic)
+    assert refused(try frames([0, 0x61, 0x73, 0x6D, 1]), 4, .UnexpectedEnd)
+    assert refused(try frames([0, 0x61, 0x73, 0x6D, 2, 0, 0, 0]), 4, .BadVersion)
+}
+
+test "sections come in order and at most once" {
+    assert framed([1, 1, 0, 3, 1, 0, 11, 1, 0])? == [1, 3, 11]
+    assert refused(framed([3, 1, 0, 1, 1, 0]), 11, .SectionOrder)
+    assert refused(framed([1, 1, 0, 1, 1, 0]), 11, .SectionOrder)
+    assert refused(framed([12, 0]), 8, .UnknownSection)
+    // The size is checked before the id.
+    assert refused(framed([12, 1]), 10, .LengthOutOfBounds)
+    assert refused(framed([1]), 9, .UnexpectedEnd)
+    assert refused(framed([1, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]), 14, .LengthOutOfBounds)
+}
+
+test "custom sections stand anywhere and need a name" {
+    assert framed([0, 1, 0, 1, 1, 0, 0, 3, 1, 0x78, 0xFF, 3, 1, 0, 0, 1, 0])? == [1, 3]
+    assert refused(framed([0, 0]), 10, .UnexpectedEnd)
+    assert refused(framed([0, 2, 2, 0x61]), 11, .LengthOutOfBounds)
+    assert refused(framed([0, 3, 2, 0xC0, 0x80]), 11, .MalformedUtf8)
+    assert refused(framed([0, 4, 3, 0xED, 0xA0, 0x80]), 11, .MalformedUtf8)
+}
+
+// Eight seeds, so 100,000 inputs.
+test "random bytes never trap" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let accepted: u64 = 0
+    for _ in 0..12500u64 {
+        let sections: Vec<u8> = []
+        // Small bytes make plausible ids and sizes, so that some inputs get past the first section.
+        for _ in 0..r.below(24) { sections.push((r.next() & if r.below(4) == 0 { 255 } else { 15 }).to_u8()) }
+        if framed(sections).is_ok() { accepted += 1 }
+        let raw: Vec<u8> = []
+        for _ in 0..r.below(12) { raw.push((r.next() & 255).to_u8()) }
+        assert (try frames(raw)).is_err()
+    }
+    assert accepted > 100
+}

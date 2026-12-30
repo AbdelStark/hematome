@@ -1,0 +1,59 @@
+namespace hematome.wasm
+
+priv fn u32_of(b: [u8]) -> Result<u32, DecodeError> { let c = Cursor.new(b); try c.u32() }
+priv fn i32_of(b: [u8]) -> Result<i32, DecodeError> { let c = Cursor.new(b); try c.i32() }
+priv fn i64_of(b: [u8]) -> Result<i64, DecodeError> { let c = Cursor.new(b); try c.i64() }
+
+priv fn refused<T>(move r: Result<T, DecodeError>, at: u64, code: DecodeCode) -> bool {
+    match move r { .Ok(_) => false, .Err(e) => e == DecodeError { at, code } }
+}
+
+test "unsigned LEB128" {
+    assert u32_of([0x03])? == 3
+    assert u32_of([0xE5, 0x8E, 0x26])? == 624485
+    // Padding is allowed up to the length that the width gives.
+    assert u32_of([0x83, 0x80, 0x80, 0x80, 0x00])? == 3
+    assert u32_of([0xFF, 0xFF, 0xFF, 0xFF, 0x0F])? == std.u32.MAX
+    assert refused(u32_of([0xFF, 0xFF, 0xFF, 0xFF, 0x1F]), 4, .IntegerTooLarge)
+    assert refused(u32_of([0x83, 0x80, 0x80, 0x80, 0x80, 0x00]), 4, .IntegerTooLong)
+    // A last byte with both defects is too long, as in the model.
+    assert refused(u32_of([0xFF, 0xFF, 0xFF, 0xFF, 0xFF]), 4, .IntegerTooLong)
+    assert refused(u32_of([0x80]), 1, .UnexpectedEnd)
+    assert refused(u32_of([]), 0, .UnexpectedEnd)
+}
+
+test "signed LEB128 of 32 bits" {
+    assert i32_of([0x7F])? == -1
+    assert i32_of([0xC0, 0xBB, 0x78])? == -123456
+    assert i32_of([0xFF, 0xFF, 0xFF, 0xFF, 0x7F])? == -1
+    assert i32_of([0x80, 0x80, 0x80, 0x80, 0x78])? == std.i32.MIN
+    assert i32_of([0xFF, 0xFF, 0xFF, 0xFF, 0x07])? == std.i32.MAX
+    assert refused(i32_of([0xFF, 0xFF, 0xFF, 0xFF, 0x0F]), 4, .IntegerTooLarge)
+    assert refused(i32_of([0x80, 0x80, 0x80, 0x80, 0x70]), 4, .IntegerTooLarge)
+    assert refused(i32_of([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]), 4, .IntegerTooLong)
+}
+
+test "signed LEB128 of 64 bits" {
+    assert i64_of([0x7F])? == -1
+    assert i64_of([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7F])? == std.i64.MIN
+    assert i64_of([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00])? == std.i64.MAX
+    assert refused(i64_of([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7E]), 9, .IntegerTooLarge)
+    assert refused(i64_of([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01]), 9, .IntegerTooLarge)
+    assert refused(i64_of([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]), 9, .IntegerTooLong)
+}
+
+test "take, split and count stay inside their cursor" {
+    let c = Cursor.new([1, 2, 3, 4, 5])
+    let inner = c.split(3)?
+    assert inner.take(2)?.eq([1, 2])
+    assert refused(try inner.take(2), 2, .LengthOutOfBounds)
+    assert inner.byte()? == 3
+    assert refused(try inner.byte(), 3, .UnexpectedEnd)
+    assert c.offset() == 3 && c.remaining() == 2
+    assert refused(try c.split(std.u64.MAX), 3, .LengthOutOfBounds)
+    // The remaining bytes are checked before the limit, and at the byte after the count.
+    let counted = Cursor.new([3, 0, 0])
+    assert refused(try counted.count(1), 1, .LengthOutOfBounds)
+    let limited = Cursor.new([2, 0, 0])
+    assert refused(try limited.count(1), 0, .Limit)
+}
