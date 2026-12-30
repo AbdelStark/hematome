@@ -36,6 +36,8 @@ The module calls itself forever, so the run ends with `trap 9 CallDepthExceeded 
 blood run hematome.cli.main -- inspect parity/golden/1/host.wasm
 ```
 
+[The command](command.md) has all options, [Write a guest](guest.md) is a tutorial, and [The manifest](manifest.md) has an example for each capability.
+
 To embed the sandbox in a Blood program, start from [the example](../../examples/embed.blood), which `blood run examples` runs.
 
 ## Run the conformance corpus

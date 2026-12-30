@@ -202,6 +202,7 @@ jobs:
       # Each guest.wasm is the build of its guest.wat.
       - run: node escapes/guests.mjs && git add -A escapes/cases && git diff --cached --exit-code --stat
       - run: node --test escapes/coverage.test.mjs
+      - run: node --test site/docs/examples.test.mjs
       # Clang and wasm-ld must have the same major version.
       - run: |
           sudo apt-get update -q
