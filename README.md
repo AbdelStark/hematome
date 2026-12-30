@@ -51,3 +51,7 @@ blood toolchain install 0.0.27
 blood check
 blood test
 ```
+
+## License
+
+[Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists the third-party material.

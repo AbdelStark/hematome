@@ -108,3 +108,7 @@ Two functions open a deliberate hole, and the gate limits their callers in every
 |---|---|
 | `Vault.attach` | `host` |
 | `Tainted.peek_uninspected` | `cap` |
+
+## License
+
+Contributions are accepted under the [Apache License 2.0](LICENSE), the license of the project.

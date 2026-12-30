@@ -58,4 +58,4 @@ A deprecated API carries a doc comment naming its replacement, a changelog entry
 
 ## License
 
-The repository has no license yet, so nobody outside the project has permission to reuse it. **OPEN QUESTION (owner: AbdelStark, before the first public tag):** confirm the license. The proposal is MIT, which matches the compiler. Files derived from the WebAssembly test suite keep their upstream license.
+Apache License 2.0, in `LICENSE`. The repository owner decided this on 2026-12-30. `NOTICE` names the files derived from the WebAssembly test suite, which has the same license upstream, and the fonts. Contributions are accepted under the same terms.

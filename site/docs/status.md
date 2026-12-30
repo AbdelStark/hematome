@@ -32,3 +32,7 @@ The [implementation tracker](../../docs/roadmap/IMPLEMENTATION.md) lists the wor
 ## Not planned
 
 Floating point, SIMD, threads, garbage collection, JIT compilation, WASI compatibility and isolation between hostile tenants are outside version 0.1. [The overview](../../docs/spec/00-overview.md#non-goals-for-v01) gives the reasons.
+
+## License
+
+hematome is under the [Apache License 2.0](../../LICENSE). [NOTICE](../../NOTICE) lists the third-party material.
