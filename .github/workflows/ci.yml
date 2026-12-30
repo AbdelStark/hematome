@@ -83,6 +83,8 @@ jobs:
       - run: node --test parity/golden.test.mjs parity/mutants.test.mjs
       # The committed vectors are those of the model.
       - run: node parity/golden.mjs && git add -A parity/golden && git diff --cached --exit-code --stat
+      # So are the results of the reduced workloads.
+      - run: node bench/workloads.mjs && git add -A bench && git diff --cached --exit-code --stat
 
   blood:
     strategy:

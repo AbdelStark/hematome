@@ -177,7 +177,7 @@ Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec
 | `bridge/` | Optional adapters for sibling libraries. Empty for now |
 | `escapes/` | Adversarial modules, compile-refusal cases and the script that runs your own module |
 | `parity/` | Conformance runner, module generator, trace comparison |
-| `bench/` | Benchmarks. Empty for now |
+| `bench/` | Workloads for benchmarks. No harness yet |
 | `tools/` | Repository gates, run with Node.js |
 | `examples/` | The example of the quick start |
 | `docs/` | Specification, RFCs and roadmap |

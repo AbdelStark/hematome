@@ -1,0 +1,5 @@
+{
+  "schema": "hematome.manifest/1",
+  "clock": {"mode": "virtual"},
+  "fs": {"mounts": [{"guest": "/data", "source": "data"}]}
+}

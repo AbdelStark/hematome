@@ -1,0 +1,7 @@
+[
+  {"id":"fib","args":["i32:27"],"fuel":100000000,"result":"i32:196418","reduced":{"args":["i32:10"],"result":"i32:55","steps":1854,"fuel_left":99998145}},
+  {"id":"sieve","args":["i32:1048576"],"fuel":100000000,"result":"i32:82025","reduced":{"args":["i32:1000"],"result":"i32:168","steps":38469,"fuel_left":99961529}},
+  {"id":"loop","args":["i32:10000000"],"fuel":200000000,"result":"i32:1835235383","reduced":{"args":["i32:1000"],"result":"i32:2192646","steps":13001,"fuel_left":199986997}},
+  {"id":"tiny","args":[],"fuel":100,"result":"i32:42","reduced":{"args":[],"result":"i32:42","steps":1,"fuel_left":98}},
+  {"id":"calls","args":["i32:1000"],"fuel":1000000,"result":"i64:499500065000","reduced":{"args":["i32:5"],"result":"i64:10000325","steps":116,"fuel_left":999232}}
+]
