@@ -8,7 +8,7 @@ priv fn inspect(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure }
         hematome.wasm.ValidationError { at, code, .. } => fail Failure { exit: 3, message: "the module is invalid at byte $at: ${variant("$code")}" }
     }
     let m = code.module()
-    print("module ${bytes.len()} bytes, SHA-256 ${std.text.to_hex(std.crypto.sha256(bytes).to_vec())}")?
+    print("module ${bytes.len()} bytes, SHA-256 ${hash(bytes)}")?
     for i in m.imports {
         let need = match hematome.sandbox.host_function(i, m.types) {
             .Ok(f) => "needs ${f.grant()}"

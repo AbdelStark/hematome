@@ -27,7 +27,14 @@ hematome emits four artifacts. Each has one purpose.
 }
 ```
 
-64-bit integers are JSON numbers when at most 2^53 - 1 and decimal strings otherwise.
+64-bit integers are JSON numbers when their absolute value is at most 2^53 - 1 and decimal strings otherwise. The file `cli/report.schema.json` is the JSON Schema of the format.
+
+- When the guest returns, `ending` is `{"kind": "returned", "values": [{"type": "i64", "value": 42}]}`. Values have a sign.
+- `manifest_sha256` is the hash of the [canonical form](../rfcs/RFC-0006-capability-manifest-and-policy.md), so it does not depend on the layout of the file.
+- `host_calls.denied` counts the calls that the policy or the scanner refused. A denied write counts once. `allowed` is the rest, including calls that failed for another reason.
+- `transcript_sha256` is null unless the run was recorded.
+
+A module or manifest that is rejected, and a command that is wrong, give no report. The exit code and standard error tell the reason.
 
 ## Audit log
 

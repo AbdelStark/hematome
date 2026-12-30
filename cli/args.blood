@@ -2,7 +2,7 @@ namespace hematome.cli
 
 const USAGE: str = "usage: hematome run MODULE --manifest FILE [--entry NAME] [--arg TYPE:VALUE]...
                     [--fuel N] [--mount NAME=DIR]... [--secret-env NAME=VAR]...
-                    [--secret-file NAME=FILE]... [--live]
+                    [--secret-file NAME=FILE]... [--live] [--json]
        hematome inspect MODULE"
 
 /// Why the command stops, and its exit code.
@@ -24,6 +24,7 @@ priv struct RunOptions {
     mounts: Vec<(str, str)>
     secrets: Vec<(str, SecretSource)>
     live: bool
+    json: bool
 }
 
 /// Where a secret comes from. There is no option with the secret itself, because other processes can
@@ -46,13 +47,17 @@ priv fn parse_command(args: [str]) -> Command fails { Failure } {
 
 priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
     let (module, manifest, entry): (Option<str>, Option<str>, Option<str>) = (.None, .None, .None)
-    let o = RunOptions { module: "", manifest: "", entry: "", args: [], fuel: .None, mounts: [], secrets: [], live: false }
+    let o = RunOptions { module: "", manifest: "", entry: "", args: [], fuel: .None, mounts: [], secrets: [], live: false, json: false }
     let i = 0u64
     while i < args.len() {
         let option = args[i].clone()
         i += 1
         if option == "--live" {
             o.live = true
+            continue
+        }
+        if option == "--json" {
+            o.json = true
             continue
         }
         if !option.starts_with("--") {
@@ -115,5 +120,20 @@ priv fn parse_binding(option: str, text: str) -> (str, str) fails { Failure } {
     fail misuse("$option needs NAME=VALUE")
 }
 
-/// Text from a file or an argument, as a JSON string.
-priv fn shown(text: str) -> str { std.json.encode(text.clone()) }
+/// Text from a file or an argument as a JSON string of printable ASCII. Everything else is escaped, so
+/// the text cannot control the terminal, change the direction of a line or look like other text.
+priv fn shown(text: str) -> str {
+    let out = ""
+    for c in std.text.chars(std.json.encode(text.clone())) {
+        let n: u32 = c
+        if n < 0x7F {
+            std.text.push_char(mut out, c)
+        } else if n < 0x10000 {
+            out = "$out\\u${std.text.fmt_hex_u64(n.to_u64(), 4)}"
+        } else {
+            let (high, low) = (0xD800 + (n - 0x10000 >> 10), 0xDC00 + (n - 0x10000 & 0x3FF))
+            out = "$out\\u${std.text.fmt_hex_u64(high.to_u64(), 4)}\\u${std.text.fmt_hex_u64(low.to_u64(), 4)}"
+        }
+    }
+    move out
+}
