@@ -1,0 +1,4 @@
+{
+  "about": "The guest calls a function through the table with a type that is not its own. Without a check, the function would read an operand of the wrong size and leave the stack wrong. The machine compares the types at each indirect call.",
+  "expect": "trap 7, function 1, op 2, steps 2, fuel left 997"
+}

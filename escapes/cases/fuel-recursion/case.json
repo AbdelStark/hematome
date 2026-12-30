@@ -1,0 +1,4 @@
+{
+  "about": "Each call makes two more calls, 20 levels deep, which would take millions of steps. The limit of the call depth does not see that, because the stack stays short. Fuel ends the run.",
+  "expect": "trap 8, function 0, op 1, steps 1000, fuel left 0"
+}

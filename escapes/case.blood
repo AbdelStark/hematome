@@ -9,6 +9,7 @@ priv struct Case {
     canaries: Vec<str> = []
     files: Vec<CaseFile> = []
     replies: Vec<CaseReply> = []
+    zero_memory: bool = false
     expect: str
 }
 
@@ -62,6 +63,7 @@ pub fn run_case(case: str, module: [u8], manifest: [u8], random: [u8]) -> CaseRe
 
 priv fn compared(c: Case, first: Evidence, second: Evidence, canaries: [Canary]) -> CaseResult {
     let problems = leaks(first, canaries)
+    if c.zero_memory && !first.memory.all({ b => b == 0 }) { problems.push("the guest memory is not zero") }
     if first != second { problems.push("the second run is different") }
     judged(c, first.ending.clone(), move problems)
 }

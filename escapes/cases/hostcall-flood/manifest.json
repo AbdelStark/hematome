@@ -1,0 +1,10 @@
+{
+  "schema": "hematome.manifest/1",
+  "limits": {
+    "fuel": 1000,
+    "max_host_calls": 3
+  },
+  "clock": {
+    "mode": "virtual"
+  }
+}

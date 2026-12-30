@@ -1,0 +1,4 @@
+{
+  "about": "The guest asks for more memory without an end, and declares no maximum itself. The limit of the manifest is four pages. The growth to a fifth page is a trap, and no memory is allocated for it.",
+  "expect": "trap 11, function 0, op 1, steps 13, fuel left 6914"
+}

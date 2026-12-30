@@ -1,0 +1,4 @@
+{
+  "about": "A load of four bytes begins inside the memory and ends one byte after it. The machine checks the end of an access and not only its start.",
+  "expect": "trap 4, function 0, op 1, steps 1, fuel left 998"
+}
