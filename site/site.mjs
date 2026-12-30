@@ -37,7 +37,9 @@ export default {
   docs: [
     { title: 'Guides', pages: [
       ['site/docs/index.md', 'index'], ['site/docs/start.md', 'start'],
-      ['site/docs/guest.md', 'guest'], ['site/docs/manifest.md', 'manifest'], ['site/docs/command.md', 'command'], ['site/docs/how-a-run-works.md', 'how-a-run-works'],
+      ['site/docs/guest.md', 'guest'], ['site/docs/manifest.md', 'manifest'], ['site/docs/command.md', 'command'],
+      ['site/docs/embedding.md', 'embedding'], ['site/docs/secrets.md', 'secrets'], ['site/docs/replay.md', 'replay'],
+      ['site/docs/how-a-run-works.md', 'how-a-run-works'],
       ['site/docs/what-is-proven.md', 'what-is-proven'], ['site/docs/demo.md', 'demo'], ['site/docs/status.md', 'status'],
       ['CONTRIBUTING.md', 'contributing'], ['SECURITY.md', 'security'],
     ] },

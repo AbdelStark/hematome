@@ -23,6 +23,9 @@ A sandbox makes two promises. Before a run, it can tell you everything that the 
 | Write a module that runs in it | [Write a guest](guest.md) |
 | Say what a module may use | [The manifest](manifest.md) |
 | Look up an option or an exit code | [The command](command.md) |
+| Run guests in a Blood program | [Embed the sandbox](embedding.md) |
+| Write a layer that handles secrets | [Secrets and uninspected data](secrets.md) |
+| Repeat a run | [Record and replay](replay.md) |
 | Understand fuel, traps and traces | [How a run works](how-a-run-works.md) |
 | Know which claims are proven, and which are not | [What is proven](what-is-proven.md) |
 | See what is missing | [Status](status.md) |

@@ -17,7 +17,7 @@ The page runs the modules of the [escape suite](../../escapes/README.md) in `hem
 | Send a secret in a query | `secret-query` | Trap 13 |
 | Take all the memory | `alloc-bomb` | Trap 11 |
 
-**The secret in `secret-query` has a head start.** The module already contains a copy of it. No host function would give it one, and a file with the secret in it is stopped on its way in, as `secret-file-read` shows.
+**The secret in `secret-query` has a head start.** The module already contains a copy of it. No host function would give it one, and a file with the secret in it is stopped on its way in, as `secret-file-read` shows. The scanner that stops it knows some encodings and not all, so a guest that has a secret can hide it from the scanner. See [what it finds](secrets.md#what-the-scanner-finds).
 
 **The switches** take a capability out of the manifest. A module that imports a function of that capability then does not link, so none of it runs. They never grant more than the scenario does. The switch for the fuel is about reading it: fuel is always counted.
 
