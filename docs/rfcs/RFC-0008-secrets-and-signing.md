@@ -60,6 +60,13 @@ The transcript records the guest's request, including the handle, and never the 
 ```blood
 namespace hematome.taint
 
+pub enum CredentialUse { Bearer, Sign }
+pub struct BadSecret { pub index: u32 }
+pub linear struct SecretSet { .. }
+pub fn SecretSet.new() -> SecretSet
+pub fn SecretSet.add(mut set: SecretSet, move credential: Credential, use_for: CredentialUse) -> () fails { BadSecret }
+pub fn SecretSet.scrub(move set: SecretSet) -> ()
+
 pub service Vault {
     fn leaks(data: [u8]) -> bool;
     fn attach(index: u32, mut out: Vec<u8>) -> bool;
@@ -73,7 +80,9 @@ pub layer Vault.Empty: Vault { .. }
 
 `Vault.Held` consumes the linear credentials when the run settles and overwrites their buffers. If the manifest has no `secret` section, `invoke` uses `Vault.Empty`, whatever the embedder supplied.
 
-A secret must have between 8 and 4,096 bytes and contain only visible ASCII when its use is `bearer`. Shorter values would make the scanner match ordinary data.
+A secret must have between 8 and 4,096 bytes and contain only visible ASCII when its use is `bearer`. Shorter values would make the scanner match ordinary data. `SecretSet.add` checks this, and refuses a 17th credential. The set has the credentials in the order of the grants.
+
+`attach` works only for a `bearer` credential, and `hmac_sha256` only for a `sign` credential. The policed layer checks the use first. The vault checks it again, because a signing key can contain a line break, which would add a header to the request.
 
 ### Signer
 

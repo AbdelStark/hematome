@@ -1,0 +1,104 @@
+/// The vault owns the credentials of a run. See RFC-0008.
+namespace hematome.taint
+
+/// The one way in which a credential may be used.
+@derive(Copy, Eq, Show)
+pub enum CredentialUse {
+    /// Sent as a bearer token.
+    Bearer
+    /// Key for signatures.
+    Sign
+}
+
+/// A credential breaks a rule of `SecretSet.add`. The error names its grant and says nothing about it.
+@derive(Copy, Eq, Show)
+pub struct BadSecret { pub index: u32 }
+
+priv const MAX_SECRETS: u64 = 16
+
+priv linear struct Held { use_for: CredentialUse, credential: Credential }
+
+/// The credentials that a manifest binds, in the order of its grants.
+pub linear struct SecretSet { priv held: Vec<Held> }
+
+pub fn SecretSet.new() -> SecretSet { SecretSet { held: Vec.new_linear() } }
+
+/// Adds the credential of the next grant. It has 8 to 4,096 bytes, because the scanner would find a
+/// shorter one in ordinary data. A bearer token has only visible ASCII, so it cannot end its header.
+/// A refused credential is overwritten, and the caller still has to `scrub` the set.
+pub fn SecretSet.add(mut set: SecretSet, move credential: Credential, use_for: CredentialUse) fails { BadSecret } {
+    let index = set.held.len()
+    let size = credential.bytes.len()
+    let printable = credential.bytes.all { b => b > 0x20 && b < 0x7F }
+    if index == MAX_SECRETS || size < 8 || size > 4096 || use_for == .Bearer && !printable {
+        credential.scrub()
+        fail BadSecret { index: index.to_u32() }
+    }
+    set.held.push_linear(Held { use_for, credential: move credential })
+}
+
+/// Overwrites and releases all credentials.
+pub fn SecretSet.scrub(move set: SecretSet) {
+    let SecretSet { held } = move set
+    held.drain_with { move h =>
+        let Held { use_for: _, credential } = move h
+        credential.scrub()
+    }
+}
+
+/// The bytes at `index`, if they are there for this use.
+priv fn find(set: SecretSet, index: u32, use_for: CredentialUse) -> Option<[u8]> from { set } {
+    let i = index.to_u64()
+    if i < set.held.len() && set.held[i].use_for == use_for { .Some(set.held[i].credential.bytes.view_of()) } else { .None }
+}
+
+/// Uses credentials without handing them out. An operation returns `false` if there is no credential
+/// for it at `index`.
+pub service Vault {
+    /// Whether a credential occurs in `data`.
+    fn leaks(data: [u8]) -> bool
+    /// Appends `authorization: Bearer <credential>`. This is the only operation that copies a
+    /// credential out. Only `host` may call it, which `tools/core-purity.mjs` checks. The caller
+    /// overwrites `out` after use, and must not let it grow before that, because growth leaves a copy.
+    fn attach(index: u32, mut out: Vec<u8>) -> bool
+    /// Writes the tag, for which `tag` has 32 bytes.
+    fn hmac_sha256(index: u32, message: [u8], mut tag: [u8]) -> bool
+}
+
+/// For a run without secrets.
+pub layer Vault.Empty: Vault {
+    fn leaks(data: [u8]) -> bool { let _ = data; false }
+    fn attach(index: u32, mut out: Vec<u8>) -> bool { let _ = (index, out.len()); false }
+    fn hmac_sha256(index: u32, message: [u8], mut tag: [u8]) -> bool { let _ = (index, message.len(), tag.len()); false }
+}
+
+/// Owns `secrets` until the run ends, on success or failure, and overwrites them then.
+pub layer Vault.Held(move secrets: SecretSet): Vault {
+    defer SecretSet.scrub(move secrets)
+    fn leaks(data: [u8]) -> bool {
+        for i in 0..secrets.held.len() {
+            if std.bytes.rfind(data, secrets.held[i].credential.bytes) is .Some(_) { return true }
+        }
+        false
+    }
+    fn attach(index: u32, mut out: Vec<u8>) -> bool { bearer(secrets, index, mut out) }
+    fn hmac_sha256(index: u32, message: [u8], mut tag: [u8]) -> bool {
+        if find(secrets, index, .Sign) is .Some(key) {
+            std.crypto.hmac_sha256_into(key, message, mut tag)
+            return true
+        }
+        false
+    }
+}
+
+/// Apart from the layer, so that a test in this package can check it without a call to `attach`.
+priv fn bearer(set: SecretSet, index: u32, mut out: Vec<u8>) -> bool {
+    if find(set, index, .Bearer) is .Some(token) {
+        let name = std.bytes.of_str("authorization: Bearer ")
+        out.reserve(name.len() + token.len())
+        out.push_bytes(name)
+        out.push_bytes(token)
+        return true
+    }
+    false
+}

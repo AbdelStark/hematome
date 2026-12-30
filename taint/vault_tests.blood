@@ -1,0 +1,131 @@
+namespace hematome.taint
+
+priv fn set_of(credentials: [(Vec<u8>, CredentialUse)]) -> SecretSet fails { BadSecret } {
+    let set = SecretSet.new()
+    errdefer SecretSet.scrub(move set)
+    for (bytes, use_for) in credentials { set.add(Credential.from_bytes(bytes.clone()), use_for)? }
+    move set
+}
+
+/// The index in the error for a set in which `bytes` come after one good credential.
+priv fn refused(bytes: [u8], use_for: CredentialUse) -> Option<u32> {
+    try {
+        set_of([([0x61u8; 8].to_vec(), .Bearer), (bytes.to_vec(), use_for)])?.scrub()
+        Option<u32>.None
+    } catch { BadSecret { index } => .Some(index) }
+}
+
+test "a credential has 8 to 4096 bytes, and the error has only the index" {
+    for use_for in [CredentialUse.Bearer, CredentialUse.Sign] {
+        assert refused([0x61u8; 7], use_for) == .Some(1)
+        assert refused([0x61u8; 8], use_for) == .None
+        assert refused([0x61u8; 4096], use_for) == .None
+        assert refused([0x61u8; 4097], use_for) == .Some(1)
+    }
+    assert "${BadSecret { index: 1 }}" == "BadSecret { index: 1 }"
+}
+
+test "only a bearer token has to be visible ASCII" {
+    for b in [0u8, 0x0A, 0x0D, 0x20, 0x7F, 0x80, 0xFF] {
+        let bytes = [0x61u8; 9]
+        bytes[4] = b
+        assert refused(bytes, .Bearer) == .Some(1)
+        assert refused(bytes, .Sign) == .None
+    }
+    assert refused(std.bytes.of_str("!~~~~~~!"), .Bearer) == .None
+}
+
+test "a set has at most 16 credentials" {
+    let credentials = Vec.filled(16, ([1u8; 8].to_vec(), CredentialUse.Sign))
+    set_of(credentials)?.scrub()
+    credentials.push(([1u8; 8].to_vec(), .Sign))
+    let index = try { set_of(credentials)?.scrub(); 0 } catch { BadSecret { index } => index }
+    assert index == 16
+}
+
+/// Cases 1, 3, 4, 6 and 7 of RFC 4231. Case 2 has a key of 4 bytes, and case 5 cuts the tag.
+test "HMAC-SHA-256 matches RFC 4231" {
+    let counting: Vec<u8> = []
+    for b in 1u8..26 { counting.push(b) }
+    let set = set_of([
+        ([0x0Bu8; 20].to_vec(), .Sign), ([0xAAu8; 20].to_vec(), .Sign), (move counting, .Sign),
+        ([0xAAu8; 131].to_vec(), .Sign), ([0xAAu8; 131].to_vec(), .Sign),
+    ])?
+    let messages = [
+        std.bytes.of_str("Hi There"), [0xDDu8; 50].to_vec(), [0xCDu8; 50].to_vec(),
+        std.bytes.of_str("Test Using Larger Than Block-Size Key - Hash Key First"),
+        std.bytes.of_str("This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm."),
+    ]
+    let tags = [
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+        "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe",
+        "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b",
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+        "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2",
+    ]
+    provide { Vault.Held(move set) } {
+        for i in 0u32..5 {
+            let tag = [0u8; 32]
+            assert Vault.hmac_sha256(i, messages[i.to_u64()], mut tag)
+            assert std.enc.hex_str(tag) == tags[i.to_u64()]
+        }
+    }
+}
+
+test "a credential works only for its use and its index" {
+    let set = set_of([
+        (std.bytes.of_str("bearer-token"), .Bearer), (std.bytes.of_str("evil\r\nhost: b"), .Sign),
+    ])?
+    let out: Vec<u8> = [1]
+    assert !bearer(set, 1, mut out) && !bearer(set, 2, mut out) && out == [1]
+    assert bearer(set, 0, mut out)
+    assert out[1..] == std.bytes.of_str("authorization: Bearer bearer-token")
+    provide { Vault.Held(move set) } {
+        let tag = [0u8; 32]
+        assert !Vault.hmac_sha256(0, [], mut tag) && !Vault.hmac_sha256(2, [], mut tag) && tag == [0u8; 32]
+        assert Vault.hmac_sha256(1, [], mut tag)
+        assert Vault.leaks(std.bytes.of_str("a bearer-token b")) && Vault.leaks(std.bytes.of_str("evil\r\nhost: b"))
+        assert !Vault.leaks(std.bytes.of_str("a bearer-toke")) && !Vault.leaks([])
+    }
+}
+
+test "an empty vault has nothing" {
+    provide { Vault.Empty } {
+        let tag = [0u8; 32]
+        assert !Vault.leaks([1, 2, 3]) && !Vault.hmac_sha256(0, [], mut tag) && tag == [0u8; 32]
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Stop {}
+
+/// `Vault.Held` with a cleanup that writes down how many credentials it got. The compiler refuses a
+/// layer without a cleanup for linear state, so what is left to test is when the cleanup runs.
+priv layer Watched(move secrets: SecretSet, log: view std.sync.Mutex<Vec<u64>>): Vault {
+    defer ended(move secrets, log)
+    fn leaks(data: [u8]) -> bool { let _ = data; false }
+    fn attach(index: u32, mut out: Vec<u8>) -> bool { bearer(secrets, index, mut out) }
+    fn hmac_sha256(index: u32, message: [u8], mut tag: [u8]) -> bool { let _ = (index, message.len(), tag.len()); false }
+}
+
+priv fn ended(move secrets: SecretSet, log: std.sync.Mutex<Vec<u64>>) {
+    log.with { mut counts => counts.push(secrets.held.len()) }
+    secrets.scrub()
+}
+
+priv fn run(move set: SecretSet, fails_inside: bool, log: std.sync.Mutex<Vec<u64>>) fails { Stop } {
+    provide { Watched(move set, log) } {
+        assert !Vault.leaks([]) && log.with { counts => counts.len() } == 0
+        if fails_inside { fail Stop {} }
+    }
+}
+
+test "the cleanup of a vault runs once, on success and on failure" {
+    for fails_inside in [false, true] {
+        let set = set_of([([1u8; 8].to_vec(), .Sign)])?
+        let log: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new([])
+        let failed = try { run(move set, fails_inside, log)?; false } catch { Stop {} => true }
+        assert failed == fails_inside
+        assert std.sync.Mutex.into_inner(move log) == [1]
+    }
+}
