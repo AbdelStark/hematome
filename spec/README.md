@@ -21,11 +21,13 @@ The reference model of the hematome machine, in Lean 4.37.0 without external lib
 hematome-spec check MODULE...
 hematome-spec run   MODULE [--entry NAME] [--arg TYPE:VALUE]... [--fuel N] [--host SCRIPT]
 hematome-spec trace MODULE [the same options] [--state-hashes] -o FILE
+hematome-spec session MODULE COMMANDS
 ```
 
 - `check` decodes and validates each module and prints one JSON line for it, with the class (`valid`, `malformed` or `invalid`), the error code and the byte offset.
 - `run` calls an exported function and prints how the run ended. `ending` is 0 for a return and the trap code otherwise. 64-bit numbers are strings.
 - `trace` does the same and writes a step trace. The file appears only when the run has ended. `--state-hashes` adds a record with hashes of the memory and the slots after every 4,096th step.
+- `session` runs the lines of a file on one instance, whose memory, table and globals live on from call to call, also after a trap. `call NAME [TYPE:VALUE]...` calls an exported function and `get NAME` reads an exported global, with names in hexadecimal UTF-8. It prints one line for the instantiation, which is the last if that traps, and one for each command. Every call has 2^62 units of fuel, and a memory can have 65,536 pages.
 - `--entry` defaults to `run`, and `--fuel` to 100,000,000. Arguments look like `i32:7` or `i64:-1`.
 - `--host` names a host script. Without one, every host call is denied.
 

@@ -7,6 +7,7 @@
 ```sh
 node parity/corpus.mjs
 blood run parity -- conformance
+tools/pinned-model.sh && blood run parity -- conformance --engine lean
 ```
 
 The second command runs the converted corpus with the decoder, the validator and the machine. It prints each command that did not do what its script says, as `SCRIPT.wast:LINE: REASON`, and fails if there is one. It also fails if the number of assertions that passed or were skipped is not the `retained` total of [`corpus.json`](corpus.json).
@@ -22,6 +23,17 @@ A refusal counts only if it has the right reason: a module with floats must fail
 | `imports` | 34 | They import from the module `test`, which has floats |
 | `linking`, `elem` | 38 | They need a memory, a table or a mutable global that two instances share |
 | `binary` | 1 | The malformed module also has a float type, which is refused first |
+
+The third command runs the same commands with the same expected results in the Lean model. If the machine and the model share a bug, the parity runs below cannot see it, and this one can. The model links guests to `hematome_v1` and to nothing else, so it skips another 96 assertions about modules that import from `spectest` or from another module, and runs 3,238. They have `"engine": "lean"` in `skipped.json`:
+
+| Script | Assertions |
+|---|---|
+| `imports` | 43 |
+| `linking` | 40 |
+| `elem` | 5 |
+| `data` | 4 |
+| `func_ptrs` | 3 |
+| `names` | 1 |
 
 ## Supplements
 
@@ -43,10 +55,8 @@ Both implementations run them:
 ```sh
 node parity/corpus.mjs
 blood run parity -- conformance --supplement
-(cd spec && lake build hematome-spec) && node --test parity/supplement.test.mjs
+blood run parity -- conformance --engine lean --supplement
 ```
-
-The model starts a new instance for each call, and the runner does not. A function in a supplement must therefore set up all the state that it reads.
 
 ## Golden vectors
 

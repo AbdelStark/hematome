@@ -87,9 +87,9 @@ priv fn run_machine(module: [u8], args: [(hematome.wasm.ValType, u64)]) -> Outco
     }
 }
 
-/// The first line that the model prints for a module that it refuses.
+/// What the model prints for a module that it checks. A valid one has only the class.
 @derive(std.Json)
-priv struct SpecCheck { class: str, name: str, at: u64 }
+priv struct SpecCheck { class: str, name: str = "", at: u64 = 0 }
 
 /// Runs `program`, the model, on the module at `path`. A crash has a class of its own and never counts as agreement.
 priv fn run_model(program: str, path: str, args: [(hematome.wasm.ValType, u64)]) -> Outcome

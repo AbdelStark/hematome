@@ -1,0 +1,144 @@
+/// Runs the converted scripts in the Lean model. The model links guests to `hematome_v1` only, so each
+/// module is alone, and its calls can run in one process after all of them are known.
+namespace hematome.parity
+
+/// A module, and the calls to its instance by their positions in the script.
+priv struct Session { module: u64, calls: Vec<u64> }
+
+/// A line that the model prints for an instantiation or a call.
+@derive(std.Json)
+priv struct Ended { ending: u64, result: Option<str> = .None }
+
+priv fn Ended.outcome(e: Ended) -> Result<Option<u64>, hematome.vm.Trap> fails { Mismatch } {
+    if e.ending != 0 { return .Err(TRAPS[e.ending - 1]) }
+    let .Some(text) = e.result else { return .Ok(.None) }
+    .Ok(.Some(std.num.parse_u64(text) catch { _ => fail Mismatch { what: "not a number: $text" } }))
+}
+
+/// Runs the model. Exit code 3, for a refused module, is not a failure of the model.
+priv fn ask_model(args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError, Mismatch } {
+    let command = std.sys.command(MODEL)
+    for a in args { std.sys.arg(mut command, a) }
+    let result = std.sys.Process.run_status(command)?
+    if !(result.status is .Code { code: 0 | 3 }) { fail Mismatch { what: "the model failed: ${result.status} ${result.stderr.trim()}" } }
+    result
+}
+
+/// Whether the model refuses a module in the way that its command asks for.
+priv fn is_refused(c: Command, got: SpecCheck) -> bool {
+    if c.class == "float" { return got.name == "unsupportedFloat" }
+    match got.name {
+        "unsupportedFloat" => false
+        "limit" => c.type == "assert_malformed" && c.text == "too many locals"
+        _ => c.type == "assert_${got.class}"
+    }
+}
+
+/// The line of a session for a call.
+priv fn session_line(action: Action) -> str {
+    let words: Vec<str> = [if action.type == "get" { "get" } else { "call" }, std.text.to_hex(std.bytes.of_str(action.field))]
+    for a in action.args { words.push("${a.type}:${a.value}") }
+    std.text.join(words, " ")
+}
+
+/// Runs one module and its calls, and adds the results of the commands to `r`.
+priv fn run_session(mut r: Report, script: Script, s: Session, dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let c = script.commands[s.module]
+    let lines: Vec<str> = []
+    for i in s.calls { if script.commands[i].action is .Some(a) { lines.push(session_line(a)) } }
+    let file = "$CORPUS/session"
+    std.sys.Fs.write(file, std.bytes.of_str(std.text.join(lines, "\n")))?
+    let ended = try {
+        let result = ask_model(["session", "$dir/${c.filename ?? ""}", file])?
+        if result.status is .Code { code: 3 } { fail Mismatch { what: "refused: ${result.stderr.trim()}" } }
+        let parsed: Vec<Ended> = []
+        for line in std.text.lines(result.stdout) { parsed.push(std.json.decode<Ended>(line) catch { e => fail Mismatch { what: "$e: $line" } }) }
+        if parsed.is_empty() { fail Mismatch { what: "the model printed nothing" } }
+        let start = parsed[0].outcome()?
+        if c.type == "module" {
+            if start is .Err(code) { fail Mismatch { what: "refused: $code" } }
+        } else if !(start is .Err(code) && names_trap(c.text, code)) {
+            fail Mismatch { what: "$start, want: ${c.text}" }
+        }
+        parsed
+    } catch {
+        Mismatch { what } => {
+            r.failures.push("${c.line}: $what")
+            []
+        }
+        _ => ?
+    }
+    if c.type != "module" && !ended.is_empty() { r.passed += 1 }
+    for n in 0..s.calls.len() {
+        let call = script.commands[s.calls[n]]
+        try {
+            if n + 1 >= ended.len() { fail Mismatch { what: "its module is not loaded" } }
+            check_result(call, ended[n + 1].outcome()?)?
+            if call.type.starts_with("assert_") { r.passed += 1 }
+        } catch { Mismatch { what } => r.failures.push("${call.line}: $what") }
+    }
+}
+
+/// Like `run_script`, with the modules in `dir`.
+priv fn run_script_lean(json: str, dir: str, skipped: [Skipped]) -> Report
+needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.json.Bad } {
+    let script: Script = std.json.decode<Script>(json)?
+    let r = Report {}
+    let lines = skipped_lines(script, skipped, "lean", mut r)
+    let checks: Vec<u64> = []
+    let sessions: Vec<Session> = []
+    let names = Names { last: .None, named: Map.new() }
+    for i in 0..script.commands.len() {
+        let c = script.commands[i]
+        let module = c.type == "module"
+        if module {
+            names.last = .None
+            if c.name is .Some(name) { let _ = names.named.remove(name) }
+        }
+        if c.class == "text" || c.class == "float" && c.filename.is_none() { continue }
+        if c.class != "float" && lines.contains(c.line) {
+            if c.type.starts_with("assert_") { r.skipped += 1 }
+            continue
+        }
+        if c.class == "float" || c.type == "assert_malformed" || c.type == "assert_invalid" {
+            checks.push(i)
+        } else if c.filename.is_some() {
+            if module {
+                names.last = .Some(sessions.len())
+                if c.name is .Some(name) { names.named.insert(name.clone(), sessions.len()) }
+            }
+            sessions.push(Session { module: i, calls: [] })
+        } else if c.action is .Some(action) {
+            match instance(names, action.module) {
+                .Some(at) => sessions[at].calls.push(i)
+                .None => r.failures.push("${c.line}: its module is not loaded")
+            }
+        } else if c.type != "register" {
+            r.failures.push("${c.line}: unknown command ${c.type}")
+        }
+    }
+    try {
+        if !checks.is_empty() {
+            let args: Vec<str> = ["check"]
+            for i in checks { args.push("$dir/${script.commands[i].filename ?? ""}") }
+            let reports = std.text.lines(ask_model(args)?.stdout)
+            if reports.len() != checks.len() { fail Mismatch { what: "the model checked ${reports.len()} of ${checks.len()} modules" } }
+            for n in 0..checks.len() {
+                let c = script.commands[checks[n]]
+                let got = std.json.decode<SpecCheck>(reports[n]) catch { e => fail Mismatch { what: "$e: ${reports[n]}" } }
+                if !is_refused(c, got) {
+                    r.failures.push("${c.line}: ${reports[n]}, want: ${c.type} ${c.class} ${c.text}")
+                } else if c.class == "float" {
+                    r.refused += 1
+                } else {
+                    r.passed += 1
+                }
+            }
+        }
+    } catch {
+        Mismatch { what } => r.failures.push("0: $what")
+        _ => ?
+    }
+    for s in sessions { run_session(mut r, script, s, dir)? }
+    r
+}
