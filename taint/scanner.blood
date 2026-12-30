@@ -1,0 +1,155 @@
+/// Finds credentials in data that passes between the guest and the host. See RFC-0009.
+///
+/// The primary control is that the guest never receives a secret. The scanner is a second layer for
+/// mistakes, such as a mounted file that contains a credential. A guest that already holds a secret
+/// can defeat it with any encoding that is not listed here.
+namespace hematome.taint
+
+/// The data contains a credential. The event for the audit log has the details that may be known.
+@derive(Copy, Eq, Show)
+pub struct Leak {}
+
+/// The only way from `Tainted` to `Cleared`. It is the same for requests and replies. If the data
+/// contains a credential of the vault, it is discarded with `event`.
+pub fn inspect(move t: Tainted, event: AuditEvent) -> Cleared needs { Vault, Audit } fails { Leak } {
+    if Vault.leaks(t.bytes) {
+        t.discard(event)
+        fail Leak {}
+    }
+    let Tainted { bytes } = move t
+    Cleared { bytes: move bytes }
+}
+
+/// The form of the data in which a needle is searched.
+@derive(Copy, Eq, Show)
+priv enum View {
+    Plain
+    /// Lowercase, without white space and the separators `:`, `-`, `%` and `\x`.
+    Hex
+    /// With `+` and `/` for `-` and `_`, and without white space.
+    Base64
+}
+
+/// Bytes that show a credential. They are as secret as the credential itself.
+priv linear struct Needle { view: View, bytes: Credential }
+
+priv fn needles_of(secret: [u8]) -> Vec<Needle> {
+    let backwards = Vec.zeroed_u8(secret.len())
+    for i in 0..secret.len() { backwards[i] = secret[secret.len() - 1 - i] }
+    let needles: Vec<Needle> = Vec.new_linear()
+    for form in [secret, backwards.view_of()] {
+        needles.push_linear(Needle { view: .Hex, bytes: hex_of(form) })
+        for before in 0u64..3 { needles.push_linear(Needle { view: .Base64, bytes: base64_core(form, before) }) }
+    }
+    needles.push_linear(Needle { view: .Plain, bytes: Credential.from_bytes(move backwards) })
+    move needles
+}
+
+priv fn hex_of(bytes: [u8]) -> Credential {
+    let out = Vec.zeroed_u8(2 * bytes.len())
+    for i in 0..bytes.len() {
+        out[2 * i] = std.enc.hex_digit_lower((bytes[i] >> 4).to_u64())
+        out[2 * i + 1] = std.enc.hex_digit_lower((bytes[i] & 15).to_u64())
+    }
+    Credential.from_bytes(move out)
+}
+
+/// The characters in the Base64 text that depend on `bytes` alone, if `before` other bytes come
+/// first in its group of three.
+priv fn base64_core(bytes: [u8], before: u64) -> Credential {
+    let group = Vec.zeroed_u8(before + bytes.len())
+    for i in 0..bytes.len() { group[before + i] = bytes[i] }
+    let text = Vec.zeroed_u8(std.enc.base64_encoded_len(group.len(), .Standard))
+    let _ = std.enc.base64_encode_into(group, .Standard, mut text)
+    // Each character has 6 bits. The first ones share bits with the bytes before, the last one with
+    // the bytes after.
+    let first = (before * 8 + 5) / 6
+    let core = text[first..group.len() * 8 / 6].to_vec()
+    std.mem.volatile_zero(mut group)
+    std.mem.volatile_zero(mut text)
+    Credential.from_bytes(move core)
+}
+
+/// Whether a credential is in `data`, also after up to three rounds of percent-encoding. Each stage
+/// is searched, because a credential can itself contain a percent sign.
+priv fn scan(set: SecretSet, data: [u8]) -> bool {
+    if set.held.is_empty() { return false }
+    let stage = data.to_vec()
+    for round in 0..4 {
+        if occurs(set, stage) { return true }
+        if stage.contains(0x2B) {
+            let form = stage.clone()
+            for b in mut form { if b == 0x2B { b = 0x20 } }
+            if occurs(set, percent_decoded(form)) { return true }
+        }
+        if round == 3 { break }
+        let next = percent_decoded(stage)
+        if next.len() == stage.len() { break }
+        stage = move next
+    }
+    false
+}
+
+priv fn occurs(set: SecretSet, data: [u8]) -> bool {
+    let hex = hex_view(data)
+    let base64 = base64_view(data)
+    for i in 0..set.held.len() {
+        if found(data, set.held[i].credential.bytes) { return true }
+        for k in 0..set.held[i].needles.len() {
+            let view = match set.held[i].needles[k].view {
+                .Plain => data
+                .Hex => hex.view_of()
+                .Base64 => base64.view_of()
+            }
+            if found(view, set.held[i].needles[k].bytes.bytes) { return true }
+        }
+    }
+    false
+}
+
+priv fn found(data: [u8], needle: [u8]) -> bool { std.bytes.find(data, 0, data.len(), needle) < data.len() }
+
+/// A malformed escape stays as it is.
+priv fn percent_decoded(data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(data.len())
+    let i = 0u64
+    while i < data.len() {
+        if data[i] == 0x25 && i + 2 < data.len() {
+            if std.enc.hex_nibble(data[i + 1]) is .Some(high) && std.enc.hex_nibble(data[i + 2]) is .Some(low) {
+                out.push(high << 4 | low)
+                i += 3
+                continue
+            }
+        }
+        out.push(data[i])
+        i += 1
+    }
+    move out
+}
+
+priv fn is_space(b: u8) -> bool { b == 0x20 || b >= 0x09 && b <= 0x0D }
+
+priv fn hex_view(data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(data.len())
+    let i = 0u64
+    while i < data.len() {
+        let b = data[i]
+        if b == 0x5C && i + 1 < data.len() && (data[i + 1] | 0x20) == 0x78 {
+            i += 2
+            continue
+        }
+        if !is_space(b) && b != 0x3A && b != 0x2D && b != 0x25 {
+            out.push(if b >= 0x41 && b <= 0x5A { b | 0x20 } else { b })
+        }
+        i += 1
+    }
+    move out
+}
+
+priv fn base64_view(data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(data.len())
+    for b in data {
+        if !is_space(b) { out.push(match b { 0x2D => 0x2B, 0x5F => 0x2F, _ => b }) }
+    }
+    move out
+}

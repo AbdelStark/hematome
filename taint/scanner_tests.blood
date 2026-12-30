@@ -1,0 +1,184 @@
+namespace hematome.taint
+
+priv fn random(mut rng: std.rand.Rng, size: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..size { out.push(rng.below(256).to_u8()) }
+    move out
+}
+
+priv fn reversed(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() { out.push(bytes[bytes.len() - 1 - i]) }
+    move out
+}
+
+priv fn percent(mut rng: std.rand.Rng, bytes: [u8], all: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in bytes {
+        let plain = b >= 0x30 && b <= 0x39 || (b | 0x20) >= 0x61 && (b | 0x20) <= 0x7A
+        if all || !plain {
+            out.push(0x25)
+            out.push_bytes(std.bytes.of_str(std.enc.hex_str_in([b], if rng.below(2) == 0 { .Lower } else { .Upper })))
+        } else {
+            out.push(b)
+        }
+    }
+    move out
+}
+
+/// Base64 of the secret between other bytes, so that it can start at each place in a group.
+priv fn base64(mut rng: std.rand.Rng, secret: [u8], before: u64, alphabet: std.enc.Base64) -> Vec<u8> {
+    let whole = random(mut rng, before)
+    whole.push_bytes(secret)
+    whole.push_bytes(random(mut rng, rng.below(4)))
+    std.bytes.of_str(std.enc.base64_str(whole, alphabet))
+}
+
+priv fn separated(text: str, separator: str) -> Vec<u8> {
+    let bytes = std.bytes.of_str(text)
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() / 2 {
+        out.push_bytes(std.bytes.of_str(separator))
+        out.push_bytes(bytes[2 * i..2 * i + 2])
+    }
+    move out
+}
+
+priv fn encodings(mut rng: std.rand.Rng, secret: [u8]) -> Vec<(str, Vec<u8>)> {
+    let out: Vec<(str, Vec<u8>)> = []
+    let backwards = reversed(secret)
+    for (order, s) in [("", secret), ("reversed ", backwards.view_of())] {
+        out.push(("${order}raw", s.to_vec()))
+        for (name, case) in [("lower", std.enc.Case.Lower), ("upper", std.enc.Case.Upper)] {
+            let text = std.enc.hex_str_in(s, case)
+            out.push(("${order}hex $name", std.bytes.of_str(text)))
+            for separator in [":", "-", " ", "\n", "\\x", "%", " %"] {
+                out.push(("${order}hex $name after $separator", separated(text, separator)))
+            }
+        }
+        for before in 0u64..6 {
+            for (name, alphabet) in [("standard", std.enc.Base64.Standard), ("url", std.enc.Base64.UrlNoPad)] {
+                let text = base64(mut rng, s, before, alphabet)
+                out.push(("${order}base64 $name $before percent", percent(mut rng, text, false)))
+                let lines: Vec<u8> = []
+                for i in 0..text.len() {
+                    lines.push(text[i])
+                    if i % 5 == 4 { lines.push_bytes([0x0D, 0x0A]) }
+                }
+                out.push(("${order}base64 $name $before lines", move lines))
+                out.push(("${order}base64 $name $before", move text))
+            }
+        }
+        let layers = s.to_vec()
+        for round in 1u64..4 {
+            layers = percent(mut rng, layers, round == 1 && rng.below(2) == 0)
+            out.push(("${order}percent $round", layers.clone()))
+        }
+    }
+    move out
+}
+
+priv fn single(secret: [u8]) -> SecretSet fails { BadSecret } {
+    let set = SecretSet.new()
+    errdefer SecretSet.scrub(move set)
+    set.add(Credential.from_bytes(secret.to_vec()), .Sign)?
+    move set
+}
+
+test "a secret is found in each listed encoding at each position" {
+    let rng = std.rand.seeded(46)
+    let missed: Vec<str> = []
+    for size in 8u64..65 {
+        let secret = random(mut rng, size)
+        let set = single(secret)?
+        for (name, text) in encodings(mut rng, secret) {
+            // Letters around it, because a digit could complete an escape and change the bytes.
+            let data = Vec.filled(rng.below(200), 0x7Au8)
+            data.push_bytes(text)
+            data.push_bytes(Vec.filled(rng.below(200), 0x7Au8))
+            if !scan(set, data) { missed.push("$size bytes, $name") }
+        }
+        set.scrub()
+    }
+    assert missed == []
+}
+
+test "plus stands for a space, and a percent sign can be part of the secret" {
+    let set = single(std.bytes.of_str("a b%41+c d"))?
+    for text in ["a b%41+c d", "a+b%2541%2Bc+d", "a%2Bb%252541%252Bc%2Bd", "a%20b%2541%2Bc%20d"] {
+        assert scan(set, std.bytes.of_str(text))
+    }
+    set.scrub()
+}
+
+test "a malformed escape does not hide what follows" {
+    let set = single(std.bytes.of_str("secret/value"))?
+    for text in ["%secret%2Fvalue", "%4secret%2fvalue%", "%zz%2secret%2Fvalue%2", "secret/valu%65"] { assert scan(set, std.bytes.of_str(text)) }
+    for text in ["", "%", "%2", "secret%2value", "secret/valu"] { assert !scan(set, std.bytes.of_str(text)) }
+    set.scrub()
+}
+
+/// The scanner knows a fixed list of encodings. A guest that has a secret can use another one, and
+/// this test keeps that limit visible. The control that counts is that no import returns a secret.
+test "a secret under XOR is not found" {
+    let secret = std.bytes.of_str("correct horse battery")
+    let set = single(secret)?
+    let hidden: Vec<u8> = []
+    for b in secret { hidden.push(b ^ 0x5A) }
+    assert !scan(set, hidden)
+    set.scrub()
+}
+
+test "each credential of the set is searched" {
+    let rng = std.rand.seeded(7)
+    let secrets: Vec<Vec<u8>> = []
+    let set = SecretSet.new()
+    defer SecretSet.scrub(move set)
+    for _ in 0..16 {
+        let secret = random(mut rng, 8)
+        set.add(Credential.from_bytes(secret.clone()), .Sign)?
+        secrets.push(move secret)
+    }
+    for secret in secrets { assert scan(set, std.bytes.of_str(std.enc.hex_str(secret))) }
+}
+
+/// With a seed in `SCAN_SEED`, as in the nightly run, there are a million buffers.
+test "random data gives no match" {
+    let given = provide { std.sys.SystemEnv } { std.sys.Env.var("SCAN_SEED") }
+    let (seed, count) = match given {
+        .Some(text) => (std.num.parse_u64(text)?, 1_000_000u64)
+        .None => (1u64, 2_000u64)
+    }
+    let rng = std.rand.seeded(seed)
+    let set = single(random(mut rng, 8))?
+    let found_in = 0u64
+    let data = Vec.zeroed_u8(1024)
+    for _ in 0..count {
+        for i in 0u64..128 {
+            let word = rng.next()
+            for k in 0u64..8 { data[8 * i + k] = (word >> (8 * k)).to_u8() }
+        }
+        if scan(set, data) { found_in += 1 }
+    }
+    set.scrub()
+    assert found_in == 0
+}
+
+test "inspection clears data, or discards it with the event" {
+    let event = AuditEvent { call: 3, capability: 1, reason: 500, request_len: 12 }
+    let set = single(std.bytes.of_str("secret-token"))?
+    let log: std.sync.Mutex<Vec<AuditEvent>> = std.sync.Mutex.new([])
+    let leaked = provide { Vault.Held(move set), Audit.Memory(log) } {
+        let clean = match try { inspect(Tainted.from_guest([1, 2, 3]), event)? } {
+            .Ok(cleared) => { let same = cleared.view() == [1, 2, 3]; cleared.finish(); same }
+            .Err(Leak {}) => false
+        }
+        let leaked = match try { inspect(Tainted.from_guest(std.bytes.of_str("secret-token")), event)? } {
+            .Ok(cleared) => { cleared.finish(); false }
+            .Err(Leak {}) => true
+        }
+        clean && leaked
+    }
+    assert std.sync.Mutex.into_inner(move log) == [event]
+    assert leaked
+}

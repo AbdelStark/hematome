@@ -43,7 +43,7 @@ pub fn Cleared.finish(move c: Cleared) -> ()
 pub fn Credential.from_bytes(move bytes: Vec<u8>) -> Credential
 pub fn Credential.scrub(move c: Credential) -> ()
 
-pub fn inspect(move t: Tainted, call: u64) -> Cleared needs { Vault, Audit } fails { Leak }
+pub fn inspect(move t: Tainted, event: AuditEvent) -> Cleared needs { Vault, Audit } fails { Leak }
 ```
 
 | Misuse | Diagnostic on Blood 0.0.27 |
@@ -60,11 +60,11 @@ A prototype produced each of these diagnostics.
 
 `peek_uninspected` lets the policy parse a request before it is cleared. Its name marks each use, and the purity gate limits callers to `cap`.
 
-`discard` is the only way to end a `Tainted` value other than inspection, and it needs the audit service. `inspect` calls it when it fails.
+`discard` is the only way to end a `Tainted` value other than inspection, and it needs the audit service. `inspect` calls it when it fails. The caller passes the event for that case, because only the caller knows the capability and whether the data is a request (`LeakOutbound`) or a reply (`LeakInbound`).
 
 ### Scanner
 
-For each credential `s`, the vault precomputes needles when it is created:
+For each credential `s`, `SecretSet.add` precomputes needles. They are as secret as `s`, and are overwritten with it:
 
 1. `s` itself and `s` reversed.
 2. Lowercase hex of `s` and of reversed `s`.
@@ -75,7 +75,7 @@ The data is searched in these views:
 | View | Transformation | Needles |
 |---|---|---|
 | V0 | none | 1 |
-| V1 | percent-decoded, repeated until stable, at most 3 times; `+` also tried as space | 1 |
+| V1 | percent-decoded, repeated until stable, at most 3 times; `+` also tried as space. Each round is a view of its own, because `s` can contain a percent sign | 1 |
 | V2 | V0 and V1 lowercased, with ASCII whitespace, `:`, `-`, `%` and `\x` removed | 2 |
 | V3 | V0 and V1 with `-` and `_` mapped, and ASCII whitespace removed | 3 |
 
@@ -124,7 +124,7 @@ Types and refusal tests first, then the scanner, then integration in the policed
 
 - One refusal case per row of the misuse table.
 - For random secrets of 8 to 64 bytes at random positions: detection of raw, reversed, hex in both cases, hex with `:` separators, base64 in both alphabets at all three alignments, single and double percent-encoding, and base64 of the reversed form.
-- One million random 1 KiB buffers without the secret give no match.
+- One million random 1 KiB buffers without the secret give no match. This runs every night with a new seed, and `blood test` takes 2,000 buffers.
 - A documented negative: an XOR-encoded secret is not detected. The test asserts this so that the limit stays visible.
 - An echo server returns the bearer header; the run traps with 13, and the transcript does not contain the credential.
 
