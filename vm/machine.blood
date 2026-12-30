@@ -25,6 +25,7 @@ pub struct Frame {
 /// does not allocate. `func` is a function index of the module, where imports come first, and `op`
 /// is an index into the ops of the whole module.
 pub struct Machine {
+    priv memory: Memory
     priv globals: Vec<u64>
     priv slots: Vec<u64>
     priv top: u64
@@ -36,10 +37,10 @@ pub struct Machine {
     priv limits: Limits
 }
 
-/// A machine with `limits.fuel` and the given globals. An `i32` is zero-extended.
-pub fn Machine.new(limits: Limits, move globals: Vec<u64>) -> Machine {
+/// A machine with `limits.fuel` and the given memory and globals. An `i32` is zero-extended.
+pub fn Machine.new(limits: Limits, move memory: Memory, move globals: Vec<u64>) -> Machine {
     Machine {
-        globals: move globals, slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
+        memory: move memory, globals: move globals, slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
         frames: Vec.with_capacity(limits.max_call_depth.to_u64()), func: 0, op: 0, fuel: limits.fuel, steps: 0, limits
     }
 }
@@ -47,6 +48,7 @@ pub fn Machine.new(limits: Limits, move globals: Vec<u64>) -> Machine {
 pub fn Machine.fuel(m: Machine) -> u64 { m.fuel }
 /// Completed steps. The instruction that ended a run is not one of them.
 pub fn Machine.steps(m: Machine) -> u64 { m.steps }
+pub fn Machine.memory(m: Machine) -> view Memory { m.memory }
 pub fn Machine.globals(m: Machine) -> [u64] { m.globals }
 /// Slots in use: the result after a return, and locals and operands of all frames after a trap.
 pub fn Machine.stack(m: Machine) -> [u64] { m.slots[0..m.top] }
@@ -209,6 +211,20 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                 sp -= 1
                 m.globals[i.arg.to_u64()] = slots[sp]
             }
+            _ if i.code >= 0x28 && i.code <= 0x35 => {
+                slots[sp - 1] = load(m.memory, i.code, slots[sp - 1].to_u32(), i.arg)?
+            }
+            _ if i.code >= 0x36 && i.code <= 0x3E => {
+                store(mut m.memory, i.code, slots[sp - 2].to_u32(), i.arg, slots[sp - 1])?
+                sp -= 2
+            }
+            0x3F => {
+                slots[sp] = m.memory.pages()
+                sp += 1
+            }
+            0x40 => {
+                slots[sp - 1] = grow(mut m.memory, slots[sp - 1].to_u32(), m.limits.max_memory_pages, mut fuel)?
+            }
             0x41 | 0x42 => {
                 slots[sp] = i.imm
                 sp += 1
@@ -229,7 +245,7 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                 }
                 sp -= 1
             }
-            // Indirect calls and memory follow in #26 and #27.
+            // Indirect calls follow in #27.
             _ => assert false
         }
         pc = next

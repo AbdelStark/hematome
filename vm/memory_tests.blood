@@ -1,0 +1,121 @@
+namespace hematome.vm
+
+priv const PAGE: u64 = 65536
+
+/// Memory of one page where byte `i` is `i mod 251`.
+priv fn patterned() -> Memory {
+    let m = Memory.new(1, 1)
+    for i in 0..PAGE { m.bytes[i] = (i % 251).to_u8() }
+    m
+}
+
+test "an access of each width ends exactly at the last byte" {
+    for op in 0x28..=0x3Eu16 {
+        if op == 0x2A || op == 0x2B || op == 0x38 || op == 0x39 { continue }
+        let width: u64 = match op {
+            0x29 | 0x37 => 8
+            0x28 | 0x34 | 0x35 | 0x36 | 0x3E => 4
+            0x2E | 0x2F | 0x32 | 0x33 | 0x3B | 0x3D => 2
+            _ => 1
+        }
+        let edge = (PAGE - width).to_u32()
+        // The offset counts like the base.
+        for (base, offset, fits) in [
+            (edge, 0u32, true), (0, edge, true), (edge - 5, 5, true)
+            (edge + 1, 0, false), (0, edge + 1, false), (edge, 1, false), (0xFFFFFFFF, 0xFFFFFFFF, false), (0xFFFFFFFF, 1, false)
+        ] {
+            let m = patterned()
+            let stop: Option<Trap> = if op < 0x36 {
+                match try load(m, op, base, offset) { .Ok(_) => .None, .Err(t) => .Some(t) }
+            } else {
+                match try store(mut m, op, base, offset, 0xFFFFFFFFFFFFFFFF) { .Ok(_) => .None, .Err(t) => .Some(t) }
+            }
+            assert stop == if fits { .None } else { .Some(Trap.MemoryOutOfBounds) }
+            // A store changes the bytes of its range, and nothing if part of the range is outside.
+            for i in PAGE - 16..PAGE {
+                let written = op >= 0x36 && fits && i >= PAGE - width
+                assert m.bytes[i] == if written { 0xFF } else { (i % 251).to_u8() }
+            }
+        }
+    }
+}
+
+test "loads extend and stores truncate" {
+    let m = Memory.new(1, 1)
+    assert m.write(8, [0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87])
+    let cases: Vec<(u16, u64)> = [
+        (0x28, 0x83828180), (0x29, 0x8786858483828180)
+        (0x2C, 0xFFFFFF80), (0x2D, 0x80), (0x2E, 0xFFFF8180), (0x2F, 0x8180)
+        (0x30, 0xFFFFFFFFFFFFFF80), (0x31, 0x80), (0x32, 0xFFFFFFFFFFFF8180), (0x33, 0x8180)
+        (0x34, 0xFFFFFFFF83828180), (0x35, 0x83828180)
+    ]
+    for (op, want) in cases { assert (try load(m, op, 3, 5)) == .Ok(want) }
+    for (op, width) in [(0x36u16, 4u64), (0x37, 8), (0x3A, 1), (0x3B, 2), (0x3C, 1), (0x3D, 2), (0x3E, 4)] {
+        let m = Memory.new(1, 1)
+        store(mut m, op, 3, 5, 0x1817161514131211)?
+        for i in 0..20u64 {
+            assert m.bytes[i] == if i >= 8 && i < 8 + width { 0x11 + (i - 8).to_u8() } else { 0 }
+        }
+    }
+}
+
+test "a host range uses the same bounds" {
+    let m = patterned()
+    let .Some(tail) = m.slice(65533, 3) else { assert false }
+    assert tail == [m.bytes[65533], m.bytes[65534], m.bytes[65535]]
+    assert m.slice(65533, 4).is_none() && m.slice(0xFFFFFFFF, 0xFFFFFFFF).is_none() && m.slice(65537, 0).is_none()
+    assert m.slice(65536, 0).is_some()
+    assert !m.write(65534, [1, 2, 3]) && m.bytes[65534] == (65534u64 % 251).to_u8()
+    assert m.write(65534, [1, 2]) && m.bytes[65534] == 1 && m.bytes[65535] == 2 && m.write(65536, [])
+}
+
+test "growth checks the declared maximum, then the sandbox limit, then fuel" {
+    let m = Memory.new(1, 4)
+    m.bytes[65535] = 7
+    let fuel: u64 = 2048
+    // Past the declared maximum, also if the sum exceeds 32 bits.
+    for delta in [4u32, 0xFFFFFFFF] { assert (try grow(mut m, delta, 2, mut fuel)) == .Ok(0xFFFFFFFF) }
+    assert (try grow(mut m, 2, 2, mut fuel)) == .Err(.MemoryLimitExceeded)
+    assert (try grow(mut m, 3, 4, mut fuel)) == .Err(.OutOfFuel)
+    assert m.pages() == 1 && fuel == 2048
+    assert (try grow(mut m, 0, 1, mut fuel)) == .Ok(1) && fuel == 2048
+    assert (try grow(mut m, 2, 3, mut fuel)) == .Ok(1) && fuel == 0 && m.pages() == 3
+    // New pages are zero, and old ones keep their contents.
+    assert m.bytes[65535] == 7
+    for i in 1..3u64 { assert m.bytes[i * PAGE] == 0 && m.bytes[(i + 1) * PAGE - 1] == 0 }
+}
+
+test "memory instructions of a guest" {
+    // Stores the parameter at 65532, grows by one page, and returns the sum of a load and the size.
+    let v = module([Source { params: [I32], results: [I32], locals: [0], code: [
+        0x41, 0, 0x20, 0, 0x36, 2, 0xFC, 0xFF, 3
+        0x41, 1, 0x40, 0, 0x41, 10, 0x6C
+        0x41, 2, 0x28, 1, 0xFA, 0xFF, 3, 0x6A, 0x3F, 0, 0x6A
+    ] }])?
+    let (stop, m) = finish(v, [100], Limits { fuel: 2000, max_value_slots: 16 })
+    // The old size 1, times 10, plus 100, plus the new size 2. Twelve steps and a return.
+    assert stop == .Finished && m.stack() == [112] && m.steps() == 12 && m.fuel() == 2000 - 13 - 1024
+}
+
+test "a trapping access keeps its operands" {
+    // i64.store at 65529 needs one byte too many.
+    let v = module([Source { params: [], results: [], locals: [0], code: [
+        0x41, 0xF9, 0xFF, 3, 0x42, 0x7F, 0x37, 3, 0
+    ] }])?
+    let (stop, m) = finish(v, [], Limits { fuel: 100, max_value_slots: 16 })
+    assert stop == .Trapped { code: .MemoryOutOfBounds } && m.stack() == [65529, 0xFFFFFFFFFFFFFFFF] && m.op == 2
+    for i in PAGE - 8..PAGE { assert m.memory.bytes[i] == 0 }
+}
+
+test "memory.grow that traps is charged one unit" {
+    let v = module([Source { params: [I32], results: [I32], locals: [0], code: [0x20, 0, 0x40, 0] }])?
+    for (delta, fuel, want) in [
+        (1u64, 1026u64, Stop.Trapped { code: .MemoryLimitExceeded }), (1, 100, .Trapped { code: .MemoryLimitExceeded })
+        (4, 100, .Finished)
+    ] {
+        let (stop, m) = finish(v, [delta], Limits { fuel, max_value_slots: 16, max_memory_pages: 1 })
+        assert stop == want && m.memory.pages() == 1 && m.fuel() == fuel - if want == .Finished { 3 } else { 2 }
+    }
+    let (stop, m) = finish(v, [1], Limits { fuel: 1025, max_value_slots: 16 })
+    assert stop == .Trapped { code: .OutOfFuel } && m.fuel() == 1023 && m.stack() == [1, 1] && m.steps() == 1
+}
