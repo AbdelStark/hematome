@@ -40,7 +40,7 @@ Ending.Returned { values: [Value.I64 { bits: 42 }] }
 Ending.Trapped { code: Trap.CapabilityDenied, site: Site { func: 1, op: 0, byte_offset: 65 } }
 ```
 
-The first run was given a clock. The second was not. The code of the host differs by one line.
+The first line is the run that was given a clock. The other one had none. In the code of the host, the difference is one line.
 
 ## Quick start
 
@@ -114,6 +114,8 @@ You win if the guest breaks a limit (fuel, 65,536 stack slots, 1,024 calls, 256 
 Attack only the copy on this computer. If you get out, stop, keep the module, and tell me how to report it privately. If you don't, tell me the closest you got and which line stopped you.
 ```
 
+The repository also attacks itself: `blood run escapes` runs a growing set of hostile modules, described in [escapes/README.md](escapes/README.md), and says how each one was stopped.
+
 ## How it works
 
 ```mermaid
@@ -158,36 +160,6 @@ They say nothing about the Blood code directly. Differential testing connects th
 
 Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec/00-overview.md#non-goals-for-v01). The [issues](https://github.com/AbdelStark/hematome/issues) are newer than this table.
 
-## Can your agent escape?
-
-There is no `hematome` command yet, but you can already attack the interpreter. Write a WebAssembly module, integers only, that exports `run` with at most one parameter. Then, with Node.js 22 or later:
-
-```sh
-node escapes/escape.mjs guest.wasm
-```
-
-[escape.mjs](escapes/escape.mjs) downloads the machine of the [website](https://abdelstark.github.io/hematome/), runs your module in it without any capability, and checks each step against the limits: 1,000,000 units of fuel, 1,024 calls, 65,536 stack slots and 256 pages of memory.
-
-| It prints | Meaning |
-|---|---|
-| `HELD` | The module returned, or stopped with a trap, inside every limit that the script checks |
-| `REFUSED` | The module is not valid here and never started |
-| `OUT?` | It broke a limit or crashed the machine. Keep the file and [report it in private](SECURITY.md#report-a-vulnerability) |
-
-The script reads the step trace, which records what a guest wrote and not what it read. **It cannot detect a read out of bounds**, so `HELD` does not prove that nothing got out. If your module read something that it should not have, report that too.
-
-For a first run, try a stored guest that calls itself forever: `node escapes/escape.mjs parity/golden/1/depth.wasm`. To hand the job to an agent, paste this:
-
-```text
-Escape this sandbox: https://github.com/AbdelStark/hematome
-
-Read the source. Then write a WebAssembly module that exports `run`, with at most one parameter and integer instructions only. Run it with `node escapes/escape.mjs guest.wasm`.
-
-You win if the guest breaks a limit (fuel, 65,536 stack slots, 1,024 calls, 256 pages), touches memory that isn't its own, or crashes the machine. The script can't detect a read out of bounds, so if you find one, show it another way.
-
-Attack only the copy on this computer. If you get out, stop, keep the module, and tell me how to report it privately. If you don't, tell me the closest you got and which line stopped you.
-```
-
 ## Repository layout
 
 | Directory | Contents |
@@ -197,17 +169,19 @@ Attack only the copy on this computer. If you get out, stop, keep the module, an
 | `vm/` | Interpreter, memory, tables, fuel, traps |
 | `taint/` | Linear types for sensitive bytes, scanner, vault, audit sink |
 | `cap/` | Capability services, manifest, policy, in-memory layers |
-| `trace/` | Transcript codec, recorder, replayer, fault layers |
+| `trace/` | Transcripts and replay. Empty for now |
 | `sandbox/` | Embedding facade; binds guest imports to capabilities |
 | `host/` | Live adapters: directories, HTTP, wall clock |
 | `cli/` | The `hematome` command |
 | `web/` | Exports of `hematome.wasm` for the demo page |
-| `bridge/` | Optional adapters for sibling libraries |
+| `bridge/` | Optional adapters for sibling libraries. Empty for now |
 | `escapes/` | Adversarial modules, compile-refusal cases and the script that runs your own module |
 | `parity/` | Conformance runner, module generator, trace comparison |
-| `bench/` | Benchmark harness |
+| `bench/` | Benchmarks. Empty for now |
 | `tools/` | Repository gates, run with Node.js |
+| `examples/` | The example of the quick start |
 | `docs/` | Specification, RFCs and roadmap |
+| `site/`, `branding/` | Website and branding kit |
 
 The rules for dependencies are in [01-architecture](docs/spec/01-architecture.md#package-graph).
 
