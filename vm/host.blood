@@ -12,8 +12,10 @@ pub struct Buffers {
     pub output: Range = Range { addr: 0, len: 0 }
 }
 
+/// `bits` is the result of the import, and `written` the number of bytes at the start of the reply
+/// buffer that the host wrote.
 @derive(Copy, Eq, Show)
-pub enum HostResult { Value { bits: u64 }, Trap { code: Trap } }
+pub enum HostResult { Value { bits: u64, written: u32 }, Trap { code: Trap } }
 
 /// What the interpreter knows about the host. `import` is the function index of the import, and
 /// `args` are its arguments as slots.

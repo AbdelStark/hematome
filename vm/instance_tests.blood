@@ -23,7 +23,7 @@ layer HostBus.Stub: HostBus {
         let reply: Vec<u8> = Vec.filled(8, 0)
         std.bytes.store_u64_le_slice(mut reply, 0, args[2])
         assert memory.write(args[0].to_u32(), reply)
-        .Value { bits: fuel }
+        .Value { bits: fuel, written: 8 }
     }
 }
 
