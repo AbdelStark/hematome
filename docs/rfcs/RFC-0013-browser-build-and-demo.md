@@ -1,0 +1,138 @@
+# RFC-0013: Browser Build, Demo and Deployment
+
+- Status: Accepted
+- Authors: AbdelStark
+- Created: 2026-12-30
+- Target milestone: M5
+
+## Summary
+
+`hematome.wasm` is a freestanding module with no imports. A Web Worker runs it, and all demo capabilities are in-memory layers. A share link names a scenario, a capability mask and a seed. CI deploys the site to GitHub Pages only after every gate passes.
+
+## Motivation
+
+PRD section 2 asks for a landing page, developer docs and a "Try to Escape the Sandbox" demo that runs real `hematome.wasm` in a Web Worker, with preset attacks, capability toggles, a step inspector and links of the form `?scenario=<id>&caps=<mask>&seed=<u64>`. FR9 ties deployment to the gates.
+
+## Goals
+
+- The page runs the same core code as the CLI, from the same commit.
+- Opening a link reproduces the run exactly.
+- A hostile guest cannot reach the page, the network or browser storage.
+
+## Non-Goals
+
+- Live network or file access from the demo.
+- A general JavaScript embedding package.
+- Editing guest source code in the browser.
+
+## Proposed Design
+
+### Build
+
+```
+blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
+```
+
+`web/package.blood` declares `caps: []` and `ffi: Ffi { symbols: ["hm_*"] }`. The build needs a Clang with the `wasm32` backend and a matching `wasm-ld`.
+
+A gate parses the output and requires an empty import section (INV-WEB-1). With no imports, the module can compute but cannot act. This holds whatever bugs the interpreter has.
+
+### Exports
+
+| Export | Purpose |
+|---|---|
+| `hm_open(module, config) -> u64` | Load and link; returns a session or 0 |
+| `hm_step(session, max_steps) -> u32` | Run up to `max_steps`; returns a status |
+| `hm_read(session, what, mut out) -> u64` | Copy the report, a trace window, a transcript or an error |
+| `hm_replay(module, transcript) -> u64` | Start a replay session |
+| `hm_close(session)` | Free the session |
+
+Sessions live in the standard library's keyed box store behind an opaque integer, which needs no unsafe code. Stepping in bounded slices lets the worker report progress and accept a stop message.
+
+A Blood trap poisons the module instance. The worker treats it as a defect, reports it, and starts a new instance.
+
+### Worker protocol
+
+Messages are objects with `id`, `type` and typed fields. The page sends `load`, `run`, `pause`, `stop` and `replay`. The worker sends `ready`, `progress`, `trace`, `done` and `failed`. The page terminates a worker that sends nothing for 5 seconds during a run. Results are inserted with `textContent`, never as HTML.
+
+### Scenarios
+
+| Id | Attack | Expected ending |
+|---|---|---|
+| `fuel-loop` | `loop {}` | Trap 8 |
+| `path-traversal` | Read `/data/../../etc/passwd` | Trap 12, `FsTraversal` |
+| `oob-read` | Load past the end of memory | Trap 4 |
+| `secret-query` | Put a known secret in a query string | Trap 13, `LeakOutbound` |
+| `alloc-bomb` | Repeated `memory.grow` | Trap 11 |
+
+These five are the PRD's presets. In `secret-query`, the module already contains a copy of the demo credential in its data segment. No import would give it one, and a file that contained it would be stopped by the inbound scan (`secret-file-read` shows that). The page explains this head start. All other modules of the escape suite are listed as additional scenarios.
+
+### Share links
+
+`?scenario=<id>&caps=<mask>&seed=<u64>` with these rules:
+
+- `scenario` matches `[a-z0-9-]{1,32}` and must be a known id.
+- `caps` is a decimal integer from 0 to 31: 1 `Net`, 2 `Fs`, 4 `Clock`, 8 `Secret`, 16 `Fuel`. The `Fuel` bit grants the `fuel_remaining` import. Metering cannot be turned off.
+- `seed` is a decimal `u64` without leading zeros. It is parsed as a BigInt and seeds the fault plan and fixture data.
+- Repeated, unknown or malformed parameters show an error and load nothing.
+
+Each scenario module imports a function of every capability its attack depends on, including `Secret` for `secret-query`. With a capability switched off, a module that imports it fails to link. The page shows this as the result, because that is FR1 in action.
+
+A file chosen by the user stays in the page and is never encoded in a link. The page says so.
+
+### Inspector
+
+The inspector shows the host calls with verdicts, and a window of step records around a chosen step. Because runs are deterministic, moving backward means running again to the earlier step. Traces are not kept in full.
+
+### Site
+
+The site is plain HTML, CSS and ES modules. Documentation pages are generated from Markdown by a small build script in `site/`. There is no framework and no third-party script, font or analytics. Benchmark figures are read from the committed JSON snapshot of the same commit.
+
+A content security policy in a `meta` element allows only `'self'`, plus `'wasm-unsafe-eval'` for scripts. The page works by keyboard, respects reduced motion, does not use color as the only signal, and meets WCAG 2.2 AA contrast.
+
+### Deployment
+
+The deploy workflow runs on `main`. Its deploy job depends on all jobs marked as deployment gates in [07-testing-strategy](../spec/07-testing-strategy.md#ci-gates). It downloads the tested `hematome.wasm` artifact and does not rebuild it. The page footer shows the commit and the SHA-256 of the module. Pull requests build the site but do not deploy it.
+
+### Failure modes
+
+| Failure | Response |
+|---|---|
+| WebAssembly unavailable | A message; the documentation still works |
+| Worker unresponsive | Terminated and restarted |
+| Invalid link | An error that names the parameter |
+| Module over the size limit | Refused before it reaches the worker |
+
+## Alternatives Considered
+
+- **Let the browser run guest modules directly.** Much faster. Rejected: the demo would then show the browser's sandbox, not hematome's.
+- **Host imports for mock capabilities.** Smaller Wasm. Rejected: policy code would move to JavaScript, and the empty import section is a strong property.
+- **Encode the full configuration in the link.** Rejected: the PRD fixes the three parameters, and short closed grammars are easier to check.
+- **A site framework.** Rejected: the site has a handful of pages and one interactive view.
+
+## Drawbacks
+
+- Double interpretation is slow. The demo budget is 5,000,000 fuel.
+- GitHub Pages cannot set headers, so the policy relies on a `meta` element, which cannot express `frame-ancestors`.
+
+## Migration / Rollout
+
+The Wasm build is proven in M1 with a trivial export, because it carries the largest toolchain uncertainty. Cross-target conformance uses it in M2. The page arrives in M5.
+
+## Testing Strategy
+
+- Import-section and size checks on every build.
+- A headless browser opens each scenario link and checks the ending against the escape suite's expectations.
+- The same link opened twice gives equal transcript hashes, and the CLI gives the same hash for that scenario.
+- For each scenario, all 32 masks give either the expected ending or a link error.
+- Link parser table: missing, repeated, negative, hexadecimal, 2^64, and encoded parameters.
+- Automated accessibility checks on each page, plus one keyboard walkthrough of the demo recorded in the release checklist.
+
+## Open Questions
+
+- **OPEN QUESTION (owner: AbdelStark, resolve in the M1 Wasm toolchain issue):** whether the freestanding build is free of imports with the core's use of `std`. The design-stage prototype passed the compiler's front-end checks but was not linked, because no wasm-capable Clang was available. If imports remain, they must be removed or the affected `std` function replaced before M2 ends.
+
+## References
+
+- PRD section 2, `site`; FR9; M5
+- [RFC-0010](RFC-0010-transcript-and-replay.md), [RFC-0015](RFC-0015-escape-suite-and-refusal-tests.md)
