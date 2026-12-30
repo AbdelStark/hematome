@@ -36,7 +36,8 @@ FR7 lists three properties to prove. FR8 makes the model the reference for every
 | `Hematome/Module.lean` | Module syntax and binary decoder |
 | `Hematome/Validate.lean` | Validator and flat-code generation |
 | `Hematome/Mem.lean` | Bounded memory primitives |
-| `Hematome/Machine.lean` | State, cost, `step`, `run` |
+| `Hematome/Numeric.lean` | Trap codes and integer operations |
+| `Hematome/Machine.lean` | Flat code, state, cost, `step`, `run` |
 | `Hematome/Cap.lean` | Requests, grants, `allows`, environments |
 | `Hematome/Trace.lean` | Step-trace encoding |
 | `Hematome/Theorems.lean` | The four theorems and nothing else |

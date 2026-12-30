@@ -1,5 +1,7 @@
 import Hematome.Bytes
+import Hematome.Machine
 import Hematome.Mem
+import Hematome.Numeric
 
 /-!
 # The hematome machine
