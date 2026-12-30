@@ -92,6 +92,14 @@ A malformed module (`DecodeCode`):
 
 The offset of an error is that of the item that is wrong. For LEB128 it is the offending byte, and for a length it is the first byte after the length.
 
+A module can be malformed in several ways, and both decoders must report the same one. Decoding stops at the first error in reading order. These rules settle the cases where one item fails several checks:
+
+- The module size is checked before the header.
+- A size or count is compared with the remaining bytes first (`LengthOutOfBounds`) and with its structural limit second (`Limit`). For a section, the size is checked before the id.
+- The minimum size of a table counts as table elements. It is checked after the whole table type.
+- A group of locals is checked against its limit before its type is read.
+- `CodeCount` is reported at the count of the code section, or at the end of the module if that section is missing.
+
 An invalid module (`InvalidCode`):
 
 | Code | Name | Code | Name |

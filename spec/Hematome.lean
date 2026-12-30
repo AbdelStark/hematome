@@ -1,6 +1,7 @@
 import Hematome.Bytes
 import Hematome.Cap
 import Hematome.Machine
+import Hematome.Module
 import Hematome.Mem
 import Hematome.Numeric
 import Hematome.Run
