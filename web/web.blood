@@ -1,2 +1,38 @@
 /// Exports of hematome.wasm, the module behind the demo page. See RFC-0013.
+///
+/// The `hm_probe_*` exports only show that the parts of `std` that the core needs link without
+/// imports. The session exports of RFC-0013 replace them.
 namespace hematome.web
+
+pub service Counter { fn add(n: u64) -> u64; }
+
+pub layer Counter.Held: Counter {
+    let total: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
+    fn add(n: u64) -> u64 { total.with { mut t => { t += n; t } } }
+}
+
+struct Session { items: Vec<u64> }
+
+/// Writes the SHA-256 of `data` to `out`. Returns 0, or 1 if `out` is not 32 bytes long.
+@export("hm_probe_sha256")
+pub fn probe_sha256(data: [u8], mut out: [u8]) -> u32 {
+    if out.len() != 32 { return 1 }
+    let digest = std.crypto.sha256(data)
+    for i in 0..32u64 { out[i] = digest[i] }
+    0
+}
+
+/// Reads the number `n` from a JSON object and passes it through a stateful layer and a boxed
+/// session. Returns `2n + 1`, or 0 if any part fails.
+@export("hm_probe_state")
+pub fn probe_state(text: [u8]) -> u64 {
+    let n = try { std.json.Cursor.new(text).field("n")?.as_u64()? } catch { std.json.Bad { .. } => return 0 }
+    let twice = provide { Counter.Held } {
+        let _ = Counter.add(n)
+        Counter.add(n)
+    }
+    let raw = std.hot.try_box_new(Session { items: [] }).ok() ?? 0
+    let len = std.hot.try_with_box_mut<Session, u64>(raw) { mut s => { s.items.push(twice); s.items.len() } } ?? 0
+    if !std.hot.try_box_drop<Session>(raw) || std.hot.try_box_drop<Session>(raw) { return 0 }
+    twice + len
+}

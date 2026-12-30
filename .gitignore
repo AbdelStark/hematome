@@ -18,3 +18,5 @@ checkpoints/
 *.key
 .DS_Store
 .agents/harness/
+# Build output
+/hematome.wasm

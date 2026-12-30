@@ -10,4 +10,5 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 - Blood workspace with the package graph of section 01
 - Lean project for the reference model, with gates for forbidden words, warnings, axioms and weakened theorems
 - Gates for core purity and documentation links
+- `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section
 - CI on Linux x86-64 and macOS arm64 with a verified compiler archive

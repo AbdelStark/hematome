@@ -130,7 +130,11 @@ The Wasm build is proven in M1 with a trivial export, because it carries the lar
 
 ## Open Questions
 
-- **OPEN QUESTION (owner: AbdelStark, resolve in the M1 Wasm toolchain issue):** whether the freestanding build is free of imports with the core's use of `std`. The design-stage prototype passed the compiler's front-end checks but was not linked, because no wasm-capable Clang was available. If imports remain, they must be removed or the affected `std` function replaced before M2 ends.
+None.
+
+## Resolved Questions
+
+- **Is the freestanding build free of imports with the core's use of `std`?** Yes. A probe that uses `Vec`, `std.crypto.sha256`, a layer with a `std.sync.Mutex`, the keyed box store and `std.json` links to a module with an empty import section. It was built with Clang and `wasm-ld` 18 and 23 and runs in Node.js with an empty import object. The host calls `__wasm_call_ctors` once before any other export, and passes buffers that it obtains from `blood_alloc`.
 
 ## References
 
