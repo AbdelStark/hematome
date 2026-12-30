@@ -129,18 +129,31 @@ Records are kept in memory and written at the end, so a crash cannot leave a par
 ### Replay
 
 ```blood
-pub fn replay(module: [u8], transcript: [u8]) -> hematome.sandbox.Outcome fails { ReplayError }
+namespace hematome.sandbox
+
+pub enum ReplayError {
+    Transcript { error: hematome.trace.TranscriptError }
+    ModuleMismatch
+    CostTable { version: u16 }
+    Load { error: LoadError }
+    Invoke { error: InvokeError }
+}
+pub fn replay(module: [u8], transcript: [u8], check_policy: bool) -> Outcome fails { ReplayError }
 ```
 
 The signature has no `needs` row, so replay cannot touch the host (INV-TRC-1). It lives in `sandbox`, which can see both `trace` and the machine.
 
 1. Decode the transcript and compare the module hash and cost-table version.
 2. Link using the embedded manifest.
-3. For each host call, take the next record and compare the import, `fuel_before`, request length and digest. For `LeakOutbound` records only the length is compared.
-4. Return the recorded result and reply, or raise the recorded trap.
-5. At the end, compare the full footer.
+3. For each host call, apply the limit of the transcript as the recorder did. Then take the next record and compare the import, `fuel_before`, request length and digest. The digest of a `LeakOutbound` record is always zero, so only the length counts.
+4. Return the recorded result and reply, or raise the trap that follows from the reason and `on_denied`. A reply that is longer than the buffer of the guest, or a result that does not follow from the reason, is a difference.
+5. At the end, compare the number of records and the full footer.
 
-A difference gives `Ending.Diverged` with the record index and the field. Replay uses recorded verdicts and does not evaluate policy, because the scanner's verdict depends on secrets that are absent. `hematome replay --check-policy` also evaluates `check_net` and `check_fs` and reports any verdict that changed.
+A difference gives `Ending.Diverged` with the record index and a `hematome.trace.Field`. A difference in the footer has the number of records as its index. Replay uses recorded verdicts and does not evaluate policy, because the scanner's verdict depends on secrets that are absent. With `check_policy`, replay also evaluates `check_net` and `check_fs` with the embedded manifest. A verdict that changed is a difference in the field `Verdict`. The reasons of secrets, clocks, symbolic links and the scanner are not checked.
+
+The host is one more layer for the `HostBus` of the machine, which answers from the records. It is not a layer for each capability service, for the same reasons as the recorder.
+
+The transcript has its own manifest and limits. Whoever wrote it decides how much memory and time a replay takes, so replay a file from someone else in a process with limits of its own.
 
 ### Fault injection
 
@@ -159,7 +172,7 @@ Faults are injected below the policy, so a faulted run records like any other an
 | Failure | Response |
 |---|---|
 | Module hash differs | `ReplayError.ModuleMismatch`; nothing runs |
-| Older cost table | `ReplayError.CostTable` |
+| Another cost table | `ReplayError.CostTable` |
 | Guest makes more calls than recorded | Diverged, field `RecordCount` |
 | Guest makes fewer calls | Diverged at the footer |
 | No room for the record of the next call | Trap 14 before the call has an effect, recorded as the ending |

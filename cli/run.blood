@@ -36,6 +36,8 @@ priv fn run(o: RunOptions) -> u8 needs {
             if !o.json { for v in values { print(line_of(v))? } }
             0
         }
+        // Only a replay ends like this.
+        .Diverged { .. } => assert false
         .Trapped { code, site } => {
             std.sys.Stdio.eprintln("trap ${code.code()} ${variant("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}")
             if code != .CapabilityDenied && code != .ExfiltrationBlocked { return 4 }

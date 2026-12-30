@@ -37,6 +37,8 @@ pub fn Program.invoke_recorded(p: Program, entry: str, args: [hematome.vm.Value]
     needs { .. }                    // the same as invoke
     fails { InvokeError }
 
+pub fn replay(module: [u8], transcript: [u8], check_policy: bool) -> Outcome fails { ReplayError }
+
 pub bundle Offline = { .. }
 ```
 
@@ -50,7 +52,7 @@ The caller chooses behavior by providing layers. The same `invoke` runs live, in
 | Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Policed` over `ClockSource.Virtual` |
 | Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore`, `Clock.Policed` over `host.WallClock` |
 | Record | Any of the above, with `invoke_recorded` for `invoke` |
-| Replay | The `Replayed` layers alone |
+| Replay | None. `replay` has no `needs` row |
 
 `Outcome` is always returned for a guest-caused ending. `fails` is reserved for misuse by the embedder, such as naming an export that does not exist.
 

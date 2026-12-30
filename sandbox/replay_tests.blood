@@ -1,0 +1,216 @@
+namespace hematome.sandbox
+
+/// Sends the time in the body of a request, twice, and returns the fuel that is left:
+///
+///     (data (i32.const 0) "\03\ff\ff\ff\ff\12\00\00\00https://a.example/\00\00\08\00\00\00")
+///     (func (export "run") (result i64)
+///       (i64.store (i32.const 33) (call $clock_now))
+///       (drop (call $net_send (i32.const 0) (i32.const 41) (i32.const 64) (i32.const 64)))
+///       (i64.store (i32.const 33) (call $clock_now))
+///       (drop (call $net_send (i32.const 0) (i32.const 41) (i32.const 64) (i32.const 64)))
+///       (call $fuel_remaining))
+const REPORTER: str = "0061736d01000000010d026000017e60047f7f7f7f017e024d030b68656d61746f6d655f763109636c6f636b5f6e6f7700000b68656d61746f6d655f7631086e65745f73656e6400010b68656d61746f6d655f76310e6675656c5f72656d61696e696e670000030201000504010101010707010372756e00030a2e012c00412110003703004100412941c00041c00010011a412110003703004100412941c00041c00010011a10020b0b27010041000b2103ffffffff1200000068747470733a2f2f612e6578616d706c652f000008000000"
+
+priv fn reporter_manifest(host: str, more: str) -> hematome.cap.Manifest fails { hematome.cap.ManifestError } {
+    granting(",'limits':{'fuel':1000},'clock':{},'fuel':{'readable':true},'net':{'allow':[{'scheme':'https','host':'$host','methods':['POST'],'path_prefix':'/'}]}$more")?
+}
+
+/// Records a run with the policy of `manifest`. The host answers each request with `reply`.
+priv fn recorded(module: [u8], move c: Config) -> (Outcome, hematome.trace.Transcript) fails { LoadError, InvokeError } {
+    let p = load(module, c)?
+    provide { Offline, hematome.cap.Fuel.Fixed(c.limits.fuel) } {
+        provide { Echo, hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(c.manifest) } {
+            provide { hematome.cap.Net.Policed(c.manifest) } { p.invoke_recorded("run", [])? }
+        }
+    }
+}
+
+priv layer Echo: hematome.cap.NetTransport {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        let _ = max_reply
+        request.finish()
+        std.bytes.of_str("reply")
+    }
+}
+
+/// How the replay of a transcript ends.
+priv fn ending_of(module: [u8], t: hematome.trace.Transcript, check_policy: bool) -> Ending fails { ReplayError } { replay(module, t.encode(), check_policy)?.ending.clone() }
+
+test "a replay has the outcome of the run" {
+    let module = std.text.from_hex(REPORTER)?
+    for (host, more, denied) in [("a.example", "", false), ("b.example", "", true), ("b.example", ",'on_denied':'errno'", true)] {
+        let (o, t) = recorded(module, Config.new(reporter_manifest(host, more)?))?
+        assert (o.ending is .Returned { .. }) == (!denied || more != "") && t.records[1].reason == (if denied { .NetHost } else { .Allowed })
+        for check_policy in [false, true] { assert replay(module, t.encode(), check_policy)? == o }
+    }
+}
+
+test "a replay ends where the transcript was full" {
+    let module = std.text.from_hex(REPORTER)?
+    let c = Config.new(reporter_manifest("a.example", "")?)
+    c.limits.max_transcript_bytes = 0
+    let empty = recorded(module, move c)?.1.encode().len()
+    // The guest offers 64 bytes for each reply, and gets 5. The records have 60, 65, 60 and 65 bytes.
+    for (room, count) in [(59u64, 0u64), (60, 1), (183, 1), (184, 2), (185, 3), (308, 3), (309, 4)] {
+        let c = Config.new(reporter_manifest("a.example", "")?)
+        c.limits.max_transcript_bytes = empty + room
+        let (o, t) = recorded(module, move c)?
+        assert t.records.len() == count && (o.ending is .Trapped { code: .HostCallLimit, .. }) == (count < 4)
+        assert replay(module, t.encode(), true)? == o
+    }
+}
+
+test "another clock value diverges at the call that sends it" {
+    let module = std.text.from_hex(REPORTER)?
+    let (_, t) = recorded(module, Config.new(reporter_manifest("a.example", "")?))?
+    for at in [0u64, 2] {
+        let edited = t.clone()
+        assert edited.records[at].import == 5
+        edited.records[at].result += 1
+        assert ending_of(module, edited, false)? == .Diverged { record: at + 1, field: .RequestDigest }
+    }
+}
+
+test "one call more or fewer is a difference" {
+    let module = std.text.from_hex(REPORTER)?
+    let (_, t) = recorded(module, Config.new(reporter_manifest("a.example", "")?))?
+    let (fewer, more, first) = (t.clone(), t.clone(), t.clone())
+    let last = fewer.records.pop()?
+    assert ending_of(module, fewer, false)? == .Diverged { record: 3, field: .RecordCount }
+    more.records.push(move last)
+    assert ending_of(module, more, false)? == .Diverged { record: 4, field: .RecordCount }
+    let _ = first.records.remove(0)?
+    assert ending_of(module, first, false)? == .Diverged { record: 0, field: .Import }
+}
+
+test "each field of a record and of the footer is compared" {
+    let module = std.text.from_hex(REPORTER)?
+    let (_, t) = recorded(module, Config.new(reporter_manifest("a.example", "")?))?
+    let of_record: Vec<(hematome.trace.Field, hematome.trace.Record)> = []
+    for field in [hematome.trace.Field.Import, .FuelBefore, .RequestLength, .RequestDigest, .Reply, .Result] {
+        let r = t.records[1].clone()
+        match field {
+            .Import => { r.import = 2 }
+            .FuelBefore => { r.fuel_before += 1 }
+            .RequestLength => { r.request_len += 1 }
+            .RequestDigest => { r.request_sha256[31] = r.request_sha256[31] ^ 1 }
+            .Reply => { r.reply = Vec.filled(65, 1u8) }
+            _ => {
+                // A denied call has the result 0, because it ends the run.
+                r.reason = .NetHost
+                r.reply = []
+            }
+        }
+        of_record.push((field, move r))
+    }
+    for (field, r) in of_record {
+        let edited = t.clone()
+        edited.records[1] = r.clone()
+        assert ending_of(module, edited, false)? == .Diverged { record: 1, field }
+    }
+    for field in [hematome.trace.Field.Ending, .Steps, .FuelLeft, .MemoryPages, .MemoryDigest] {
+        let edited = t.clone()
+        match field {
+            .Ending => { edited.ending = .Returned { values: [] } }
+            .Steps => { edited.steps += 1 }
+            .FuelLeft => { edited.fuel_left += 1 }
+            .MemoryPages => { edited.memory_pages += 1 }
+            _ => { edited.memory_sha256[0] = edited.memory_sha256[0] ^ 1 }
+        }
+        assert ending_of(module, edited, false)? == .Diverged { record: 4, field }
+    }
+}
+
+test "a blocked request is compared by its length" {
+    let module = std.text.from_hex(REPORTER)?
+    let (_, t) = recorded(module, Config.new(reporter_manifest("b.example", "")?))?
+    // As if the scanner and not the policy had ended the run.
+    t.records[1].reason = .LeakOutbound
+    t.records[1].request_sha256 = [0; 32]
+    let site = match t.ending {
+        .Trapped { site, .. } => site
+        .Returned { .. } => assert false
+    }
+    t.ending = .Trapped { code: .ExfiltrationBlocked, site }
+    assert ending_of(module, t, false)? == .Trapped { code: .ExfiltrationBlocked, site }
+    assert ending_of(module, t, true)? == .Diverged { record: 1, field: .Verdict }
+    t.records[1].request_len += 1
+    assert ending_of(module, t, false)? == .Diverged { record: 1, field: .RequestLength }
+}
+
+test "a verdict that the policy does not give today is a difference on request" {
+    let module = std.text.from_hex(REPORTER)?
+    let (o, t) = recorded(module, Config.new(reporter_manifest("a.example", "")?))?
+    t.manifest = reporter_manifest("b.example", "")?
+    assert replay(module, t.encode(), false)? == o
+    assert ending_of(module, t, true)? == .Diverged { record: 1, field: .Verdict }
+    let (denied, u) = recorded(module, Config.new(reporter_manifest("b.example", ",'on_denied':'errno'")?))?
+    u.records[1].reason = .NetPath
+    assert replay(module, u.encode(), false)? == denied
+    assert ending_of(module, u, true)? == .Diverged { record: 1, field: .Verdict }
+}
+
+test "the policy decides alone about its own reasons" {
+    let m = granting(",'fs':{'mounts':[{'guest':'/d','source':'d','write':true,'max_file_bytes':10}]}")?
+    for (f, path, args, size, agreed) in [
+        (HostFn.FsRead, "/d/x", [0u64, 4, 0, 0, 0].to_vec(), 0u64, [hematome.cap.Reason.Allowed, .FsSymlink, .LeakOutbound, .LeakInbound].to_vec()),
+        (.FsRead, "/e/x", [0, 4, 0, 0, 0], 0, [.FsScope]), (.FsRead, "/d/../e", [0, 7, 0, 0, 0], 0, [.FsTraversal]),
+        (.FsRead, "/e/x", [0, 4, 0x8000000000000000, 0, 0], 0, [.Allowed]), (.FsWrite, "/d/x", [0, 4, 0, 0, 10, 4], 10, [.Allowed]),
+        (.FsWrite, "/d/x", [0, 4, 1, 0, 9, 0], 9, [.Allowed, .FsSymlink, .LeakOutbound, .LeakInbound]), (.FsWrite, "/d/x", [0, 4, 1, 0, 10, 0], 10, [.FsSize]),
+        (.NetSend, "no request", [0, 10, 0, 0], 0, [.Allowed]),
+    ] {
+        let data = Vec.filled(size, 0u8)
+        for reason in [hematome.cap.Reason.Allowed, .FsScope, .FsTraversal, .FsSize, .FsSymlink, .LeakOutbound, .LeakInbound] {
+            assert same_verdict(f, m, args, std.bytes.of_str(path), data, reason) == agreed.contains(reason)
+        }
+    }
+    // The host is not allowed, but the handle of the secret is checked first, and there is no secret.
+    let request = b"\x01\0\0\0\0\x12\0\0\0https://b.example/\0\0\0\0\0\0"
+    let net = reporter_manifest("a.example", "")?
+    assert same_verdict(.NetSend, net, [0, request.len(), 0, 0], request, [], .Allowed) && !same_verdict(.NetSend, net, [0, request.len(), 0, 0], request, [], .NetHost)
+}
+
+test "a transcript that does not belong to the module runs nothing" {
+    let module = std.text.from_hex(REPORTER)?
+    let (_, t) = recorded(module, Config.new(reporter_manifest("a.example", "")?))?
+    let file = t.encode()
+    let longer = module.clone()
+    longer.push(0)
+    assert (try replay(longer, file, false)) == .Err(.ModuleMismatch)
+    assert (try replay(module, file[..file.len() - 1], false)) is .Err(.Transcript { .. })
+    let edited = t.clone()
+    edited.cost_table = 2
+    assert (try replay(module, edited.encode(), false)) == .Err(.CostTable { version: 2 })
+    edited = t.clone()
+    edited.manifest = granting(",'clock':{},'fuel':{'readable':true}")?
+    assert (try replay(module, edited.encode(), false)) is .Err(.Load { error: .Link { import: 1, .. } })
+    edited = t.clone()
+    edited.limits.max_memory_pages = 0
+    assert (try replay(module, edited.encode(), false)) is .Err(.Load { error: .Limit { .. } })
+    edited = t.clone()
+    edited.entry = "none"
+    assert (try replay(module, edited.encode(), false)) == .Err(.Invoke { error: .UnknownEntry })
+    edited = t.clone()
+    edited.args = [.I32 { bits: 1 }]
+    assert (try replay(module, edited.encode(), false)) == .Err(.Invoke { error: .ArgumentTypes })
+}
+
+test "an edited transcript gives an outcome or an error" {
+    let module = std.text.from_hex(REPORTER)?
+    let (_, t) = recorded(module, Config.new(reporter_manifest("a.example", "")?))?
+    let file = t.encode()
+    let rng = std.rand.seeded(70)
+    let start = file.len() - 32 - 400
+    let (ran, diverged) = (0u64, 0u64)
+    for _ in 0..400 {
+        let body = file[..file.len() - 32].to_vec()
+        for _ in 0..1 + rng.below(3) { body[start + rng.below(400)] = rng.below(256).to_u8() }
+        let checksum = std.crypto.sha256(body)
+        body.push_bytes(checksum)
+        if (try replay(module, body, rng.below(2) == 0)) is .Ok(o) {
+            ran += 1
+            if o.ending is .Diverged { .. } { diverged += 1 }
+        }
+    }
+    assert ran > 60 && diverged > 60
+}

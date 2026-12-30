@@ -70,6 +70,7 @@ Blood documents that its ownership checker still accepts some unsafe programs, a
 - **Covert channels.** A guest can encode data it was allowed to read in the timing, order or content of allowed requests.
 - **Side channels.** Microarchitectural leakage is out of scope.
 - **Transcript forgery.** The checksum is not a signature. Someone who can replace the file can create a consistent false one. Evidence use requires signing the file externally.
+- **Cost of a replay.** A transcript has its own limits. A crafted one can make a replay use as much memory and time as the machine allows.
 - **Model gap.** The proofs describe the Lean model. The Blood implementation is tested against it, not verified.
 
 ## Supply chain
