@@ -42,6 +42,8 @@ impl Tracer for Untraced {
 pub struct Trace {
     priv bytes: Vec<u8>
     priv state_hashes: bool
+    /// The first step that is kept, and the one after the last.
+    priv window: (u64, u64)
     /// What the host wrote in the current step.
     priv written: Range
 }
@@ -52,8 +54,18 @@ pub fn Trace.new(module: [u8], state_hashes: bool) -> Trace {
     std.bytes.store_u16_le_slice(mut bytes, 4, TRACE_VERSION)
     std.bytes.store_u16_le_slice(mut bytes, 6, COST_TABLE_VERSION.to_u16())
     bytes.push_bytes(std.crypto.sha256(module))
-    Trace { bytes: move bytes, state_hashes, written: Range { addr: 0, len: 0 } }
+    Trace { bytes: move bytes, state_hashes, window: (0, 0xFFFFFFFFFFFFFFFF), written: Range { addr: 0, len: 0 } }
 }
+
+/// A trace that keeps only `count` steps from the step `first`.
+pub fn Trace.window(module: [u8], first: u64, count: u64) -> Trace {
+    let t = Trace.new(module, false)
+    t.window = (first, first.saturating_add(count))
+    move t
+}
+
+/// The header and the step records so far.
+pub fn Trace.bytes(t: Trace) -> [u8] from { t } { t.bytes.view_of() }
 
 /// Appends the final record of a run that ended with `stop` and returns the file.
 pub fn Trace.finish(move t: Trace, m: Machine, code: hematome.wasm.Validated, stop: Stop) -> Vec<u8> {
@@ -69,7 +81,7 @@ pub fn Trace.finish(move t: Trace, m: Machine, code: hematome.wasm.Validated, st
     std.bytes.store_u32_le_slice(mut r, 12, op)
     std.bytes.store_u16_le_slice(mut r, 16, ending)
     std.bytes.store_u32_le_slice(mut r, 20, m.top.to_u32())
-    std.bytes.store_u64_le_slice(mut r, 24, m.fuel)
+    std.bytes.store_u64_le_slice(mut r, 24, m.fuel())
     std.bytes.store_u64_le_slice(mut r, 32, result)
     std.bytes.store_u64_le_slice(mut r, 40, m.memory.pages())
     t.bytes.push_bytes(r[0..48])
@@ -117,6 +129,10 @@ impl Tracer for Trace {
     fn reply(mut t: Trace, written: Range) { t.written = written }
 
     fn step(mut t: Trace, m: Machine, slots: [u64], code: hematome.wasm.Validated, s: Step) {
+        if s.number < t.window.0 || s.number >= t.window.1 {
+            t.written = Range { addr: 0, len: 0 }
+            return
+        }
         let w = t.write(m, slots, s)
         t.written = Range { addr: 0, len: 0 }
         let f = code.funcs()[m.func - code.imported()]
@@ -128,7 +144,7 @@ impl Tracer for Trace {
         std.bytes.store_u16_le_slice(mut r, 16, s.op.code)
         std.bytes.store_u16_le_slice(mut r, 18, w.kind)
         std.bytes.store_u32_le_slice(mut r, 20, s.top.to_u32())
-        std.bytes.store_u64_le_slice(mut r, 24, s.fuel)
+        std.bytes.store_u64_le_slice(mut r, 24, s.fuel + m.held)
         std.bytes.store_u64_le_slice(mut r, 32, if s.top > operands { slots[s.top - 1] } else { 0 })
         std.bytes.store_u64_le_slice(mut r, 40, w.at)
         std.bytes.store_u64_le_slice(mut r, 48, w.value)

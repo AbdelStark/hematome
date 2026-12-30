@@ -17,7 +17,7 @@ pub fn seed_output(seed: u64) -> str {
 /// The trace of the golden vector number `n` in `index.json`.
 pub fn golden_output(index: str, n: u64, module: [u8], script: [u8]) -> str fails { std.json.Bad, std.Malformed } {
     let v = std.json.decode<Vec<Vector>>(index)?[n]
-    let outcome = match run_vector(v, module, script)? {
+    let outcome = match run_vector(v, module, script, 0)? {
         .Ok(trace) => "trace of ${trace.len()} bytes ${hash(trace)}"
         .Err(why) => why
     }

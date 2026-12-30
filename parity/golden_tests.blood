@@ -1,9 +1,11 @@
 namespace hematome.parity
 
-test "the machine equals every golden vector" {
+test "the machine equals every golden vector, also in slices" {
     provide { std.sys.Host } {
-        let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}")?
-        assert count > 0 && different.is_empty()
+        for slice in [0u64, 1, 7, 10000] {
+            let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}", slice)?
+            assert count > 0 && different.is_empty()
+        }
     }
 }
 

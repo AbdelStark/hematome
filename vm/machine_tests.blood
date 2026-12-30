@@ -437,3 +437,44 @@ test "an indirect call has the cost and limits of a direct one" {
         assert m.stack().len() == if stop == .Finished { 0 } else { 1 }
     }
 }
+
+test "a run in slices ends like one without" {
+    // Grows by one page, which costs 1,025.
+    let v = module([Source { params: [], results: [I32], locals: [0], code: [0x41, 1, 0x40, 0] }])?
+    let endings = [0u64; 2]
+    for fuel in [0u64, 1, 2, 3, 900, 1024, 1025, 1026, 1027, 1028, 1029, 5000] {
+        let whole = Machine.new(v, Limits { fuel }, [])?
+        let want = launch(mut whole, v, 0, [])
+        endings[if want == .Finished { 1 } else { 0 }] += 1
+        for slice in [1u64, 7, 1000, 0xFFFFFFFFFFFFFFFF] {
+            let m = Machine.new(v, Limits { fuel }, [])?
+            m.hold()
+            assert m.fuel() == fuel
+            let stop = launch(mut m, v, 0, [])
+            while m.is_paused(stop) {
+                let before = m.steps()
+                m.release(slice)
+                stop = provide { HostBus.Unused } { m.resume(v) }
+                assert m.steps() - before <= slice
+            }
+            assert stop == want && m.fuel() == whole.fuel() && m.steps() == whole.steps() && m.site(v) == whole.site(v) && m.stack() == whole.stack()
+        }
+    }
+    assert endings == [8, 4]
+}
+
+test "a window of a trace has the steps that it asks for" {
+    let v = module([Source { params: [], results: [], locals: [0], code: [0x41, 1, 0x1A, 0x41, 1, 0x1A] }])?
+    let whole = traced(v, Trace.new([], false))?
+    assert whole.len() == 40 + 64 * 4
+    for (first, count, from, to) in [(0u64, 9u64, 0u64, 4u64), (1, 2, 1, 3), (3, 0xFFFFFFFFFFFFFFFF, 3, 4), (4, 1, 4, 4), (2, 0, 2, 2)] {
+        let part = traced(v, Trace.window([], first, count))?
+        assert part[..40] == whole[..40] && part[40..] == whole[40 + 64 * from..40 + 64 * to]
+    }
+}
+
+priv fn traced(v: hematome.wasm.Validated, move trace: Trace) -> Vec<u8> fails { MemoryTooLarge } {
+    let m = Machine.new(v, Limits { fuel: 100 }, [])?
+    provide { HostBus.Unused } { assert m.invoke_traced(v, 0, [], mut trace) == .Finished }
+    trace.bytes().to_vec()
+}

@@ -76,7 +76,7 @@ priv fn run_machine(module: [u8], args: [(hematome.wasm.ValType, u64)]) -> Outco
     try {
         let v = hematome.wasm.validate(hematome.wasm.decode(module)?)?
         if !has_entry(v.module(), args) { return .Refused { class: NOT_STARTED, why: "no function run of this type" } }
-        .Ran(trace_run(module, "run", slots, FUZZ_FUEL, HostScript {}, true)?)
+        .Ran(trace_run(module, "run", slots, FUZZ_FUEL, HostScript {}, true, 0)?)
     } catch {
         hematome.wasm.DecodeError { code, at } => {
             .Refused { class: if code == .UnsupportedFloat { "float" } else { "malformed" }, why: "$code at $at" }

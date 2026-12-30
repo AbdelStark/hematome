@@ -92,7 +92,7 @@ priv fn outputs(count: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.
 
 /// Returns whether the machine equals every golden vector.
 priv fn golden_vectors() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadTrace } {
-    let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}")?
+    let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}", 0)?
     for d in different { std.sys.Stdio.eprintln(d) }
     std.sys.Stdio.write_out("golden: $count vectors, ${different.len()} different\n")?
     count != 0 && different.is_empty()
