@@ -144,19 +144,19 @@ test "a report follows its schema" {
 }
 
 test "integers that a reader could round are strings" {
-    assert number(9007199254740991) == "9007199254740991" && number(9007199254740992) == "\"9007199254740992\"" && number(std.u64.MAX) == "\"18446744073709551615\""
+    assert hematome.sandbox.json_u64(9007199254740991) == "9007199254740991" && hematome.sandbox.json_u64(9007199254740992) == "\"9007199254740992\"" && hematome.sandbox.json_u64(std.u64.MAX) == "\"18446744073709551615\""
     for (n, want) in [(-9007199254740991i64, "-9007199254740991"), (-9007199254740992, "\"-9007199254740992\""), (std.i64.MIN, "\"-9223372036854775808\"")] {
-        assert value_json(.I64 { bits: n.to_u64() }) == "{\"type\":\"i64\",\"value\":$want}"
+        assert hematome.sandbox.json_value(.I64 { bits: n.to_u64() }) == "{\"type\":\"i64\",\"value\":$want}"
     }
-    assert value_json(.I32 { bits: 0xFFFFFFFF }) == "{\"type\":\"i32\",\"value\":-1}"
+    assert hematome.sandbox.json_value(.I32 { bits: 0xFFFFFFFF }) == "{\"type\":\"i32\",\"value\":-1}"
     provide { std.sys.Host } {
         // The schema has the same limits as the code.
         let schema = std.json.Value.parse_bytes(std.sys.Fs.read("cli/report.schema.json")?)?
         let (unsigned, signed) = (schema.get("$$defs")?.get("u64")?, schema.get("$$defs")?.get("i64_value")?)
         for (part, text, ok) in [
-            (unsigned.clone(), number(9007199254740991), true), (unsigned.clone(), number(9007199254740992), true), (unsigned.clone(), number(std.u64.MAX), true),
+            (unsigned.clone(), hematome.sandbox.json_u64(9007199254740991), true), (unsigned.clone(), hematome.sandbox.json_u64(9007199254740992), true), (unsigned.clone(), hematome.sandbox.json_u64(std.u64.MAX), true),
             (unsigned.clone(), "9007199254740992", false), (unsigned.clone(), "\"7\"", false), (unsigned.clone(), "-1", false),
-            (signed.clone(), value_json(.I64 { bits: 0x8000000000000000 }), true), (signed.clone(), "{\"type\":\"i64\",\"value\":9007199254740992}", false),
+            (signed.clone(), hematome.sandbox.json_value(.I64 { bits: 0x8000000000000000 }), true), (signed.clone(), "{\"type\":\"i64\",\"value\":9007199254740992}", false),
             (signed.clone(), "{\"type\":\"i64\"}", false), (signed.clone(), "{\"type\":\"i64\",\"value\":1,\"more\":1}", false),
         ] {
             assert allows(schema, part, std.json.Value.parse(text)?) == ok

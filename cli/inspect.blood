@@ -9,8 +9,8 @@ priv fn inspect(o: InspectOptions) needs { std.sys.Fs, std.sys.Stdio } fails { F
     }
     if o.show_replies { fail misuse("--show-replies is for a transcript") }
     let code = try { hematome.wasm.validate(hematome.wasm.decode(bytes)?)? } catch {
-        hematome.wasm.DecodeError { at, code } => fail Failure { exit: 3, message: "the module is malformed at byte $at: ${variant("$code")}" }
-        hematome.wasm.ValidationError { at, code, .. } => fail Failure { exit: 3, message: "the module is invalid at byte $at: ${variant("$code")}" }
+        hematome.wasm.DecodeError { at, code } => fail Failure { exit: 3, message: "the module is malformed at byte $at: ${hematome.sandbox.variant_name("$code")}" }
+        hematome.wasm.ValidationError { at, code, .. } => fail Failure { exit: 3, message: "the module is invalid at byte $at: ${hematome.sandbox.variant_name("$code")}" }
     }
     if o.json { print(module_json(bytes, code))? } else { inspect_module(bytes, code)? }
 }
@@ -22,7 +22,7 @@ priv fn inspect_module(bytes: [u8], code: hematome.wasm.Validated) needs { std.s
     for i in m.imports {
         let need = match hematome.sandbox.host_function(i, m.types) {
             .Ok(f) => "needs ${f.grant()}"
-            .Err(e) => "cannot link: ${variant("$e")}"
+            .Err(e) => "cannot link: ${hematome.sandbox.variant_name("$e")}"
         }
         print("import ${shown(i.module)} ${shown(i.field)} ${kind_of(i, m)}, $need")?
     }
@@ -68,7 +68,7 @@ priv fn module_json(bytes: [u8], code: hematome.wasm.Validated) -> str {
         }
         let (needs, problem) = match hematome.sandbox.host_function(i, m.types) {
             .Ok(f) => ("\"${f.grant()}\"", "null")
-            .Err(e) => ("null", "\"${variant("$e")}\"")
+            .Err(e) => ("null", "\"${hematome.sandbox.variant_name("$e")}\"")
         }
         imports.push("{\"module\":${shown(i.module)},\"name\":${shown(i.field)},\"kind\":$kind,\"needs\":$needs,\"problem\":$problem}")
     }
