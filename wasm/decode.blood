@@ -5,6 +5,27 @@ const MAGIC: [u8; 4] = [0x00, 0x61, 0x73, 0x6D]
 const VERSION: [u8; 4] = [0x01, 0x00, 0x00, 0x00]
 const LAST_SECTION: u8 = 11
 
+/// Parses a module. Memory use is bounded by the input size, and the structural limits apply before
+/// anything is allocated. Fails at the first error in reading order; section 03 settles the cases
+/// where one item has several errors.
+pub fn decode(bytes: [u8]) -> Module fails { DecodeError } {
+    let c = Cursor.new(bytes)
+    if bytes.len() > MAX_MODULE_BYTES { c.refuse(.Limit)? }
+    header(mut c)?
+    let m = Module {
+        types: [], imports: [], funcs: [], tables: [], memories: [], globals: [], exports: []
+        start: .None, elements: [], bodies: [], data: [], instrs: [], labels: []
+    }
+    let last: u8 = 0
+    while next_section(mut c, last)? is .Some(s) {
+        last = s.id
+        contents(mut s.contents, last, mut m)?
+        if s.contents.remaining() != 0 { s.contents.refuse(.SectionSize)? }
+    }
+    if m.bodies.len() != m.funcs.len() { c.refuse(.CodeCount)? }
+    m
+}
+
 /// A section and a cursor over exactly its contents.
 priv struct Section {
     id: u8
@@ -43,4 +64,220 @@ priv fn name(mut c: Cursor) -> str fails { DecodeError } {
     let at = c.offset()
     let raw = c.take(n)?
     std.bytes.to_str(raw) catch { std.Malformed { .. } => fail DecodeError { at, code: .MalformedUtf8 } }
+}
+
+/// Reads what the section `id` holds and adds it to `m`.
+priv fn contents(mut c: Cursor, id: u8, mut m: Module) fails { DecodeError } {
+    match id {
+        1 => for _ in 0..c.count(MAX_TYPES)? { m.types.push(func_type(mut c)?) }
+        2 => for _ in 0..c.count(MAX_IMPORTS)? { m.imports.push(import(mut c)?) }
+        3 => for _ in 0..c.count(MAX_FUNCTIONS)? { m.funcs.push(c.u32()?) }
+        4 => for _ in 0..c.count(MAX_SEGMENTS)? { m.tables.push(table(mut c)?) }
+        5 => for _ in 0..c.count(MAX_SEGMENTS)? { m.memories.push(bounds(mut c)?) }
+        6 => for _ in 0..c.count(MAX_GLOBALS)? {
+            let type = global_type(mut c)?
+            m.globals.push(Global { type, init: expression(mut c, mut m.instrs, mut m.labels)? })
+        }
+        7 => for _ in 0..c.count(MAX_EXPORTS)? { m.exports.push(export(mut c)?) }
+        8 => m.start = .Some(c.u32()?)
+        9 => for _ in 0..c.count(MAX_SEGMENTS)? {
+            let table = c.u32()?
+            let offset = expression(mut c, mut m.instrs, mut m.labels)?
+            let n = c.count(MAX_TABLE_ELEMENTS)?
+            let funcs: Vec<u32> = Vec.with_capacity(n)
+            for _ in 0..n { funcs.push(c.u32()?) }
+            m.elements.push(Element { table, offset, funcs })
+        }
+        10 => {
+            let at = c.offset()
+            let n = c.count(MAX_FUNCTIONS)?
+            if n != m.funcs.len() { fail DecodeError { at, code: .CodeCount } }
+            for _ in 0..n { m.bodies.push(body(mut c, mut m.instrs, mut m.labels)?) }
+        }
+        _ => for _ in 0..c.count(MAX_SEGMENTS)? {
+            let memory = c.u32()?
+            let offset = expression(mut c, mut m.instrs, mut m.labels)?
+            let n = c.count(MAX_MODULE_BYTES)?
+            m.data.push(Data { memory, offset, bytes: c.take(n)?.to_vec() })
+        }
+    }
+}
+
+priv fn val_type(mut c: Cursor) -> ValType fails { DecodeError } {
+    let at = c.offset()
+    match c.byte()? {
+        0x7F => .I32
+        0x7E => .I64
+        0x7D | 0x7C => fail DecodeError { at, code: .UnsupportedFloat }
+        _ => fail DecodeError { at, code: .BadType }
+    }
+}
+
+/// Reads a byte that must be 0 or 1.
+priv fn flag(mut c: Cursor) -> bool fails { DecodeError } {
+    let at = c.offset()
+    match c.byte()? {
+        0 => false
+        1 => true
+        _ => fail DecodeError { at, code: .BadFlag }
+    }
+}
+
+priv fn func_type(mut c: Cursor) -> FuncType fails { DecodeError } {
+    let at = c.offset()
+    if c.byte()? != 0x60 { fail DecodeError { at, code: .BadType } }
+    let t = FuncType { params: [], results: [] }
+    for _ in 0..c.count(MAX_PARAMS)? { t.params.push(val_type(mut c)?) }
+    for _ in 0..c.count(MAX_PARAMS)? { t.results.push(val_type(mut c)?) }
+    t
+}
+
+priv fn bounds(mut c: Cursor) -> Bounds fails { DecodeError } {
+    let bounded = flag(mut c)?
+    let min = c.u32()?
+    Bounds { min, max: if bounded { .Some(c.u32()?) } else { .None } }
+}
+
+priv fn table(mut c: Cursor) -> Bounds fails { DecodeError } {
+    let at = c.offset()
+    if c.byte()? != 0x70 { fail DecodeError { at, code: .BadType } }
+    let b = bounds(mut c)?
+    if b.min.to_u64() > MAX_TABLE_ELEMENTS { fail DecodeError { at, code: .Limit } }
+    b
+}
+
+priv fn global_type(mut c: Cursor) -> GlobalType fails { DecodeError } {
+    let value = val_type(mut c)?
+    GlobalType { value, mutable: flag(mut c)? }
+}
+
+priv fn import(mut c: Cursor) -> Import fails { DecodeError } {
+    let module = name(mut c)?
+    let field = name(mut c)?
+    let at = c.offset()
+    let kind: ImportKind = match c.byte()? {
+        0 => .Func { type: c.u32()? }
+        1 => .Table { bounds: table(mut c)? }
+        2 => .Memory { bounds: bounds(mut c)? }
+        3 => .Global { type: global_type(mut c)? }
+        _ => fail DecodeError { at, code: .BadFlag }
+    }
+    Import { module, field, kind }
+}
+
+priv fn export(mut c: Cursor) -> Export fails { DecodeError } {
+    let label = name(mut c)?
+    let at = c.offset()
+    let kind: ExportKind = match c.byte()? {
+        0 => .Func
+        1 => .Table
+        2 => .Memory
+        3 => .Global
+        _ => fail DecodeError { at, code: .BadFlag }
+    }
+    Export { name: label, kind, index: c.u32()? }
+}
+
+priv fn body(mut c: Cursor, mut instrs: Vec<Instr>, mut labels: Vec<u32>) -> Body fails { DecodeError } {
+    let at = c.offset()
+    let size = c.u32()?.to_u64()
+    let b = c.split(size)?
+    if size > MAX_BODY_BYTES { fail DecodeError { at, code: .Limit } }
+    let locals: Vec<LocalGroup> = []
+    let end: u64 = 0
+    // The number of groups has no limit of its own. The size of the body bounds it.
+    for _ in 0..b.count(MAX_BODY_BYTES)? {
+        let group = b.offset()
+        let n = b.u32()?.to_u64()
+        end += n
+        if end > MAX_LOCALS { fail DecodeError { at: group, code: .Limit } }
+        let type = val_type(mut b)?
+        if n > 0 { locals.push(LocalGroup { end: end.to_u32(), type }) }
+    }
+    let code = expression(mut b, mut instrs, mut labels)?
+    if b.remaining() != 0 { b.refuse(.BadBody)? }
+    Body { locals, code }
+}
+
+/// Reads instructions up to the `end` that closes the expression.
+priv fn expression(mut c: Cursor, mut instrs: Vec<Instr>, mut labels: Vec<u32>) -> Span fails { DecodeError } {
+    let from = instrs.len()
+    // One entry per open block; true while an `if` can still take its `else`.
+    let open: Vec<bool> = []
+    loop {
+        let i = instruction(mut c, mut labels)?
+        instrs.push(i)
+        match i.op {
+            0x02 | 0x03 | 0x04 => {
+                if open.len() >= MAX_NESTING { fail DecodeError { at: i.at.to_u64(), code: .Limit } }
+                open.push(i.op == 0x04)
+            }
+            0x05 => {
+                let n = open.len()
+                if n == 0 || !open[n - 1] { fail DecodeError { at: i.at.to_u64(), code: .BadBody } }
+                open[n - 1] = false
+            }
+            0x0B => if (try open.pop()).is_err() { return Span { from, to: instrs.len() } }
+            _ => {}
+        }
+    }
+}
+
+priv fn block_type(mut c: Cursor) -> u64 fails { DecodeError } {
+    let at = c.offset()
+    match c.byte()? {
+        0x40 => 0
+        0x7F => 1
+        0x7E => 2
+        0x7D | 0x7C => fail DecodeError { at, code: .UnsupportedFloat }
+        _ => fail DecodeError { at, code: .BadType }
+    }
+}
+
+priv fn reserved(mut c: Cursor) fails { DecodeError } {
+    let at = c.offset()
+    if c.byte()? != 0 { fail DecodeError { at, code: .BadFlag } }
+}
+
+priv fn instruction(mut c: Cursor, mut labels: Vec<u32>) -> Instr fails { DecodeError } {
+    let at = c.offset()
+    let op = c.byte()?
+    if is_float(op) { fail DecodeError { at, code: .UnsupportedFloat } }
+    let imm: u64 = match op {
+        0x02 | 0x03 | 0x04 => block_type(mut c)?
+        0x0C | 0x0D | 0x10 => c.u32()?.to_u64()
+        0x0E => {
+            let first = labels.len()
+            let n = c.count(MAX_BR_TABLE)?
+            for _ in 0..=n { labels.push(c.u32()?) }
+            first | n << 32
+        }
+        0x11 => {
+            let t = c.u32()?.to_u64()
+            reserved(mut c)?
+            t
+        }
+        0x3F | 0x40 => {
+            reserved(mut c)?
+            0
+        }
+        0x41 => c.i32()?.to_u32().to_u64()
+        0x42 => c.i64()?.to_u64()
+        _ if op >= 0x20 && op <= 0x24 => c.u32()?.to_u64()
+        _ if op >= 0x28 && op <= 0x3E => {
+            let align = c.u32()?.to_u64()
+            c.u32()?.to_u64() | align << 32
+        }
+        0x00 | 0x01 | 0x05 | 0x0B | 0x0F | 0x1A | 0x1B => 0
+        _ if op >= 0x45 && op <= 0xBF => 0
+        _ => fail DecodeError { at, code: .UnknownOpcode }
+    }
+    Instr { imm, at: at.to_u32(), op }
+}
+
+/// True for every opcode of WebAssembly 1.0 with a floating-point operand or result.
+pub fn is_float(op: u8) -> bool {
+    op == 0x2A || op == 0x2B || op == 0x38 || op == 0x39 || op == 0x43 || op == 0x44
+        || (op >= 0x5B && op <= 0x66) || (op >= 0x8B && op <= 0xA6)
+        || (op >= 0xA8 && op <= 0xAB) || (op >= 0xAE && op <= 0xBF)
 }
