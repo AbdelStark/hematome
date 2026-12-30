@@ -114,6 +114,14 @@ An invalid module (`InvalidCode`):
 | 8 | `UnknownLabel` | 17 | `MemorySize` |
 | 9 | `ResultArity` | 18 | `StartType` |
 
+Validation also reports one error only. It checks the module in this order: result arity of all types, imports, types of all functions, tables, memories, the number of tables and then of memories, globals, export indices, duplicate exports, the start function, element segments, function bodies, data segments. Within one item:
+
+- `MemorySize` comes before `BoundsOrder`.
+- A segment is checked from left to right: table or memory, offset, functions.
+- The immediates of an instruction come before its operands, and operands are checked from the top of the stack down. For a load or store, `UnknownMemory` comes before `Alignment`. For `call_indirect`, `UnknownTable` comes before `UnknownType`. For `br_table`, every label is resolved before their types are compared.
+
+An error in a function body or a constant expression carries the offset of its instruction. Other validation errors carry offset 0.
+
 ## Guest error codes
 
 Host imports return a non-negative result or one of these negative `i64` values.

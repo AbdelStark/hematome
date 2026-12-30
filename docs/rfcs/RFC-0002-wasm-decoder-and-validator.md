@@ -68,8 +68,8 @@ pub struct Op { pub code: u16, pub drop: u16, pub arg: u32, pub imm: u64 }
 
 - `block`, `loop` and non-function `end` emit nothing.
 - A branch stores the target index in `arg`, the result count in the top bit of `drop`, and the number of slots to remove below the result in the remaining bits. When that number exceeds 32,767, `imm` holds it and `drop` is `0x7FFF` plus the result bit.
-- `if` becomes a conditional branch to the else or end position. Reaching `else` from the then-arm becomes `jump`.
-- The function's final `end` becomes `return`.
+- `if` becomes a conditional branch to the else or end position. `else` becomes `jump` if the end of the then-arm is reachable.
+- The function's final `end` always becomes `return`, so every branch out of the function has a target.
 - `br_table` stores its targets in a side vector owned by the function.
 - A parallel vector maps each op to its byte offset for error reporting.
 

@@ -520,10 +520,140 @@ def decoderExamples : List Example :=
    ⟨"code: all 256 opcodes are integer, float or unknown",
      refusedOpcodes .unsupportedFloat == 68 && refusedOpcodes .unknownOpcode == 256 - 172⟩]
 
+/-! ## Validation and flat code -/
+
+/-- Compiles `code`, without its final `end`, as a function with a memory, a table, a mutable and an
+immutable `i32` global, and itself to call. The offset of an op is the index of its instruction. -/
+def compile (code : List Op) (params results : List ValType := []) (locals : Array ValType := #[]) :
+    Except InvalidError Compiled :=
+  Check.body
+    { types := #[{ params, results }, { params := [.i32, .i64], results := [.i32] }], funcs := #[0, 1]
+      globals := #[{ value := .i32, mutable := true }, { value := .i32, mutable := false }]
+      tables := 1, memories := 1 }
+    0 { params, results } { locals, code := ((code ++ [Op.end]).zipIdx.map fun (op, i) => (i, op)).toArray }
+
+def lists (r : Except InvalidError Compiled) (code : List Instr) (offsets : List Nat) (height : Nat) : Bool :=
+  match r with
+  | .ok c => c.func.code == code.toArray && c.offsets == offsets.toArray && c.func.height == height
+  | .error _ => false
+
+def refuses (code : List Op) (pos : Nat) (error : InvalidCode) (results : List ValType := []) : Bool :=
+  match compile code (results := results) with
+  | .error e => e == { func := some 0, pos, code := error }
+  | .ok _ => false
+
+def i32 (v : UInt64) : Op := .plain (.const .w32 v)
+def i64 (v : UInt64) : Op := .plain (.const .w64 v)
+def add : Op := .plain (.bin .w32 .add)
+def drop : Op := .plain .drop
+
+def flatCodeExamples : List Example :=
+  [⟨"flat code: nested blocks", lists
+     -- The branch leaves both blocks and a loop, and drops the 1 and the 2 below its value.
+     (compile [i32 9, .block (some .i32), i32 1, .loop none, i32 2, i32 3, .brIf 0, i32 4, .br 1, .end, .end, add]
+       (results := [.i32]))
+     [c 9, c 1, c 2, c 3, .brIf { op := 2, keep := false, drop := 1 }, c 4, .br { op := 7, keep := true, drop := 2 },
+      .bin .w32 .add, .ret true]
+     [0, 2, 4, 5, 6, 7, 8, 11, 12] 4⟩,
+   ⟨"flat code: `if` without `else`", lists (compile [.plain (.localGet 0), .if none, i32 1, drop, .end] [.i32])
+     [.localGet 0, .brUnless 4, c 1, .drop, .ret false] [0, 1, 2, 3, 5] 1⟩,
+   ⟨"flat code: `if` with `else`", lists
+     (compile [.plain (.localGet 0), .if (some .i32), i32 1, .else, i32 2, .end] [.i32] [.i32])
+     [.localGet 0, .brUnless 4, c 1, .jump 5, c 2, .ret true] [0, 1, 2, 3, 4, 6] 1⟩,
+   ⟨"flat code: no jump after a then-arm that does not end", lists
+     (compile [.plain (.localGet 0), .if none, .return, .else, .plain .nop, .end] [.i32])
+     [.localGet 0, .brUnless 3, .ret false, .nop, .ret false] [0, 1, 2, 4, 6] 1⟩,
+   ⟨"flat code: `br_table` with a result", lists
+     (compile [.block (some .i32), .block (some .i32), i32 7, i32 5, .plain (.localGet 0), .brTable #[0, 1] 2, .end,
+       i32 1, add, .end] [.i32] [.i32])
+     [c 7, c 5, .localGet 0, .brTable #[{ op := 4, keep := true, drop := 1 }, { op := 6, keep := true, drop := 1 }]
+        { op := 6, keep := true, drop := 1 }, c 1, .bin .w32 .add, .ret true]
+     [2, 3, 4, 5, 7, 8, 10] 3⟩,
+   ⟨"flat code: unreachable code is checked but not emitted", lists
+     (compile [.plain .unreachable, i32 1, .block none, .plain .nop, .end, .if none, .else, .br 0, .end, add, drop])
+     [.unreachable, .ret false] [0, 11] 0
+     && refuses [.plain .unreachable, i64 1, add] 2 .typeMismatch
+     && refuses [.plain .unreachable, .block none, add, .end] 2 .typeMismatch⟩,
+   ⟨"flat code: code after a block is reachable again", lists (compile [.block none, .br 0, .plain .nop, .end, .plain .nop])
+     [.br { op := 1, keep := false, drop := 0 }, .nop, .ret false] [1, 4, 5] 0⟩,
+   ⟨"flat code: a branch out of the function goes to its last op", lists
+     (compile [i32 1, i32 2, .br 0] (results := [.i32]))
+     [c 1, c 2, .br { op := 3, keep := true, drop := 1 }, .ret true] [0, 1, 2, 3] 2⟩,
+   ⟨"flat code: calls take their arguments and leave the result", lists
+     (compile [i32 1, i64 2, .plain (.call 1), i64 2, i32 0, .plain (.callIndirect 1), drop])
+     [c 1, .const .w64 2, .call 1, .const .w64 2, c 0, .callIndirect 1, .drop, .ret false] [0, 1, 2, 3, 4, 5, 6, 7] 3⟩]
+
+def validates (sections : List (List UInt8)) : Option InvalidError :=
+  match decode (binary sections) with
+  | .ok m => match validate m with
+    | .ok _ => none
+    | .error e => some e
+  | .error e => panic! s!"malformed: {repr e}"
+
+/-- The module is refused with `code`, without a position. -/
+def invalid (code : InvalidCode) (sections : List (List UInt8)) : Bool :=
+  validates sections == some { code }
+
+/-- A module whose only function has this body. The body starts at byte 23. -/
+def badBody (code : List UInt8) (error : InvalidCode) : Bool :=
+  validates [sec 1 [1, 0x60, 0, 0], sec 3 [1, 0], sec 10 ([1, UInt8.ofNat (code.length + 2), 0] ++ code ++ [0x0B])]
+    == some { func := some 0, pos := 23, code := error }
+
+def initializer (code : List UInt8) : Option InvalidError :=
+  validates [sec 2 [2, 0, 0, 3, 0x7F, 0, 0, 0, 3, 0x7F, 1], sec 6 ([1, 0x7F, 0] ++ code ++ [0x0B])]
+
+def validatorExamples : List Example :=
+  let unit := sec 1 [1, 0x60, 0, 0]
+  let empty := sec 10 [1, 2, 0, 0x0B]
+  let mem := sec 5 [1, 0, 1]
+  [⟨"validator: a module with every kind of item", (validates [sec 1 [2, 0x60, 0, 0, 0x60, 1, 0x7F, 1, 0x7E], sec 3 [1, 0],
+     sec 4 [1, 0x70, 0, 1], mem, sec 6 [1, 0x7F, 0, 0x41, 1, 0x0B], sec 7 [2, 1, 0x61, 0, 0, 1, 0x62, 2, 0], sec 8 [0],
+     sec 9 [1, 0, 0x41, 0, 0x0B, 1, 0], empty, sec 11 [1, 0, 0x41, 0, 0x0B, 0]]).isNone⟩,
+   ⟨"validator: operands", refuses [add] 0 .typeMismatch && refuses [i32 1, i64 1, add] 2 .typeMismatch
+     && refuses [i32 1] 1 .typeMismatch && refuses [] 0 .typeMismatch [.i32]
+     && refuses [i32 1, .block none, drop, .end] 2 .typeMismatch && refuses [i64 0, .if none, .end] 1 .typeMismatch
+     && refuses [i32 1, i64 1, i32 1, .plain .select] 3 .typeMismatch⟩,
+   ⟨"validator: blocks", refuses [i32 1, .if (some .i32), i32 1, .end, drop] 3 .typeMismatch
+     && refuses [i32 1, .if none, i32 1, .else, .end] 3 .typeMismatch
+     && refuses [.block (some .i32), i32 1, .block none, i32 1, .brTable #[0] 1, .end, .end, drop] 4 .typeMismatch⟩,
+   ⟨"validator: indices", refuses [.br 1] 0 .unknownLabel && refuses [.plain (.localGet 0)] 0 .unknownLocal
+     && refuses [.plain (.globalGet 2)] 0 .unknownGlobal && refuses [.plain (.call 2)] 0 .unknownFunc
+     && refuses [.plain (.callIndirect 2)] 0 .unknownType⟩,
+   ⟨"validator: immediates come before operands", refuses [.brIf 1] 0 .unknownLabel
+     && refuses [.brTable #[0, 1] 0] 0 .unknownLabel && refuses [.plain (.globalSet 1)] 0 .immutableGlobal
+     && refuses [.memory 3 (.load .w32 4 false 0)] 0 .alignment⟩,
+   ⟨"validator: alignment up to the width, even a huge one", (compile [i32 0, .memory 1 (.load .w64 2 true 0), drop]).toBool
+     && refuses [i32 0, .memory 0xFFFFFFFF (.load .w64 2 true 0)] 1 .alignment⟩,
+   ⟨"validator: memory and table must exist",
+     badBody [0x3F, 0] .unknownMemory && badBody [0x28, 9, 0] .unknownMemory && badBody [0x11, 9, 0] .unknownTable⟩,
+   ⟨"validator: types and arity", invalid .resultArity [sec 1 [1, 0x60, 0, 2, 0x7F, 0x7F]]
+     && invalid .unknownType [sec 2 [1, 0, 0, 0, 0]] && invalid .unknownType [unit, sec 3 [1, 1], empty]⟩,
+   ⟨"validator: at most one table and memory, imports included", invalid .multipleTables [sec 4 [2, 0x70, 0, 0, 0x70, 0, 0]]
+     && invalid .multipleMemories [sec 2 [1, 0, 0, 2, 0, 0], mem]⟩,
+   ⟨"validator: limits", invalid .boundsOrder [sec 4 [1, 0x70, 1, 2, 1]] && invalid .boundsOrder [sec 5 [1, 1, 2, 1]]
+     && invalid .memorySize [sec 5 [1, 0, 0x81, 0x80, 4]] && (validates [sec 5 [1, 0, 0x80, 0x80, 4]]).isNone
+     && invalid .memorySize [sec 5 [1, 1, 2, 0x81, 0x80, 4]]⟩,
+   -- The imports are an immutable and a mutable global, and the initializer starts at byte 26.
+   ⟨"validator: constant expressions", (initializer [0x23, 0]).isNone
+     && initializer [0x23, 1] == some { pos := 26, code := .constantRequired }
+     && initializer [0x23, 2] == some { pos := 26, code := .unknownGlobal }
+     && initializer [0x01] == some { pos := 26, code := .constantRequired }
+     && initializer [0x42, 0] == some { pos := 28, code := .typeMismatch }
+     && initializer [0x41, 0, 0x41, 0] == some { pos := 28, code := .typeMismatch }
+     && initializer [] == some { pos := 26, code := .typeMismatch }⟩,
+   ⟨"validator: exports", invalid .duplicateExport [mem, sec 7 [2, 1, 0x61, 2, 0, 1, 0x61, 2, 0]]
+     && invalid .unknownMemory [sec 7 [1, 0, 2, 0]] && invalid .unknownTable [sec 7 [1, 0, 1, 0]]
+     && invalid .unknownGlobal [sec 7 [1, 0, 3, 0]] && invalid .unknownFunc [sec 7 [1, 0, 0, 0]]⟩,
+   ⟨"validator: start function", invalid .unknownFunc [sec 8 [0]]
+     && invalid .startType [sec 1 [1, 0x60, 1, 0x7F, 0], sec 2 [1, 0, 0, 0, 0], sec 8 [0]]⟩,
+   ⟨"validator: segments", invalid .unknownTable [sec 9 [1, 0, 0x41, 0, 0x0B, 0]]
+     && invalid .unknownFunc [sec 4 [1, 0x70, 0, 0], sec 9 [1, 0, 0x41, 0, 0x0B, 1, 0]]
+     && invalid .unknownMemory [sec 11 [1, 0, 0x41, 0, 0x0B, 0]]⟩]
+
 def main : IO UInt32 := do
   let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples ++ numericExamples
     ++ controlExamples ++ memoryInstrExamples ++ callExamples ++ hostExamples ++ policyExamples
-    ++ decoderExamples
+    ++ decoderExamples ++ flatCodeExamples ++ validatorExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"
