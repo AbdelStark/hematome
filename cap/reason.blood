@@ -1,0 +1,120 @@
+namespace hematome.cap
+
+/// Why a call was allowed or denied. The guest never sees it. It is in the transcript and the audit
+/// log. Section 03 has the table.
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    Allowed
+    NetNotGranted
+    NetScheme
+    NetHost
+    NetPort
+    NetMethod
+    NetPath
+    NetRequestSize
+    NetUrl
+    NetHeader
+    FsNotGranted
+    FsPathSyntax
+    FsTraversal
+    FsScope
+    FsWrite
+    FsSize
+    FsSymlink
+    ClockNotGranted
+    SecretNotGranted
+    SecretUse
+    SecretBinding
+    LeakOutbound
+    LeakInbound
+}
+
+/// The number in files and events. It never changes, whatever the order of the declaration.
+pub fn Reason.code(r: Reason) -> u16 {
+    match r {
+        .Allowed => 0
+        .NetNotGranted => 100
+        .NetScheme => 101
+        .NetHost => 102
+        .NetPort => 103
+        .NetMethod => 104
+        .NetPath => 105
+        .NetRequestSize => 106
+        .NetUrl => 107
+        .NetHeader => 108
+        .FsNotGranted => 200
+        .FsPathSyntax => 201
+        .FsTraversal => 202
+        .FsScope => 203
+        .FsWrite => 204
+        .FsSize => 205
+        .FsSymlink => 206
+        .ClockNotGranted => 300
+        .SecretNotGranted => 400
+        .SecretUse => 401
+        .SecretBinding => 402
+        .LeakOutbound => 500
+        .LeakInbound => 501
+    }
+}
+
+pub fn Reason.from_code(code: u16) -> Option<Reason> {
+    match code {
+        0 => .Some(.Allowed)
+        100 => .Some(.NetNotGranted)
+        101 => .Some(.NetScheme)
+        102 => .Some(.NetHost)
+        103 => .Some(.NetPort)
+        104 => .Some(.NetMethod)
+        105 => .Some(.NetPath)
+        106 => .Some(.NetRequestSize)
+        107 => .Some(.NetUrl)
+        108 => .Some(.NetHeader)
+        200 => .Some(.FsNotGranted)
+        201 => .Some(.FsPathSyntax)
+        202 => .Some(.FsTraversal)
+        203 => .Some(.FsScope)
+        204 => .Some(.FsWrite)
+        205 => .Some(.FsSize)
+        206 => .Some(.FsSymlink)
+        300 => .Some(.ClockNotGranted)
+        400 => .Some(.SecretNotGranted)
+        401 => .Some(.SecretUse)
+        402 => .Some(.SecretBinding)
+        500 => .Some(.LeakOutbound)
+        501 => .Some(.LeakInbound)
+        _ => .None
+    }
+}
+
+/// Why a call has no result. The caller decides about `Denied`: a leak always ends the run, and the
+/// manifest decides for the other reasons. All others go to the guest as an error code.
+@derive(Copy, Eq, Show)
+pub enum CapError {
+    Denied { reason: Reason }
+    Invalid
+    NotFound
+    TooLarge
+    Timeout
+    Unreachable
+    Io
+    Exists
+    NotDir
+    IsDir
+}
+
+/// The result that the guest gets for this error (section 03). It does not show the reason.
+pub fn CapError.guest_code(e: CapError) -> i64 {
+    match e {
+        .Denied { reason: _ } => -1
+        .Invalid => -2
+        .NotFound => -3
+        .TooLarge => -4
+        .Timeout => -5
+        .Unreachable => -6
+        .Io => -7
+        .Exists => -8
+        .NotDir => -9
+        .IsDir => -10
+    }
+}

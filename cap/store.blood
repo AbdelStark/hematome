@@ -1,0 +1,29 @@
+/// The services that do the work for the policed layers. They take only bytes that are inspected, and
+/// the policy has allowed the call. An embedder adds a transport or a store of its own as a layer for
+/// one of them.
+namespace hematome.cap
+
+pub service NetTransport {
+    /// Sends a request in the encoding of RFC-0005, and returns the reply in that encoding. If the
+    /// request has an `auth_handle`, the transport asks the vault to attach that credential.
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError }
+}
+
+/// `mount` is an index into the mounts of the manifest, and `path` is relative to it.
+pub service FsStore {
+    fn read(mount: u32, path: hematome.taint.Cleared, offset: u64, max: u32) -> Vec<u8> fails { CapError }
+    fn write(mount: u32, path: hematome.taint.Cleared, offset: u64, move data: hematome.taint.Cleared, how: WriteHow) -> u32 fails { CapError }
+    fn stat(mount: u32, path: hematome.taint.Cleared) -> FileInfo fails { CapError }
+    fn list(mount: u32, path: hematome.taint.Cleared, start: u32, max: u32) -> Vec<u8> fails { CapError }
+}
+
+pub service ClockSource {
+    /// Nanoseconds.
+    fn now() -> u64
+}
+
+/// Signs with the key of a grant. The key can be outside of this program, so the service gets only
+/// its index (RFC-0008).
+pub service Signer {
+    fn sign(key: u32, message: [u8], max_signature: u32) -> Vec<u8> fails { CapError }
+}

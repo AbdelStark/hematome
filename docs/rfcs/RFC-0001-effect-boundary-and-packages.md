@@ -46,7 +46,7 @@ A guest-facing service accepts uninspected data. A host-facing service accepts o
 namespace hematome.cap
 
 pub service Net {
-    fn send(move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError };
+    fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError };
 }
 
 pub service NetTransport {
@@ -56,7 +56,19 @@ pub service NetTransport {
 pub layer Net.Policed: Net needs { NetTransport, hematome.taint.Vault, hematome.taint.Audit, Policy } { .. }
 ```
 
-`Fs` pairs with `FsStore`, `Clock` with `ClockSource`, and `Secret` with `Signer` in the same way. The policed layer is the only bridge between the tiers. Two services are needed because a wrapping layer must keep the operation signature of the service it wraps, while the bridge changes the argument type.
+The other pairs work in the same way:
+
+| Guest-facing | Operations | Host-facing |
+|---|---|---|
+| `Fs` | `read`, `write`, `stat`, `list`, each with a `Tainted` path; `write` also has `Tainted` data | `FsStore` ([RFC-0007](RFC-0007-virtual-filesystem.md#store-service)) |
+| `Clock` | `now(call: u64) -> u64` | `ClockSource`, with `now() -> u64` |
+| `Secret` | `open` with a `Tainted` name, which returns the handle, and `sign` with a `Tainted` message | `Signer` ([RFC-0008](RFC-0008-secrets-and-signing.md#signer)) |
+
+`cap/guest.blood` and `cap/store.blood` have the full signatures. `call` is the number of the host call in the run. Each guest-facing operation takes it, because an audit event contains it and a layer cannot count the calls of other services.
+
+`CapError` is either `Denied` with a `Reason`, or one of the other guest error codes of [section 03](../spec/03-data-model.md#guest-error-codes). The guest-facing service returns the reason, and its caller decides about the effect of the denial.
+
+The policed layer is the only bridge between the tiers. Two services are needed because a wrapping layer must keep the operation signature of the service it wraps, while the bridge changes the argument type.
 
 ### Package manifests
 

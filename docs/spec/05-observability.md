@@ -40,6 +40,8 @@ pub struct AuditEvent { pub call: u64, pub capability: u8, pub reason: u16, pub 
 pub service Audit default Audit.Discard { fn record(event: AuditEvent) -> (); }
 ```
 
+`capability` is 1 for `Net`, 2 for `Fs`, 3 for `Clock` and 4 for `Secret`, as in the hundreds of the [reason codes](03-data-model.md#verdicts). `request_len` is the length of the discarded data. A denied `fs_write` gives two events with the same `call`, one for the path and one for the data.
+
 An event has no free text. The type therefore cannot carry guest or secret bytes.
 
 ## Counters

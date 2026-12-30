@@ -1,0 +1,23 @@
+namespace hematome.cap
+
+test "each code belongs to one reason" {
+    let known: Vec<u16> = []
+    for code in 0u32..65536 {
+        let c = code.to_u16()
+        if Reason.from_code(c) is .Some(r) {
+            assert r.code() == c
+            known.push(c)
+        }
+    }
+    // The table of section 03. The compiler checks that `code` has a number for each reason.
+    assert known == [
+        0, 100, 101, 102, 103, 104, 105, 106, 107, 108, 200, 201, 202, 203, 204, 205, 206, 300, 400, 401, 402, 500, 501,
+    ]
+}
+
+test "errors have the codes of section 03" {
+    let errors = [
+        CapError.Denied { reason: .LeakInbound }, .Invalid, .NotFound, .TooLarge, .Timeout, .Unreachable, .Io, .Exists, .NotDir, .IsDir,
+    ]
+    for i in 0..errors.len() { assert errors[i].guest_code() == -1 - i.to_i64() }
+}
