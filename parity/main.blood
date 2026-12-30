@@ -1,7 +1,7 @@
 /// The hematome-parity command. `README.md` describes it.
 namespace hematome.parity
 
-const USAGE: str = "usage: blood run parity -- conformance [--engine lean] [--supplement]\n       blood run parity -- golden\n       blood run parity -- diff A B\n       blood run parity -- fuzz [--mode all|typed|mutated|invalid] [--seed N] [--count N] [--coverage]"
+const USAGE: str = "usage: blood run parity -- conformance [--engine lean] [--supplement]\n       blood run parity -- golden\n       blood run parity -- diff A B\n       blood run parity -- fuzz [--mode all|typed|mutated|invalid] [--seed N] [--count N] [--coverage]\n       blood run parity -- outputs COUNT"
 const CORPUS: str = ".cache/corpus"
 
 /// A script as far as its files are concerned.
@@ -28,9 +28,7 @@ needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, st
         let here: view Vec<Skipped> = skipped.get_view(name) ?? none
         let r = if lean { run_script_lean(json, dir, here.view_of())? } else {
             let modules: Map<str, Vec<u8>> = Map.new()
-            for c in std.json.decode<FileList>(json)?.commands {
-                if c.filename is .Some(f) && c.class != "text" { modules.insert(f.clone(), std.sys.Fs.read("$dir/$f")?) }
-            }
+            for f in script_files(json)? { modules.insert(f.clone(), std.sys.Fs.read("$dir/$f")?) }
             run_script(json, modules, here.view_of())?
         }
         total.passed += r.passed
@@ -62,6 +60,34 @@ priv fn conformance(lean: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, std.s
 priv fn supplement(lean: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let total = run_scripts("$CORPUS/supplement", Map.new(), lean)?
     total.failures.is_empty() && total.passed != 0
+}
+
+/// Prints the outputs that must be the same on every target: all scripts, all golden vectors, and the
+/// generated modules with the seeds below `count`. `wasm/run.mjs` prints the same from WebAssembly.
+priv fn outputs(count: u64) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let skipped = std.sys.Fs.read_text("parity/skipped.json")?
+    for dir in ["$CORPUS/converted", "$CORPUS/supplement"] {
+        let files: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(dir)? if e.name.ends_with(".json")]
+        files.sort()
+        for file in files {
+            let json = std.sys.Fs.read_text("$dir/$file")?
+            let modules: Vec<u8> = []
+            for f in script_files(json)? {
+                let bytes = std.sys.Fs.read("$dir/$f")?
+                modules.push_u32_le(bytes.len().to_u32())
+                modules.push_bytes(bytes)
+            }
+            std.sys.Stdio.write_out(script_output(std.text.strip_suffix(file, ".json") ?? file, json, modules, skipped)?)?
+        }
+    }
+    let dir = "parity/golden/${hematome.vm.SPEC_VERSION}"
+    let index = std.sys.Fs.read_text("$dir/index.json")?
+    let vectors = std.json.decode<Vec<Vector>>(index)?
+    for n in 0..vectors.len() {
+        let script: Vec<u8> = if vectors[n].host { std.sys.Fs.read("$dir/${vectors[n].name}.hmhs")? } else { [] }
+        std.sys.Stdio.write_out(golden_output(index, n, std.sys.Fs.read("$dir/${vectors[n].module}.wasm")?, script)?)?
+    }
+    for seed in 0..count { std.sys.Stdio.write_out(seed_output(seed))? }
 }
 
 /// Returns whether the machine equals every golden vector.
@@ -142,6 +168,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proc
     try {
         if !args.is_empty() && args[0] == "fuzz" && fuzz_options(args) is .Some((seed, count, only, covered)) {
             return if fuzz(seed, count, only, covered)? { 0 } else { 1 }
+        }
+        if args.len() == 2 && args[0] == "outputs" {
+            outputs(std.num.parse_u64(args[1])?)?
+            return 0
         }
         let ok = match command {
             "conformance" => conformance(false)?

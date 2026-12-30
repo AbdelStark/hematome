@@ -84,6 +84,8 @@ node tools/wasm-imports.mjs hematome.wasm
 node --test web/probe.test.mjs
 ```
 
+With the same variables and the converted corpus, `node parity/wasm/run.mjs` compares the machine as WebAssembly with native code. [parity/README.md](parity/README.md#webassembly) explains it.
+
 CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that does not match `tools/downloads.sha256`.
 
 ## Core rules
