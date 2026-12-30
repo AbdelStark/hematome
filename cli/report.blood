@@ -5,6 +5,8 @@ namespace hematome.cli
 priv fn report(module: [u8], manifest: hematome.cap.Manifest, fuel: u64, o: hematome.sandbox.Outcome, denied: u64) -> str {
     let ending = match o.ending {
         .Returned { values } => "{\"kind\":\"returned\",\"values\":[${std.text.join([value_json(v) for v in values], ",")}]}"
+        // Only a replay ends like this.
+        .Diverged { .. } => assert false
         .Trapped { code, site } => {
             let place = "{\"func\":${site.func},\"op\":${site.op},\"byte_offset\":${site.byte_offset}}"
             "{\"kind\":\"trapped\",\"code\":${code.code()},\"name\":\"${variant("$code")}\",\"site\":$place}"

@@ -1,0 +1,119 @@
+namespace hematome.sandbox
+
+/// Why a transcript cannot be replayed. Nothing ran.
+@derive(Copy, Eq, Show)
+pub enum ReplayError {
+    Transcript { error: hematome.trace.TranscriptError }
+    /// The transcript is of another module.
+    ModuleMismatch
+    /// The run used another table of fuel costs.
+    CostTable { version: u16 }
+    Load { error: LoadError }
+    Invoke { error: InvokeError }
+}
+
+/// Runs a module again, with the replies in a transcript for those of the host. It needs no service, so
+/// it cannot reach the host. The outcome is that of the recorded run, or `Diverged` at the first
+/// difference.
+///
+/// The verdicts are those in the transcript. With `check_policy` they are also compared with what the
+/// policy for the network and for files says today.
+///
+/// The transcript has its own manifest and limits, so whoever wrote it decides how much memory and time
+/// the replay takes.
+pub fn replay(module: [u8], transcript: [u8], check_policy: bool) -> Outcome fails { ReplayError } {
+    let t = hematome.trace.Transcript.decode(transcript) catch { e => fail ReplayError.Transcript { error: e } }
+    if std.crypto.sha256(module) != t.module_sha256 { fail ReplayError.ModuleMismatch }
+    if t.cost_table.to_u32() != hematome.vm.COST_TABLE_VERSION { fail ReplayError.CostTable { version: t.cost_table } }
+    let p = load(module, Config { limits: t.limits, manifest: t.manifest.clone() }) catch { e => fail ReplayError.Load { error: e } }
+    let func = entry_index(p, t.entry, t.args) catch { e => fail ReplayError.Invoke { error: e } }
+
+    let now = unsealed(p, t.entry, t.args, t.limits)
+    let state: std.sync.Mutex<Replay> = std.sync.Mutex.new(Replay { next: 0, used: 0, difference: .None })
+    let (outcome, _) = provide { HostBus.Replayed(p.functions.view_of(), t, record_room(now), check_policy, state) } { run_program(p, func, t.args, t.limits) }
+    let Replay { next, difference, .. } = std.sync.Mutex.into_inner(move state)
+    seal(mut now, outcome)
+    let field: Option<hematome.trace.Field> = if difference is .Some(_) {
+        difference
+    } else if next < t.records.len() {
+        .Some(.RecordCount)
+    } else {
+        t.footer_difference(now)
+    }
+    if field is .Some(field) { outcome.ending = .Diverged { record: next, field } }
+    move outcome
+}
+
+/// The next record, the bytes of those before it, and what was different.
+@derive(Copy)
+priv struct Replay { next: u64, used: u64, difference: Option<hematome.trace.Field> }
+
+/// Answers with the records of `t`, in order. At the first difference it ends the run.
+layer HostBus.Replayed(functions: view [HostFn], t: view hematome.trace.Transcript, room: u64, check_policy: bool, state: view std.sync.Mutex<Replay>): hematome.vm.HostBus {
+    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { functions[import].buffers(args) }
+    fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult {
+        let f = functions[import]
+        if f == .FuelRemaining { return .Value { bits: fuel, written: 0 } }
+        let used = f.buffers(args)
+        let now = state.with { s => s }
+        // The recorder ended the run here too.
+        if !hematome.trace.has_room(room, now.used, used.output.len) { return .Trap { code: .HostCallLimit } }
+        let answered = try recorded_answer(f, args, memory, fuel, t, now.next, check_policy)
+        let result = match answered {
+            .Ok(result) => result
+            .Err(Different { field }) => {
+                state.with { mut s => s.difference = .Some(field) }
+                return .Trap { code: .HostCallLimit }
+            }
+        }
+        let r: view hematome.trace.Record = t.records[now.next]
+        state.with { mut s =>
+            s.next += 1
+            s.used += r.size()
+        }
+        if !memory.write(used.output.addr, r.reply) { return .Trap { code: .MemoryOutOfBounds } }
+        result
+    }
+}
+
+@derive(Copy)
+priv struct Different { field: hematome.trace.Field }
+
+/// The answer in the record `at`, if that is the record of this call.
+priv fn recorded_answer(
+    f: HostFn, args: [u64], memory: hematome.vm.Memory, fuel: u64, t: hematome.trace.Transcript, at: u64, check_policy: bool
+) -> hematome.vm.HostResult fails { Different } {
+    if at >= t.records.len() { fail Different { field: .RecordCount } }
+    let r: view hematome.trace.Record = t.records[at]
+    let used = f.buffers(args)
+    // The machine has checked the ranges.
+    let first = memory.slice(used.inputs[0].addr, used.inputs[0].len) ?? []
+    let second = memory.slice(used.inputs[1].addr, used.inputs[1].len) ?? []
+    if r.request_difference(host_call(f, args, first, second, used.output.len, fuel)) is .Some(field) { fail Different { field } }
+    if check_policy && !same_verdict(f, t.manifest, args, first, second, r.reason) { fail Different { field: .Verdict } }
+    if r.reply.len() > used.output.len.to_u64() { fail Different { field: .Reply } }
+    if r.reason == .Allowed { return .Value { bits: r.result.to_u64(), written: r.reply.len().to_u32() } }
+    let refused = refusal(.Denied { reason: r.reason }, t.manifest.on_denied)
+    if r.result != bits_of(refused) { fail Different { field: .Result } }
+    refused
+}
+
+/// Whether the policy could give `recorded` for this request today. It decides alone about the reasons
+/// that `check_net` and `check_fs` have. The others come after it.
+priv fn same_verdict(f: HostFn, m: hematome.cap.Manifest, args: [u64], first: [u8], second: [u8], recorded: hematome.cap.Reason) -> bool {
+    if !possible(f, args) { return recorded == .Allowed }
+    let verdict = match f {
+        .NetSend => {
+            let request = hematome.cap.NetRequest.decode(first) ?? return recorded == .Allowed
+            let grants: u64 = if m.secret is .Some(s) { s.len() } else { 0 }
+            if request.auth is .Some(handle) && handle.to_u64() >= grants { return recorded == .Allowed }
+            hematome.cap.check_net(m, request)
+        }
+        .FsRead | .FsStat | .FsList => hematome.cap.check_fs(m, hematome.cap.FsRequest { path: first, write_end: .None })
+        .FsWrite => hematome.cap.check_fs(m, hematome.cap.FsRequest { path: first, write_end: .Some(args[2].saturating_add(second.len())) })
+        .ClockNow | .SecretOpen | .SecretSign | .FuelRemaining => return true
+    }
+    if verdict != .Allowed { return recorded == verdict }
+    let code = recorded.code()
+    !(code >= 100 && code < 200 || code >= 200 && code < 300 && recorded != .FsSymlink)
+}

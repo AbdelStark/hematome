@@ -24,12 +24,23 @@ pub struct Program {
     priv module_sha256: [u8; 32]
 }
 
-/// The only `which` of `LoadError.Limit`: the module starts with more memory than `max_memory_pages`.
+/// The `which` of `LoadError.Limit`. The module starts with more memory than `max_memory_pages`.
 pub const LIMIT_MEMORY_PAGES: u16 = 1
+/// `max_value_slots` is above `MAX_VALUE_SLOTS`.
+pub const LIMIT_VALUE_SLOTS: u16 = 2
+/// `max_call_depth` is above `MAX_CALL_DEPTH`.
+pub const LIMIT_CALL_DEPTH: u16 = 3
+
+/// The machine allocates both stacks before the first instruction, and a manifest or a transcript can
+/// come from someone else. 128 MiB of slots.
+pub const MAX_VALUE_SLOTS: u32 = 16777216
+pub const MAX_CALL_DEPTH: u32 = 1048576
 
 /// Checks a module against a manifest without running any of it. A plugin can be checked with this when
 /// it is installed, and run later.
 pub fn load(bytes: [u8], config: Config) -> Program fails { LoadError } {
+    if config.limits.max_value_slots > MAX_VALUE_SLOTS { fail LoadError.Limit { which: LIMIT_VALUE_SLOTS } }
+    if config.limits.max_call_depth > MAX_CALL_DEPTH { fail LoadError.Limit { which: LIMIT_CALL_DEPTH } }
     let code = try { hematome.wasm.validate(hematome.wasm.decode(bytes)?)? } catch {
         hematome.wasm.DecodeError { at, code } => fail LoadError.Decode { at, code: code.code() }
         hematome.wasm.ValidationError { func, at, code } => fail LoadError.Invalid { func, at, code: code.code() }
@@ -56,6 +67,9 @@ pub enum Ending {
     Returned { values: Vec<hematome.vm.Value> }
     /// `site` is the instruction that did not complete.
     Trapped { code: hematome.vm.Trap, site: hematome.vm.Site }
+    /// Only from `replay`: the first difference from the transcript. `record` is the number of the host
+    /// call, or the number of records if the difference is in the footer.
+    Diverged { record: u64, field: hematome.trace.Field }
 }
 
 /// How a run ended, whatever the guest did.
@@ -76,9 +90,9 @@ pub struct Outcome {
 /// fuel is what `Fuel` grants, and at most the limit of the config.
 pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outcome
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
-    let func = p.entry(entry, args)?
+    let func = entry_index(p, entry, args)?
     let limits = p.granted()
-    provide { hematome.trace.Recorder.Off } { p.run(func, args, limits).0 }
+    provide { hematome.trace.Recorder.Off } { p.run_guest(func, args, limits).0 }
 }
 
 /// Like `invoke`, and also returns the transcript, which has the replies of the host in clear text. A
@@ -94,32 +108,46 @@ needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secr
 /// memory is data of the guest, which nothing has inspected.
 pub fn Program.invoke_machine(p: Program, entry: str, args: [hematome.vm.Value]) -> (Outcome, hematome.vm.Machine, hematome.trace.Transcript)
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
-    let func = p.entry(entry, args)?
+    let func = entry_index(p, entry, args)?
     let limits = p.granted()
-    // No ending is longer than that of a trap, so this is the size of the file without its records.
-    let t = hematome.trace.Transcript {
+    let t = unsealed(p, entry, args, limits)
+    let left = record_room(t)
+    let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
+    let (outcome, m) = provide { hematome.trace.Recorder.Memory(left, records) } { p.run_guest(func, args, limits) }
+    t.records = std.sync.Mutex.into_inner(move records)
+    seal(mut t, outcome)
+    (move outcome, move m, move t)
+}
+
+/// A transcript without records, with the longest ending that there is.
+priv fn unsealed(p: Program, entry: str, args: [hematome.vm.Value], limits: hematome.vm.Limits) -> hematome.trace.Transcript {
+    hematome.trace.Transcript {
         cost_table: hematome.vm.COST_TABLE_VERSION.to_u16(), module_sha256: p.module_sha256, manifest: p.manifest.clone(), limits,
         entry: entry.clone(), args: args.to_vec(), records: [],
         ending: .Trapped { code: .HostCallLimit, site: hematome.vm.Site { func: 0, op: 0, byte_offset: 0 } },
         steps: 0, fuel_left: 0, memory_pages: 0, memory_sha256: [0; 32],
     }
-    let left = limits.max_transcript_bytes.saturating_sub(t.encode().len())
-    let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
-    let (outcome, m) = provide { hematome.trace.Recorder.Memory(left, records) } { p.run(func, args, limits) }
-    t.records = std.sync.Mutex.into_inner(move records)
-    t.ending = match outcome.ending {
-        .Returned { values } => .Returned { values: values.clone() }
-        .Trapped { code, site } => .Trapped { code, site }
+}
+
+/// The bytes for records in the file of an unsealed transcript.
+priv fn record_room(t: hematome.trace.Transcript) -> u64 { t.limits.max_transcript_bytes.saturating_sub(t.encode().len()) }
+
+/// Writes how the run ended.
+priv fn seal(mut t: hematome.trace.Transcript, o: Outcome) {
+    match o.ending {
+        .Returned { values } => { t.ending = .Returned { values: values.clone() } }
+        .Trapped { code, site } => { t.ending = .Trapped { code, site } }
+        // Only a replay ends like this, and it is not recorded.
+        .Diverged { .. } => {}
     }
-    t.steps = outcome.steps
-    t.fuel_left = outcome.fuel_left
-    t.memory_pages = outcome.memory_pages
-    t.memory_sha256 = outcome.memory_sha256
-    (move outcome, move m, move t)
+    t.steps = o.steps
+    t.fuel_left = o.fuel_left
+    t.memory_pages = o.memory_pages
+    t.memory_sha256 = o.memory_sha256
 }
 
 /// The function index of an export that takes `args`.
-priv fn Program.entry(p: Program, entry: str, args: [hematome.vm.Value]) -> u32 fails { InvokeError } {
+priv fn entry_index(p: Program, entry: str, args: [hematome.vm.Value]) -> u32 fails { InvokeError } {
     let module = p.code.module()
     let exported = module.exports.find_index({ e => e.kind == .Func && e.name == entry }) ?? fail InvokeError.UnknownEntry
     let func = module.exports[exported].index
@@ -135,15 +163,20 @@ priv fn Program.granted(p: Program) -> hematome.vm.Limits needs { hematome.cap.F
     limits
 }
 
-priv fn Program.run(p: Program, func: u32, args: [hematome.vm.Value], limits: hematome.vm.Limits) -> (Outcome, hematome.vm.Machine)
+/// Runs with the services of the caller as the host.
+priv fn Program.run_guest(p: Program, func: u32, args: [hematome.vm.Value], limits: hematome.vm.Limits) -> (Outcome, hematome.vm.Machine)
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel, hematome.trace.Recorder } {
+    let (outcome, m) = provide { HostBus.Guest(p.functions.view_of(), p.manifest.on_denied) } { run_program(p, func, args, limits) }
+    hematome.cap.Fuel.settle(hematome.cap.FuelReport { limit: limits.fuel, left: outcome.fuel_left, steps: outcome.steps })
+    (move outcome, move m)
+}
+
+priv fn run_program(p: Program, func: u32, args: [hematome.vm.Value], limits: hematome.vm.Limits) -> (Outcome, hematome.vm.Machine)
+needs { hematome.vm.HostBus } {
     // `load` has checked the memory.
     let m = hematome.vm.Machine.new(p.code, limits, []) catch { hematome.vm.MemoryTooLarge { .. } => assert false }
-    let stop = provide { HostBus.Guest(p.functions.view_of(), p.manifest.on_denied) } {
-        let start = m.initialize(p.code)
-        if start == .Finished { m.invoke(p.code, func, [a.slot() for a in args]) } else { start }
-    }
-    hematome.cap.Fuel.settle(hematome.cap.FuelReport { limit: limits.fuel, left: m.fuel(), steps: m.steps() })
+    let start = m.initialize(p.code)
+    let stop = if start == .Finished { m.invoke(p.code, func, [a.slot() for a in args]) } else { start }
     let results = p.code.module().types[p.code.signatures()[func]].results.view_of()
     let ending: Ending = match stop {
         .Finished => {

@@ -32,18 +32,29 @@ pub layer Recorder.Off: Recorder {
 /// Bytes of a record without its reply.
 priv const RECORD_BYTES: u64 = 60
 
-/// Adds each call to `records`, which take up to `limit` bytes in a transcript. A request that the
-/// scanner blocked has a secret in it, so it is never hashed.
+/// Adds each call to `records`, which take up to `limit` bytes in a transcript.
 pub layer Recorder.Memory(limit: u64, records: view std.sync.Mutex<Vec<Record>>): Recorder {
     let used: std.cell.Cell<u64> = std.cell.Cell.new(0)
-    fn reserve(max_reply: u32) -> bool { used.get() + RECORD_BYTES + max_reply.to_u64() <= limit }
+    fn reserve(max_reply: u32) -> bool { has_room(limit, used.get(), max_reply) }
     fn record(call: HostCall, reason: hematome.cap.Reason, result: i64, reply: [u8]) {
-        used.set(used.get() + RECORD_BYTES + reply.len())
-        let request_sha256 = if reason == .LeakOutbound { [0u8; 32] } else { digest(call) }
-        let request_len = std.num.min(call.first.len() + call.second.len(), 0xFFFFFFFF).to_u32()
-        records.with { mut all =>
-            all.push(Record { import: call.import, reason, fuel_before: call.fuel_before, request_len, request_sha256, result, reply: reply.to_vec() })
-        }
+        let r = Record.new(call, reason, result, reply)
+        used.set(used.get() + r.size())
+        records.with { mut all => all.push(move r) }
+    }
+}
+
+/// Whether a transcript with `used` of `limit` bytes for records takes another one.
+pub fn has_room(limit: u64, used: u64, max_reply: u32) -> bool { used + RECORD_BYTES + max_reply.to_u64() <= limit }
+
+/// Bytes in a transcript.
+pub fn Record.size(r: Record) -> u64 { RECORD_BYTES + r.reply.len() }
+
+/// A request that the scanner blocked has a secret in it, so it is never hashed.
+pub fn Record.new(call: HostCall, reason: hematome.cap.Reason, result: i64, reply: [u8]) -> Record {
+    Record {
+        import: call.import, reason, fuel_before: call.fuel_before,
+        request_len: std.num.min(call.first.len() + call.second.len(), 0xFFFFFFFF).to_u32(),
+        request_sha256: if reason == .LeakOutbound { [0u8; 32] } else { digest(call) }, result, reply: reply.to_vec(),
     }
 }
 

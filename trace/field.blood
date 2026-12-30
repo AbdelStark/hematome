@@ -1,0 +1,43 @@
+namespace hematome.trace
+
+/// What is different between a transcript and its replay.
+@derive(Copy, Eq, Show)
+pub enum Field {
+    Import
+    FuelBefore
+    RequestLength
+    RequestDigest
+    /// The result does not follow from the reason.
+    Result
+    /// The reply is longer than the buffer of the guest.
+    Reply
+    /// The policy gives another verdict today.
+    Verdict
+    /// The guest made more calls or fewer.
+    RecordCount
+    Ending
+    Steps
+    FuelLeft
+    MemoryPages
+    MemoryDigest
+}
+
+/// The first difference between a record and the call that the guest makes now.
+pub fn Record.request_difference(r: Record, call: HostCall) -> Option<Field> {
+    let now = Record.new(call, r.reason, 0, [])
+    if now.import != r.import { return .Some(.Import) }
+    if now.fuel_before != r.fuel_before { return .Some(.FuelBefore) }
+    if now.request_len != r.request_len { return .Some(.RequestLength) }
+    if now.request_sha256 != r.request_sha256 { return .Some(.RequestDigest) }
+    .None
+}
+
+/// The first difference between the footers.
+pub fn Transcript.footer_difference(t: Transcript, now: Transcript) -> Option<Field> {
+    if now.ending != t.ending { return .Some(.Ending) }
+    if now.steps != t.steps { return .Some(.Steps) }
+    if now.fuel_left != t.fuel_left { return .Some(.FuelLeft) }
+    if now.memory_pages != t.memory_pages { return .Some(.MemoryPages) }
+    if now.memory_sha256 != t.memory_sha256 { return .Some(.MemoryDigest) }
+    .None
+}

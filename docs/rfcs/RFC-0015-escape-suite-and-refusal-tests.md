@@ -37,7 +37,7 @@ Each case is a directory in `escapes/cases/<id>/` with:
 | `manifest.json` | Grants |
 | `case.json` | Entry, arguments, fixtures, canaries, and the expected ending: trap code, reason, function, op, steps and fuel left. [`escapes/README.md`](../../escapes/README.md#escape-cases) describes the format |
 
-The runner executes each case on native and Wasm targets and compares the ending exactly. It then runs the case a second time and requires an equal outcome, audit log, list of requests, guest memory and transcript.
+The runner executes each case on native and Wasm targets and compares the ending exactly. It then runs the case a second time and requires an equal outcome, audit log, list of requests, guest memory and transcript. It also replays the transcript, with the check of the policy, and requires the same outcome.
 
 Some attacks end at link time, for example an ungranted import. The expected ending is then the link error. The PRD's "100% trap" is read as: every case ends in its expected rejection or trap, and none returns normally.
 

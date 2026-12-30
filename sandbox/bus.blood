@@ -28,14 +28,21 @@ needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secr
             .Err(e) => (refusal(e, on_denied), .Allowed, [])
         }
         if recorded {
-            let fuel_before = fuel + hematome.vm.host_call_cost(first.len() + second.len(), used.output.len.to_u64())
-            let bits = if result is .Value { bits, .. } { bits.to_i64() } else { 0 }
-            hematome.trace.Recorder.record(hematome.trace.HostCall { import: f.row(), fuel_before, args, first, second }, reason, bits, reply)
+            hematome.trace.Recorder.record(host_call(f, args, first, second, used.output.len, fuel), reason, bits_of(result), reply)
         }
         if !memory.write(used.output.addr, reply) { return .Trap { code: .MemoryOutOfBounds } }
         result
     }
 }
+
+/// The call for a record. `fuel` is what the machine has after its charge.
+priv fn host_call(f: HostFn, args: [u64], first: [u8], second: [u8], max: u32, fuel: u64) -> hematome.trace.HostCall from { args, first, second } {
+    let fuel_before = fuel + hematome.vm.host_call_cost(first.len() + second.len(), max.to_u64())
+    hematome.trace.HostCall { import: f.row(), fuel_before, args, first, second }
+}
+
+/// The result in a record.
+priv fn bits_of(r: hematome.vm.HostResult) -> i64 { if r is .Value { bits, .. } { bits.to_i64() } else { 0 } }
 
 /// The result of a call, and the bytes for its buffer.
 priv struct Answer { bits: u64, reply: Vec<u8> }
@@ -49,10 +56,19 @@ priv fn sized(move reply: Vec<u8>) -> Answer { Answer { bits: reply.len(), reply
 /// An offset is an i64, so a negative one is above this.
 priv const MAX_OFFSET: u64 = 0x7FFFFFFFFFFFFFFF
 
+/// Whether a request can have these arguments.
+priv fn possible(f: HostFn, args: [u64]) -> bool {
+    match f {
+        .FsRead => args[2] <= MAX_OFFSET
+        .FsWrite => args[2] <= MAX_OFFSET && args[5] <= 3
+        _ => true
+    }
+}
+
 /// Calls the service of `f`. Arguments that no request can have are `Invalid` before anything is copied.
 priv fn answer(f: HostFn, call: u64, args: [u64], first: [u8], second: [u8], max: u32, fuel: u64) -> Answer
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret } fails { hematome.cap.CapError } {
-    if (f == .FsRead || f == .FsWrite) && args[2] > MAX_OFFSET || f == .FsWrite && args[5] > 3 { fail hematome.cap.CapError.Invalid }
+    if !possible(f, args) { fail hematome.cap.CapError.Invalid }
     match f {
         .NetSend => sized(hematome.cap.Net.send(call, copied(first), max)?)
         .FsRead => sized(hematome.cap.Fs.read(call, copied(first), args[2], max)?)

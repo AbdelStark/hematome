@@ -70,6 +70,7 @@ A scanner match ignores this field and always raises trap 13. If a match returne
 | Validator | Type error | `LoadError.Invalid` with function and offset |
 | Validator | Floating-point type or opcode | `LoadError.Decode` with code `UnsupportedFloat` |
 | Linker | Unknown, mistyped or ungranted import | `LoadError.Link` with the import index |
+| Loader | `max_value_slots` or `max_call_depth` above its maximum, because the machine allocates both stacks first | `LoadError.Limit` |
 | Instantiation | Memory minimum above the run limit | `LoadError.Limit` |
 | Instantiation | Segment out of bounds | Trap 4 or 5 before any segment is copied |
 | Host layer | I/O error | Mapped to a guest error code; details go to the audit log only |

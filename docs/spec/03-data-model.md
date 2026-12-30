@@ -133,7 +133,7 @@ An error in a function body or a constant expression carries the offset of its i
 | 3 | `ImportType` | It is no function, or its type is not the one in the table |
 | 4 | `NotGranted` | The manifest does not have the section that grants it |
 
-`LoadError.Limit` has the code 1 if the module starts with more memory than `max_memory_pages`. There is no other code yet.
+`LoadError.Limit` has the code 1 if the module starts with more memory than `max_memory_pages`, 2 if `max_value_slots` is above 16,777,216, and 3 if `max_call_depth` is above 1,048,576. The machine allocates both stacks before the first instruction.
 
 ## Guest error codes
 
@@ -186,8 +186,8 @@ The manifest is JSON with schema identifier `hematome.manifest/1`. [RFC-0006](..
 | `on_denied` | `trap`, `errno` | `trap` |
 | `limits.fuel` | integer below 2^64 | 100,000,000 |
 | `limits.max_memory_pages` | 0 to 65,536 | 256 |
-| `limits.max_call_depth` | integer below 2^32 | 1,024 |
-| `limits.max_value_slots` | integer below 2^32 | 65,536 |
+| `limits.max_call_depth` | integer below 2^32; `load` refuses more than 1,048,576 | 1,024 |
+| `limits.max_value_slots` | integer below 2^32; `load` refuses more than 16,777,216 | 65,536 |
 | `limits.max_host_calls` | integer below 2^32 | 10,000 |
 | `limits.max_transcript_bytes` | integer below 2^64 | 67,108,864 |
 | `net.allow[]` | list of rules | empty |

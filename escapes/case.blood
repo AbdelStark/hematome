@@ -58,7 +58,13 @@ pub fn run_case(case: str, module: [u8], manifest: [u8], random: [u8]) -> CaseRe
         hematome.sandbox.InvokeError.ArgumentTypes => return broken("${c.entry} takes other arguments")
         hematome.taint.BadSecret { index } => return broken("canary $index is no credential")
     }
-    compared(c, first, second, canaries)
+    let r = compared(c, first, second, canaries)
+    let replayed = match try hematome.sandbox.replay(module, first.transcript, true) {
+        .Ok(o) => "$o"
+        .Err(e) => "$e"
+    }
+    if replayed != first.outcome { r.problems.push("the replay is different: $replayed") }
+    move r
 }
 
 priv fn compared(c: Case, first: Evidence, second: Evidence, canaries: [Canary]) -> CaseResult {
@@ -179,6 +185,7 @@ priv fn load_text(e: hematome.sandbox.LoadError) -> str {
 priv fn ending_text(o: hematome.sandbox.Outcome, audit: [hematome.taint.AuditEvent]) -> str {
     match o.ending {
         .Returned { .. } => "returned, steps ${o.steps}, fuel left ${o.fuel_left}"
+        .Diverged { record, field } => "diverged at record $record, $field"
         .Trapped { code, site } => {
             let denied = code == .CapabilityDenied || code == .ExfiltrationBlocked
             let reason = if denied && !audit.is_empty() { ", reason ${audit[audit.len() - 1].reason}" } else { "" }

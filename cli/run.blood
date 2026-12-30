@@ -36,6 +36,8 @@ priv fn run(o: RunOptions) -> u8 needs {
             if !o.json { for v in values { print(line_of(v))? } }
             0
         }
+        // Only a replay ends like this.
+        .Diverged { .. } => assert false
         .Trapped { code, site } => {
             std.sys.Stdio.eprintln("trap ${code.code()} ${variant("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}")
             if code != .CapabilityDenied && code != .ExfiltrationBlocked { return 4 }
@@ -82,7 +84,11 @@ priv fn refusal(e: hematome.sandbox.LoadError) -> str {
         } else {
             "the import $import of the module is no function that a guest can use, code $code"
         }
-        .Limit { .. } => "the module starts with more memory than the limit"
+        .Limit { which } => match which {
+            hematome.sandbox.LIMIT_VALUE_SLOTS => "limits.max_value_slots is above ${hematome.sandbox.MAX_VALUE_SLOTS}"
+            hematome.sandbox.LIMIT_CALL_DEPTH => "limits.max_call_depth is above ${hematome.sandbox.MAX_CALL_DEPTH}"
+            _ => "the module starts with more memory than the limit"
+        }
     }
 }
 
