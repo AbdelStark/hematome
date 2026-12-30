@@ -60,7 +60,7 @@ The `replay` gate records every escape case, the example and 20 runs with planne
 | `replay`: record on each target, replay on the other | yes | yes |
 | `wasm-build`: empty import section, size limit | yes | yes |
 | `spec-lock`: no mixed spec and implementation changes | yes | n/a |
-| `site`: build, link check, scenario tests | yes | yes |
+| `site`: build, link check, scenario links and accessibility in Chrome and Firefox | yes | yes |
 | `bench`: schema check; speed changes warn only | schema only | schema only |
 
 ## Test hygiene

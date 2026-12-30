@@ -89,6 +89,7 @@ node tools/wasm-imports.mjs hematome.wasm
 node tools/wasm-size.mjs hematome.wasm
 node web/test.mjs
 node --test 'site/*.test.mjs'
+BROWSER=chrome node --test site/browser/browser.test.mjs      # see site/README.md
 node --test site/docs/examples.test.mjs                      # needs wat2wasm of WABT 1.0.42
 ```
 

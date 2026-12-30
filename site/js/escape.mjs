@@ -66,7 +66,8 @@ function show(index) {
     .map(([name, r]) => svg('circle', { class: `disc ${name}`, r: r.toFixed(1), cx: ((wall - r) * .3).toFixed(1), cy: ((wall - r) * .3).toFixed(1) })))
   $('gauges').replaceChildren(...used.map(([name, label, value, limit]) => {
     const row = document.createElement('div')
-    row.append(text('i', '', name), text('dt', label), text('dd', `${number(value)} of ${number(limit)}`))
+    row.className = name
+    row.append(text('dt', label), text('dd', `${number(value)} of ${number(limit)}`))
     return row
   }))
   const place = places.get(`${now.func}:${now.op}`) ?? 0
