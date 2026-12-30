@@ -1,0 +1,44 @@
+namespace hematome.vm
+
+/// Why a guest was stopped. `docs/spec/03-data-model.md#trap-codes` describes each code.
+@derive(Copy, Eq, Show)
+pub enum Trap {
+    Unreachable
+    IntegerDivideByZero
+    IntegerOverflow
+    MemoryOutOfBounds
+    TableOutOfBounds
+    UninitializedElement
+    IndirectCallTypeMismatch
+    OutOfFuel
+    CallDepthExceeded
+    ValueStackExceeded
+    MemoryLimitExceeded
+    CapabilityDenied
+    ExfiltrationBlocked
+    HostCallLimit
+}
+
+/// Stable number for reports, transcripts and step traces.
+pub fn Trap.code(t: Trap) -> u16 {
+    match t {
+        .Unreachable => 1
+        .IntegerDivideByZero => 2
+        .IntegerOverflow => 3
+        .MemoryOutOfBounds => 4
+        .TableOutOfBounds => 5
+        .UninitializedElement => 6
+        .IndirectCallTypeMismatch => 7
+        .OutOfFuel => 8
+        .CallDepthExceeded => 9
+        .ValueStackExceeded => 10
+        .MemoryLimitExceeded => 11
+        .CapabilityDenied => 12
+        .ExfiltrationBlocked => 13
+        .HostCallLimit => 14
+    }
+}
+
+/// How a run ended. A trap leaves the machine as it was before the instruction that trapped.
+@derive(Copy, Eq, Show)
+pub enum Stop { Finished, Trapped { code: Trap } }

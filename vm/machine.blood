@@ -1,0 +1,172 @@
+/// The interpreter. See RFC-0003, and RFC-0004 for the cost of each step.
+namespace hematome.vm
+
+/// Limits of one run. `docs/spec/03-data-model.md#run-limits` owns the defaults.
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub fuel: u64
+    pub max_memory_pages: u32 = 256
+    pub max_call_depth: u32 = 1024
+    pub max_value_slots: u32 = 65536
+    pub max_host_calls: u32 = 10000
+    pub max_transcript_bytes: u64 = 67108864
+}
+
+/// An activation. `func` and `return_op` say where the caller continues, and `base` is the slot of
+/// the first local of this activation.
+@derive(Copy, Eq, Show)
+pub struct Frame {
+    pub func: u32
+    pub return_op: u32
+    pub base: u32
+}
+
+/// The state of one instance. Locals and operands share `slots`, which never grows, so the loop
+/// does not allocate. `func` is an index into the functions that the module defines, and `op` an
+/// index into the ops of the whole module.
+pub struct Machine {
+    priv globals: Vec<u64>
+    priv slots: Vec<u64>
+    priv top: u64
+    priv frames: Vec<Frame>
+    priv func: u32
+    priv op: u64
+    priv fuel: u64
+    priv steps: u64
+    priv limits: Limits
+}
+
+/// A machine with `limits.fuel` and the given globals. An `i32` is zero-extended.
+pub fn Machine.new(limits: Limits, move globals: Vec<u64>) -> Machine {
+    Machine {
+        globals: move globals, slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
+        frames: Vec.with_capacity(limits.max_call_depth.to_u64()), func: 0, op: 0, fuel: limits.fuel, steps: 0, limits
+    }
+}
+
+pub fn Machine.fuel(m: Machine) -> u64 { m.fuel }
+/// Completed steps. The instruction that ended a run is not one of them.
+pub fn Machine.steps(m: Machine) -> u64 { m.steps }
+pub fn Machine.globals(m: Machine) -> [u64] { m.globals }
+/// Slots in use: the result after a return, and locals and operands of all frames after a trap.
+pub fn Machine.stack(m: Machine) -> [u64] { m.slots[0..m.top] }
+
+/// Calls a function that the module defines, with arguments of the right types. An `i32` argument
+/// is zero-extended.
+pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]) -> Stop {
+    m.frames.clear()
+    // Arguments that exceed the limit still fit, so that `enter` can report the trap.
+    while m.slots.len() < args.len() { m.slots.push(0) }
+    for i in 0..args.len() { m.slots[i] = args[i] }
+    m.top = args.len()
+    m.func = func
+    m.op = code.funcs()[func].entry.to_u64()
+    // The loop borrows the slots once instead of looking them up in the machine at each step.
+    let slots = std.mem.take(mut m.slots)
+    let r = try {
+        m.enter(mut slots, code.funcs()[func])?
+        execute(mut m, mut slots, code.ops(), code.funcs())?
+    }
+    m.slots = move slots
+    match r {
+        .Ok(_) => .Finished
+        .Err(t) => .Trapped { code: t }
+    }
+}
+
+/// Starts the function `f`, whose arguments are on the stack. An entry from outside pays only for
+/// the locals.
+priv fn Machine.enter(mut m: Machine, mut slots: [u64], f: hematome.wasm.Func) fails { Trap } {
+    let locals = f.locals.to_u64()
+    let cost = (locals + 7) / 8
+    if m.fuel < cost { fail Trap.OutOfFuel }
+    m.fuel -= cost
+    if m.top + locals + f.height.to_u64() > m.limits.max_value_slots.to_u64() { fail Trap.ValueStackExceeded }
+    for i in m.top..m.top + locals { slots[i] = 0 }
+    m.frames.push(Frame { func: m.func, return_op: 0, base: (m.top - f.params.to_u64()).to_u32() })
+    m.top += locals
+}
+
+/// Runs until the first activation returns. Each step pays before it executes, and a trap changes
+/// nothing else: operands stay on the stack, and `op` stays at the instruction.
+///
+/// The registers live in locals and go back to the machine at the end. Validation guarantees that
+/// operands and targets exist, so the bounds checks of the compiler never fire.
+@overflow(wrap)
+priv fn execute(mut m: Machine, mut slots: [u64], ops: [hematome.wasm.Op], funcs: [hematome.wasm.Func]) fails { Trap } {
+    let pc = m.op
+    let sp = m.top
+    let base = m.frames[m.frames.len() - 1].base.to_u64()
+    let fuel = m.fuel
+    let before = fuel
+    // The instruction that ends the run is paid for and is not a completed step.
+    let ending: u64 = 1
+    defer {
+        m.op = pc
+        m.top = sp
+        m.fuel = fuel
+        m.steps += before - fuel - ending
+    }
+    loop {
+        if fuel == 0 {
+            ending = 0
+            fail Trap.OutOfFuel
+        }
+        fuel -= 1
+        let i = ops[pc]
+        match i.code {
+            0x01 => {}
+            0x0F => {
+                let results = funcs[m.func].results.to_u64()
+                if results != 0 { slots[base] = slots[sp - 1] }
+                sp = base + results
+                return
+            }
+            0x1A => sp -= 1
+            0x1B => {
+                sp -= 2
+                if slots[sp + 1] == 0 { slots[sp - 1] = slots[sp] }
+            }
+            0x20 => {
+                slots[sp] = slots[base + i.arg.to_u64()]
+                sp += 1
+            }
+            0x21 => {
+                sp -= 1
+                slots[base + i.arg.to_u64()] = slots[sp]
+            }
+            0x22 => slots[base + i.arg.to_u64()] = slots[sp - 1]
+            0x23 => {
+                slots[sp] = m.globals[i.arg.to_u64()]
+                sp += 1
+            }
+            0x24 => {
+                sp -= 1
+                m.globals[i.arg.to_u64()] = slots[sp]
+            }
+            0x41 | 0x42 => {
+                slots[sp] = i.imm
+                sp += 1
+            }
+            0x45 | 0x50 | 0x67 | 0x68 | 0x69 | 0x79 | 0x7A | 0x7B | 0xA7 | 0xAC | 0xAD => {
+                slots[sp - 1] = unary(i.code, slots[sp - 1])
+            }
+            _ if i.code >= 0x46 && i.code <= 0x8A => {
+                let a = slots[sp - 2]
+                let b = slots[sp - 1]
+                slots[sp - 2] = match i.code {
+                    0x6D | 0x6E | 0x6F | 0x70 => divide32(i.code, a.to_u32(), b.to_u32())?.to_u64()
+                    0x7F | 0x80 | 0x81 | 0x82 => divide64(i.code, a, b)?
+                    _ if i.code <= 0x4F => bit(compare32(i.code, a.to_u32(), b.to_u32()))
+                    _ if i.code <= 0x5A => bit(compare64(i.code, a, b))
+                    _ if i.code <= 0x78 => arith32(i.code, a.to_u32(), b.to_u32()).to_u64()
+                    _ => arith64(i.code, a, b)
+                }
+                sp -= 1
+            }
+            // Control flow, memory and calls follow in #25 to #29.
+            _ => assert false
+        }
+        pc += 1
+    }
+}

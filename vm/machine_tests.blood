@@ -1,0 +1,258 @@
+namespace hematome.vm
+
+priv fn leb(mut out: Vec<u8>, move n: u64) {
+    while n >= 128 {
+        out.push((n & 127).to_u8() | 128)
+        n = n >> 7
+    }
+    out.push(n.to_u8())
+}
+
+/// The shortest signed encoding of the bits of an `i32` or `i64` constant.
+priv fn signed_leb(mut out: Vec<u8>, move n: i64) {
+    while n < -64 || n > 63 {
+        out.push((n & 127).to_u8() | 128)
+        n = n >> 7
+    }
+    out.push((n & 127).to_u8())
+}
+
+priv fn section(mut out: Vec<u8>, id: u8, contents: [u8]) {
+    out.push(id)
+    leb(mut out, contents.len())
+    out.push_bytes(contents)
+}
+
+/// A function for `module`: parameter types, result types, local groups with their count, and code
+/// without the final `end`.
+@derive(Copy)
+priv struct Source {
+    params: [u8]
+    results: [u8]
+    locals: [u8]
+    code: [u8]
+}
+
+/// Compiles functions next to a mutable `i32` global 0 and a mutable `i64` global 1.
+priv fn module(functions: [Source]) -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    let types: Vec<u8> = [functions.len().to_u8()]
+    let funcs: Vec<u8> = [functions.len().to_u8()]
+    let bodies: Vec<u8> = [functions.len().to_u8()]
+    for i in 0..functions.len() {
+        let f = functions[i]
+        types.push_bytes([0x60, f.params.len().to_u8()])
+        types.push_bytes(f.params)
+        types.push(f.results.len().to_u8())
+        types.push_bytes(f.results)
+        funcs.push(i.to_u8())
+        leb(mut bodies, f.locals.len() + f.code.len() + 1)
+        bodies.push_bytes(f.locals)
+        bodies.push_bytes(f.code)
+        bodies.push(0x0B)
+    }
+    let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    section(mut m, 1, types)
+    section(mut m, 3, funcs)
+    section(mut m, 6, [2, 0x7F, 1, 0x41, 0, 0x0B, 0x7E, 1, 0x42, 0, 0x0B])
+    section(mut m, 10, bodies)
+    hematome.wasm.validate(hematome.wasm.decode(m)?)?
+}
+
+priv const I32: u8 = 0x7F
+priv const I64: u8 = 0x7E
+
+/// A function that applies the instruction `op` to its parameters.
+priv fn operator(op: u8) -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    let wide = (op >= 0x50 && op <= 0x5A) || (op >= 0x79 && op <= 0x8A) || op == 0xA7
+    let one = op == 0x45 || op == 0x50 || (op >= 0x67 && op <= 0x69) || (op >= 0x79 && op <= 0x7B) || op >= 0xA7
+    let result = if (op >= 0x79 && op <= 0x8A) || op == 0xAC || op == 0xAD { I64 } else { I32 }
+    let t = if wide { I64 } else { I32 }
+    let params: Vec<u8> = if one { [t] } else { [t, t] }
+    let code: Vec<u8> = if one { [0x20, 0, op] } else { [0x20, 0, 0x20, 1, op] }
+    module([Source { params, results: [result], locals: [0], code }])?
+}
+
+priv fn run(v: hematome.wasm.Validated, args: [u64]) -> Result<u64, Trap> {
+    let m = Machine.new(Limits { fuel: 1000, max_value_slots: 64, max_call_depth: 4 }, [0, 0])
+    match m.invoke(v, 0, args) {
+        .Finished => .Ok(m.stack()[0])
+        .Trapped { code } => .Err(code)
+    }
+}
+
+priv fn i32(v: i32) -> u64 { v.to_u32().to_u64() }
+priv fn i64(v: i64) -> u64 { v.to_u64() }
+
+test "division edge cases" {
+    let (min, max) = (std.i32.MIN, std.i32.MAX)
+    let cases: Vec<(u8, u64, u64, Result<u64, Trap>)> = [
+        (0x6D, i32(min), i32(-1), .Err(.IntegerOverflow)), (0x6D, i32(-7), i32(2), .Ok(i32(-3)))
+        (0x6D, i32(min), i32(1), .Ok(i32(min))), (0x6D, 1, 0, .Err(.IntegerDivideByZero))
+        (0x6E, i32(min), i32(-1), .Ok(0)), (0x6E, i32(-1), 2, .Ok(i32(max))), (0x6E, 1, 0, .Err(.IntegerDivideByZero))
+        (0x6F, i32(min), i32(-1), .Ok(0)), (0x6F, i32(-7), 2, .Ok(i32(-1))), (0x6F, 7, i32(-2), .Ok(1))
+        (0x6F, 1, 0, .Err(.IntegerDivideByZero)), (0x70, i32(min), i32(-1), .Ok(i32(min)))
+        (0x70, 1, 0, .Err(.IntegerDivideByZero))
+        (0x7F, i64(std.i64.MIN), i64(-1), .Err(.IntegerOverflow)), (0x7F, i64(-7), 2, .Ok(i64(-3)))
+        (0x7F, 1, 0, .Err(.IntegerDivideByZero)), (0x80, i64(std.i64.MIN), i64(-1), .Ok(0))
+        (0x80, i64(-1), 2, .Ok(i64(std.i64.MAX))), (0x80, 1, 0, .Err(.IntegerDivideByZero))
+        (0x81, i64(std.i64.MIN), i64(-1), .Ok(0)), (0x81, i64(-7), 2, .Ok(i64(-1)))
+        (0x81, 1, 0, .Err(.IntegerDivideByZero)), (0x82, i64(std.i64.MIN), i64(-1), .Ok(i64(std.i64.MIN)))
+        (0x82, 1, 0, .Err(.IntegerDivideByZero))
+    ]
+    for (op, a, b, want) in cases { assert run(operator(op)?, [a, b]) == want }
+}
+
+test "shift counts are taken modulo the width" {
+    let cases: Vec<(u8, u64, u64, u64)> = [
+        (0x74, 1, 31, 0x80000000), (0x74, 5, 32, 5), (0x74, 5, 64, 5), (0x74, 1, 255, 0x80000000)
+        (0x75, i32(-8), 1, i32(-4)), (0x75, i32(-8), 32, i32(-8)), (0x75, i32(-8), 255, i32(-1))
+        (0x76, i32(-1), 28, 15), (0x76, i32(-1), 32, i32(-1)), (0x76, i32(-1), 255, 1)
+        (0x77, 0x80000001, 1, 3), (0x77, 0x80000001, 32, 0x80000001), (0x77, 1, 255, 0x80000000)
+        (0x78, 3, 1, 0x80000001), (0x78, 3, 64, 3), (0x78, 1, 255, 2)
+        (0x86, 1, 63, 0x8000000000000000), (0x86, 5, 32, 5 << 32), (0x86, 5, 64, 5), (0x86, 1, 255, 0x8000000000000000)
+        (0x87, i64(-8), 1, i64(-4)), (0x87, i64(-8), 64, i64(-8)), (0x87, i64(-8), 255, i64(-1))
+        (0x88, i64(-1), 60, 15), (0x88, i64(-1), 64, i64(-1)), (0x88, i64(-1), 255, 1)
+        (0x89, 0x8000000000000001, 1, 3), (0x89, 7, 64, 7), (0x89, 1, 255, 0x8000000000000000)
+        (0x8A, 3, 1, 0x8000000000000001), (0x8A, 7, 64, 7), (0x8A, 1, 255, 2)
+    ]
+    for (op, a, b, want) in cases { assert run(operator(op)?, [a, b]) == .Ok(want) }
+}
+
+test "tests, bit counts and conversions" {
+    let cases: Vec<(u8, u64, u64)> = [
+        (0x45, 0, 1), (0x45, 5, 0), (0x50, 0, 1), (0x50, 1 << 32, 0)
+        (0x67, 0, 32), (0x67, 1, 31), (0x67, 0xFFFFFFFF, 0), (0x68, 0, 32), (0x68, 0x80000000, 31), (0x69, 0xF0F0, 8)
+        (0x79, 0, 64), (0x79, 1, 63), (0x7A, 0, 64), (0x7A, 1 << 63, 63), (0x7B, i64(-1), 64)
+        (0xA7, 0x123456789ABCDEF0, 0x9ABCDEF0), (0xAC, 0x80000000, 0xFFFFFFFF80000000), (0xAC, 0x7FFFFFFF, 0x7FFFFFFF)
+        (0xAD, 0x80000000, 0x80000000)
+    ]
+    for (op, a, want) in cases { assert run(operator(op)?, [a]) == .Ok(want) }
+}
+
+test "comparisons tell signed from unsigned" {
+    // For each of eq, ne, lt_s, lt_u, gt_s, gt_u, le_s, le_u, ge_s, ge_u: -1 with 1, and 1 with 1.
+    let mixed: Vec<u64> = [0, 1, 1, 0, 0, 1, 1, 0, 0, 1]
+    let equal: Vec<u64> = [1, 0, 0, 0, 0, 0, 1, 1, 1, 1]
+    for k in 0..10u64 {
+        for (first, minus) in [(0x46u8, i32(-1)), (0x51, i64(-1))] {
+            let v = operator(first + k.to_u8())?
+            assert run(v, [minus, 1]) == .Ok(mixed[k]) && run(v, [1, 1]) == .Ok(equal[k])
+        }
+    }
+}
+
+/// The bits of `v`, least significant first.
+priv fn bits(v: u64, width: u64) -> Vec<bool> { [(v >> i) & 1 == 1 for i in 0..width] }
+
+priv fn from_bits(b: Vec<bool>) -> u64 {
+    let v: u64 = 0
+    for i in 0..b.len() { if b[i] { v = v | 1u64 << i } }
+    v
+}
+
+/// The result of `op`, computed on single bits. Blood has no 128-bit integers, and bits cannot wrap.
+priv fn reference(op: u8, a: u64, b: u64, width: u64) -> u64 {
+    let (x, y) = (bits(a, width), bits(b, width))
+    let n = b % width
+    let out: Vec<bool> = Vec.filled(width, false)
+    match op {
+        0x6A => sum(mut out, y, 0, false, x)
+        0x6B => sum(mut out, [!v for v in y], 0, true, x)
+        0x6C => for i in 0..width { if y[i] { sum(mut out, x, i, false, out.clone()) } }
+        0x74 => for i in n..width { out[i] = x[i - n] }
+        0x75 => for i in 0..width { out[i] = if i + n < width { x[i + n] } else { x[width - 1] } }
+        0x76 => for i in 0..width - n { out[i] = x[i + n] }
+        0x77 => for i in 0..width { out[(i + n) % width] = x[i] }
+        _ => for i in 0..width { out[i] = x[(i + n) % width] }
+    }
+    from_bits(out)
+}
+
+/// Writes `start + (y << shift) + carry` to `out`, one bit at a time.
+priv fn sum(mut out: Vec<bool>, y: Vec<bool>, shift: u64, move carry: bool, start: Vec<bool>) {
+    for i in 0..out.len() {
+        let a = start[i]
+        let b = i >= shift && y[i - shift]
+        out[i] = (a != b) != carry
+        carry = (a && b) || (carry && (a || b))
+    }
+}
+
+test "arithmetic matches a reference on single bits" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for op in [0x6Au8, 0x6B, 0x6C, 0x74, 0x75, 0x76, 0x77, 0x78] {
+        let narrow = operator(op)?
+        let wide = operator(op + 0x12)?
+        for _ in 0..100u64 {
+            let (a, b) = (r.next(), r.next() >> (r.below(64)))
+            assert run(wide, [a, b]) == .Ok(reference(op, a, b, 64))
+            let (c, d) = (a & 0xFFFFFFFF, b & 0xFFFFFFFF)
+            assert run(narrow, [c, d]) == .Ok(reference(op, c, d, 32))
+        }
+    }
+}
+
+test "an i32 slot has a zero upper half" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let ops: Vec<u8> = [0x45, 0x50, 0x67, 0x68, 0x69, 0xA7]
+    for op in 0x46..=0x4Fu8 { ops.push(op) }
+    for op in 0x51..=0x5Au8 { ops.push(op) }
+    for op in 0x6A..=0x78u8 { ops.push(op) }
+    for op in ops {
+        let v = operator(op)?
+        for _ in 0..20u64 {
+            let (a, b) = (r.next(), r.next())
+            let wide = op == 0x50 || op == 0xA7 || (op >= 0x51 && op <= 0x5A)
+            let args = if wide { [a, b] } else { [a & 0xFFFFFFFF, b & 0xFFFFFFFF] }
+            if run(v, args[0..v.funcs()[0].params.to_u64()]) is .Ok(x) { assert x < 1 << 32 }
+        }
+    }
+}
+
+test "locals, globals, drop and select" {
+    let v = module([Source { params: [I32, I64], results: [I64], locals: [2, 1, I32, 1, I64], code: [
+        0x20, 0, 0x24, 0        // global 0 = parameter 0
+        0x20, 1, 0x22, 3, 0x24, 1  // local 3 = global 1 = parameter 1
+        0x41, 9, 0x21, 2, 0x20, 2, 0x1A  // local 2 = 9, and drop it
+        0x20, 3, 0x42, 7, 0x23, 0, 0x1B  // select(local 3, 7, global 0)
+    ] }])?
+    for (condition, want) in [(0u64, 7u64), (1, 0x123456789), (0x80000000, 0x123456789)] {
+        let m = Machine.new(Limits { fuel: 15, max_value_slots: 16 }, [0, 0])
+        assert m.invoke(v, 0, [condition, 0x123456789]) == .Finished
+        assert m.stack() == [want] && m.globals() == [condition, 0x123456789]
+        // One unit for the two locals and one for each op. The final return is paid for, but it is
+        // not a step.
+        assert m.fuel() == 0 && m.steps() == 13
+    }
+}
+
+test "fuel is charged before each instruction" {
+    let v = module([Source { params: [], results: [I32], locals: [0], code: [0x41, 1, 0x41, 0, 0x6D] }])?
+    for fuel in 0..5u64 {
+        let m = Machine.new(Limits { fuel, max_value_slots: 16 }, [0, 0])
+        let stop = m.invoke(v, 0, [])
+        // The division traps with its operands on the stack, after it is paid for.
+        let (code, steps, left, height): (Trap, u64, u64, u64) =
+            if fuel < 3 { (.OutOfFuel, fuel, 0, fuel) } else { (.IntegerDivideByZero, 2, fuel - 3, 2) }
+        assert stop == .Trapped { code }
+        assert m.steps() == steps && m.fuel() == left && m.stack().len() == height
+    }
+}
+
+test "locals and operands must fit before the function starts" {
+    // Two parameters, eight locals and three operands need 13 slots and one unit of fuel.
+    let v = module([Source { params: [I32, I32], results: [], locals: [1, 8, I64], code: [
+        0x41, 1, 0x41, 2, 0x41, 3, 0x1A, 0x1A, 0x1A
+    ] }])?
+    for slots in [0u32, 1, 2, 12, 13] {
+        let m = Machine.new(Limits { fuel: 8, max_value_slots: slots }, [0, 0])
+        let stop = m.invoke(v, 0, [5, 6])
+        if slots == 13 {
+            assert stop == .Finished && m.steps() == 6 && m.stack().is_empty()
+        } else {
+            assert stop == .Trapped { code: .ValueStackExceeded } && m.stack() == [5, 6] && m.fuel() == 7
+        }
+    }
+    let m = Machine.new(Limits { fuel: 0, max_value_slots: 0 }, [0, 0])
+    assert m.invoke(v, 0, [5, 6]) == .Trapped { code: .OutOfFuel } && m.stack() == [5, 6]
+}
