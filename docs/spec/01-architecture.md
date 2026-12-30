@@ -13,7 +13,7 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `trace/` | Transcript codec, recorder, replayer, fault layers | `cap`, `taint` | `[]` | no |
 | `sandbox/` | Embedding facade; binds guest imports to `cap` services | all above | `[]` | no |
 | `host/` | Live adapters: directory-backed `Fs`, HTTP transport, OS clock | `cap`, `taint`, `http`, `tls`, `sandbox` (test) | `[.Fs, .Net, .Clock, .Random, .Process, .Scheduler]` | `std.os.Libc` only |
-| `cli/` | `hematome run`, `inspect`, `replay` | `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio, .Process, .Scheduler]` | no |
+| `cli/` | `hematome run`, `inspect`, `replay` | `wasm`, `vm`, `taint`, `cap`, `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio, .Env, .Process, .Scheduler]` | `std.os.Libc` only |
 | `web/` | `@export` surface of `hematome.wasm` | `sandbox` | `[]` | exports only |
 | `bridge/` | Optional signer and fault-plan adapters for sibling libraries | `cap`, `trace` | `[]` | no |
 | `escapes/` | Adversarial modules and refusal cases | `sandbox` (test) | `[]` | no |

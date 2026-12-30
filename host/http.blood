@@ -85,3 +85,6 @@ priv fn failure(e: http.ClientError) -> hematome.cap.CapError {
         .Response { kind, .. } => if kind is .BodyTooLarge { .. } { .TooLarge } else { .Io }
     }
 }
+
+/// What `HttpTransport` needs apart from the services of the system.
+pub bundle Live = { http.DnsLookup, tls.Unaudited }

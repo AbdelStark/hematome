@@ -33,6 +33,17 @@ pub fn HostFn.type(f: HostFn) -> hematome.wasm.FuncType {
     hematome.wasm.FuncType { params: move params, results: [.I64] }
 }
 
+/// The section of the manifest that grants the function.
+pub fn HostFn.grant(f: HostFn) -> str {
+    match f {
+        .NetSend => "net"
+        .FsRead | .FsWrite | .FsStat | .FsList => "fs"
+        .ClockNow => "clock"
+        .SecretOpen | .SecretSign => "secret"
+        .FuelRemaining => "fuel"
+    }
+}
+
 /// Whether the manifest has the section that grants the function.
 pub fn HostFn.granted(f: HostFn, m: hematome.cap.Manifest) -> bool {
     match f {

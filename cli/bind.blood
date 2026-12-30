@@ -1,0 +1,50 @@
+namespace hematome.cli
+
+/// For each of `needed`, which are names in the manifest, the index in `given` of its binding. The
+/// operator binds each name once and no other name.
+priv fn bind(kind: str, needed: [str], given: [str]) -> Vec<u64> fails { Failure } {
+    for i in 0..given.len() {
+        if !needed.any({ name => name == given[i] }) { fail misuse("the manifest has no $kind ${shown(given[i])}") }
+        if given[..i].any({ name => name == given[i] }) { fail misuse("the $kind ${shown(given[i])} is bound twice") }
+    }
+    let found: Vec<u64> = []
+    for name in needed { found.push(given.find_index({ g => g == name }) ?? fail misuse("the $kind ${shown(name)} of the manifest is not bound")) }
+    move found
+}
+
+/// Opens the directories in the order of the mounts.
+priv fn open_mounts(m: hematome.cap.Manifest, given: [(str, str)]) -> hematome.host.MountDirs needs { std.os.Libc } fails { Failure } {
+    let at = bind("mount", [x.source.clone() for x in m.fs ?? []], [g.0.clone() for g in given])?
+    let dirs = hematome.host.MountDirs.new()
+    errdefer hematome.host.MountDirs.close(move dirs)
+    for i in at {
+        let path = given[i].1.clone()
+        dirs.add(path) catch { e => fail Failure { exit: 1, message: "cannot open the directory ${shown(path)}: $e" } }
+    }
+    move dirs
+}
+
+/// Reads the secrets in the order of the grants.
+priv fn read_secrets(m: hematome.cap.Manifest, given: [(str, SecretSource)]) -> hematome.taint.SecretSet needs { std.sys.Fs, std.sys.Env } fails { Failure } {
+    let grants = m.secret ?? []
+    let at = bind("secret", [g.name.clone() for g in grants], [g.0.clone() for g in given])?
+    let secrets = hematome.taint.SecretSet.new()
+    errdefer hematome.taint.SecretSet.scrub(move secrets)
+    for i in 0..grants.len() {
+        let bytes = match given[at[i]].1 {
+            .Env { name } => std.bytes.of_str(std.sys.Env.var(name) ?? fail misuse("the environment has no variable ${shown(name)}"))
+            .File { path } => read_file(path)?
+        }
+        let use_for: hematome.taint.CredentialUse = if grants[i].use_for is .Bearer { .. } { .Bearer } else { .Sign }
+        // Editors end a file with a line break, and no token has one. A key can have any bytes.
+        if use_for == .Bearer && std.bytes.ends_with(bytes, [0x0A]) { bytes.truncate(bytes.len() - 1) }
+        secrets.add(hematome.taint.Credential.from_bytes(move bytes), use_for) catch {
+            _ => fail misuse("the secret ${shown(grants[i].name)} does not have 8 to 4096 bytes, or is a token with other characters than visible ASCII")
+        }
+    }
+    move secrets
+}
+
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.read(path) catch { e => fail Failure { exit: 1, message: "cannot read ${shown(path)}: ${e.kind}" } }
+}

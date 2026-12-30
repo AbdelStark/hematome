@@ -56,9 +56,10 @@ hematome inspect FILE [--json]
 hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
 ```
 
-- `--entry` defaults to `run`. `--arg` accepts `i32:7` or `i64:-1`.
+- `--entry` defaults to `run`. `--arg` accepts `i32:7` or `i64:-1`. A number without a sign can use all bits, so `i32:4294967295` is `i32:-1`. Results are printed in the same form, with a sign.
 - Without `--live`, network calls use an empty mock and return `UNREACHABLE`. With it, the CLI prints which hosts are allowed and that TLS is unaudited, then runs.
-- `--mount` and `--secret-*` bind names from the manifest. A name in the manifest without a binding is an error, and so is a binding without a name.
+- `--mount` and `--secret-*` bind names from the manifest. A name in the manifest without a binding is an error, and so is a binding without a name. Both end with exit code 2, as does a name that is bound twice.
+- One line break at the end of a bearer token is removed, because editors add it. The key of a `sign` grant is used as it is.
 - `--fuel` can only lower the manifest's limit.
 - `--record` refuses to overwrite a file and creates it with mode `0600`.
 - `inspect` accepts a module or a transcript, recognized by its magic. For a module it prints imports, the grants they need, exports, and memory and table sizes. For a transcript it prints the header, the records and the ending. Replies are shown as length and SHA-256 unless `--show-replies` is given.

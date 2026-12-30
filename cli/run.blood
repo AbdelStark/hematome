@@ -1,0 +1,123 @@
+namespace hematome.cli
+
+/// Runs a module and prints its results, one in a line.
+priv fn run(o: RunOptions) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
+} fails { Failure } {
+    let text = read_file(o.manifest)?
+    let manifest = hematome.cap.Manifest.parse(text) catch {
+        hematome.cap.ManifestError { at, problem } => fail Failure { exit: 3, message: "the manifest is wrong at ${shown(at)}: ${variant("$problem")}" }
+    }
+    let config = hematome.sandbox.Config.new(move manifest)
+    if o.fuel is .Some(fuel) {
+        if fuel > config.limits.fuel { fail misuse("--fuel is above the ${config.limits.fuel} of the manifest") }
+        config.limits.fuel = fuel
+    }
+    let module = read_file(o.module)?
+    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: refusal(e) } }
+    let secrets = read_secrets(config.manifest, o.secrets)?
+    let dirs = match try open_mounts(config.manifest, o.mounts) {
+        .Ok(dirs) => move dirs
+        .Err(e) => {
+            hematome.taint.SecretSet.scrub(move secrets)
+            fail e
+        }
+    }
+    if o.live { std.sys.Stdio.eprintln(notice(config.manifest)) }
+    let (result, events) = invoke(program, config, o, move secrets, move dirs)
+    let outcome = match move result {
+        .Ok(outcome) => outcome
+        .Err(.UnknownEntry) => fail misuse("the module exports no function ${shown(o.entry)}")
+        .Err(.ArgumentTypes) => fail misuse("the function ${shown(o.entry)} takes other arguments")
+    }
+    match outcome.ending {
+        .Returned { values } => {
+            for v in values { print(line_of(v))? }
+            0
+        }
+        .Trapped { code, site } => {
+            std.sys.Stdio.eprintln("trap ${code.code()} ${variant("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}")
+            if code != .CapabilityDenied && code != .ExfiltrationBlocked { return 4 }
+            // The last event is the call that ended the run.
+            if !events.is_empty() {
+                let e = events[events.len() - 1]
+                if hematome.cap.Reason.from_code(e.reason) is .Some(reason) {
+                    std.sys.Stdio.eprintln("host call ${e.call} was denied: ${variant("$reason")}")
+                }
+            }
+            5
+        }
+    }
+}
+
+priv fn invoke(
+    program: hematome.sandbox.Program, config: hematome.sandbox.Config, o: RunOptions, move secrets: hematome.taint.SecretSet, move dirs: hematome.host.MountDirs
+) -> (Result<hematome.sandbox.Outcome, hematome.sandbox.InvokeError>, Vec<hematome.taint.AuditEvent>) needs {
+    std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.os.Libc,
+} {
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    let result = provide {
+        hematome.taint.Vault.Held(move secrets), hematome.taint.Audit.Memory(events), hematome.cap.Fuel.Fixed(config.limits.fuel),
+        hematome.host.DirStore(move dirs), hematome.cap.Fs.Policed(config.manifest),
+        hematome.host.WallClock, hematome.cap.Clock.Policed(config.manifest),
+        hematome.cap.Signer.HmacSha256, hematome.cap.Secret.Policed(config.manifest),
+    } {
+        if o.live {
+            provide { hematome.host.Live, hematome.host.HttpTransport(config.manifest), hematome.cap.Net.Policed(config.manifest) } { try program.invoke(o.entry, o.args) }
+        } else {
+            provide { hematome.cap.NetTransport.Mock([]), hematome.cap.Net.Policed(config.manifest) } { try program.invoke(o.entry, o.args) }
+        }
+    }
+    (move result, std.sync.Mutex.into_inner(move events))
+}
+
+/// Why a module does not load. `hematome inspect` shows the imports.
+priv fn refusal(e: hematome.sandbox.LoadError) -> str {
+    match e {
+        .Decode { at, code } => "the module is malformed at byte $at, code $code"
+        .Invalid { at, code, .. } => "the module is invalid at byte $at, code $code"
+        .Link { import, code } => if code == hematome.sandbox.LinkCode.NotGranted.code() {
+            "the manifest does not grant the import $import of the module"
+        } else {
+            "the import $import of the module is no function that a guest can use, code $code"
+        }
+        .Limit { .. } => "the module starts with more memory than the limit"
+    }
+}
+
+/// The name of an enum variant without the one of its type and without fields.
+priv fn variant(name: str) -> str {
+    let (start, end) = (0u64, name.len)
+    for i in 0..name.len {
+        if name.byte(i) == 0x20 {
+            end = i
+            break
+        }
+        if name.byte(i) == 0x2E { start = i + 1 }
+    }
+    name[start..end].clone()
+}
+
+/// What the operator should know before a run with a network.
+priv fn notice(m: hematome.cap.Manifest) -> str {
+    let hosts: Vec<str> = []
+    if m.net is .Some(net) {
+        for r in net.allow {
+            let origin = "${if r.scheme == .Https { "https" } else { "http" }}://${r.host}:${r.port}"
+            if !hosts.contains(origin) { hosts.push(move origin) }
+        }
+    }
+    "live network: the TLS implementation is not audited; allowed: ${if hosts.is_empty() { "nothing" } else { std.text.join(hosts, ", ") }}"
+}
+
+/// A result in the form that `--arg` takes.
+priv fn line_of(v: hematome.vm.Value) -> str {
+    match v {
+        .I32 { bits } => "i32:${bits.to_i32()}"
+        .I64 { bits } => "i64:${bits.to_i64()}"
+    }
+}
+
+priv fn print(line: str) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$line\n")) catch { e => fail Failure { exit: 1, message: "cannot write the output: ${e.kind}" } }
+}
