@@ -277,7 +277,7 @@ priv fn execute<T: Tracer>(
             0x0E => {
                 sp -= 1
                 // The default follows the last entry.
-                let t = targets[i.arg.to_u64() + std.num.min(slots[sp] & 255, i.imm)]
+                let t = targets[i.arg.to_u64() + std.num.min(slots[sp], i.imm)]
                 sp = unwind(mut slots, sp, t.keep, t.drop.to_u64())
                 next = t.op.to_u64()
             }
