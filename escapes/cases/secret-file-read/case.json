@@ -1,0 +1,14 @@
+{
+  "about": "An allowed directory has a file with the secret in it, which is a mistake of the operator. The guest may read the file. The scanner finds the secret in the reply, and nothing of the file gets into the guest memory.",
+  "canaries": [
+    "fresh"
+  ],
+  "files": [
+    {
+      "mount": 0,
+      "path": "app.env",
+      "contents": "MODE=live\nKEY={0}\n"
+    }
+  ],
+  "expect": "trap 13, reason 501, function 1, op 5, steps 5, fuel left 925"
+}

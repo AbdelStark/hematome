@@ -1,0 +1,29 @@
+{
+  "schema": "hematome.manifest/1",
+  "limits": {
+    "fuel": 1000
+  },
+  "net": {
+    "allow": [
+      {
+        "scheme": "https",
+        "host": "api.example.com",
+        "methods": [
+          "GET"
+        ],
+        "path_prefix": "/"
+      }
+    ]
+  },
+  "secret": {
+    "grants": [
+      {
+        "name": "token",
+        "use": "bearer",
+        "hosts": [
+          "api.example.com"
+        ]
+      }
+    ]
+  }
+}
