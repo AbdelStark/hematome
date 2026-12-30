@@ -12,10 +12,11 @@ priv fn command(args: [str]) -> u8 needs {
     try {
         match parse_command(args)? {
             .Run { options } => run(options)?
-            .Inspect { module } => {
-                inspect(module)?
+            .Inspect { options } => {
+                inspect(options)?
                 0
             }
+            .Replay { options } => replay(options)?
             .Help => {
                 print(USAGE)?
                 0

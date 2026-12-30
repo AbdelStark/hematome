@@ -32,7 +32,8 @@ hematome emits four artifacts. Each has one purpose.
 - When the guest returns, `ending` is `{"kind": "returned", "values": [{"type": "i64", "value": 42}]}`. Values have a sign.
 - `manifest_sha256` is the hash of the [canonical form](../rfcs/RFC-0006-capability-manifest-and-policy.md), so it does not depend on the layout of the file.
 - `host_calls.denied` counts the calls that the policy or the scanner refused. A denied write counts once. `allowed` is the rest, including calls that failed for another reason.
-- `transcript_sha256` is null unless the run was recorded.
+- `transcript_sha256` is null unless there is a file with the transcript.
+- `hematome replay --json` prints the same report. If the replay diverged, `ending` is `{"kind": "diverged", "record": 1, "field": "Ending"}`. `record` is the index of the first record that did not match, or the number of records if all of them did.
 
 A module or manifest that is rejected, and a command that is wrong, give no report. The exit code and standard error tell the reason.
 
@@ -74,4 +75,4 @@ Tracing is a compile-time variant of the interpreter loop, not a runtime flag, s
 
 A scanner-blocked request gets no digest, because a digest of data that contains a guessable secret can be searched offline. A credential digest is excluded for the same reason.
 
-The transcript stores replies verbatim because replay needs them. Treat a transcript as being as sensitive as the data the guest was allowed to read. The CLI creates transcript files with mode `0600`.
+The transcript stores replies verbatim because replay needs them. Treat a transcript as being as sensitive as the data the guest was allowed to read. The CLI creates transcript files with mode `0600`, and `inspect` prints the replies only with `--show-replies`.

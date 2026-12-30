@@ -6,6 +6,7 @@ Package {
         Dep { name: "hematome.vm" }
         Dep { name: "hematome.taint" }
         Dep { name: "hematome.cap" }
+        Dep { name: "hematome.trace" }
         Dep { name: "hematome.sandbox" }
         Dep { name: "hematome.host", caps: [.Fs, .Net, .Clock, .Random, .Process, .Scheduler], allow_ffi: true }
     ]

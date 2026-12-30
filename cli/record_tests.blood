@@ -1,0 +1,178 @@
+namespace hematome.cli
+
+/// Writes one byte, and then the disk is full.
+priv layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        std.sys.Fs.write_all(fd, bytes[..1])?
+        fail std.sys.IoError { kind: .Other { code: std.os.ENOSPC }, path: "" }
+    }
+    ..
+}
+
+/// Files for `hematome`, with a guest whose request the policy denies and one that sends the secret.
+priv fn install_all(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    install(root, 1)?
+    std.sys.Fs.write("$root/denied.wasm", plugin("http://other.test/"))?
+    std.sys.Fs.write("$root/leak.wasm", plugin("http://127.0.0.1:1/signing-secret"))?
+}
+
+/// `run` of `module` with a transcript in `DIR/t`, and then `more`.
+priv fn recorded(module: str, more: [str]) -> Vec<str> {
+    let args = bound(["--record", "DIR/t"])
+    args[1] = "DIR/$module"
+    for a in more { args.push(a.clone()) }
+    move args
+}
+
+test "a replay gives the report of the recorded run" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install_all(root)?
+            for (module, entry, exit, calls) in [
+                ("p.wasm", "run", 0u8, "{\"total\":1,\"allowed\":1,\"denied\":0}"), ("p.wasm", "read", 0, "{\"total\":1,\"allowed\":1,\"denied\":0}"),
+                ("p.wasm", "sign", 0, "{\"total\":2,\"allowed\":2,\"denied\":0}"), ("p.wasm", "loop", 4, "{\"total\":0,\"allowed\":0,\"denied\":0}"),
+                ("denied.wasm", "send", 5, "{\"total\":1,\"allowed\":0,\"denied\":1}"), ("leak.wasm", "send", 5, "{\"total\":1,\"allowed\":0,\"denied\":1}"),
+            ] {
+                let ran = hematome(root, recorded(module, ["--entry", entry.clone(), "--json"]))?
+                let file = std.sys.Fs.read("$root/t")?
+                assert ran.exit == exit && ran.out.contains("\"host_calls\":$calls,\"transcript_sha256\":\"${hash(file)}\"}")
+                assert std.sys.Fs.stat("$root/t")?.mode & 0x1FF == 0x180
+                check_report(ran.out)?
+                for check in [false, true] {
+                    let args: Vec<str> = ["replay", "DIR/$module", "DIR/t", "--json"]
+                    if check { args.push("--check-policy") }
+                    let again = hematome(root, args)?
+                    // A replay that ends in the same trap has matched.
+                    assert again.exit == 0 && again.out == ran.out
+                }
+                std.sys.Fs.remove("$root/t")?
+            }
+            assert hematome(root, recorded("p.wasm", ["--entry", "read"]))? == Ran { exit: 0, out: "i64:8\n", err: "" }
+            assert hematome(root, ["replay", "DIR/p.wasm", "DIR/t"])? == Ran { exit: 0, out: "i64:8\n", err: "" }
+        })?
+    }
+}
+
+test "a replay that is refused or diverges has its own exit code" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install_all(root)?
+            assert hematome(root, recorded("denied.wasm", ["--entry", "send"]))?.exit == 5
+            let t = hematome.trace.Transcript.decode(std.sys.Fs.read("$root/t")?)?
+            t.records[0].reason = .NetPath
+            std.sys.Fs.write("$root/verdict", t.encode())?
+            std.sys.Fs.remove("$root/t")?
+            assert hematome(root, recorded("p.wasm", ["--entry", "run"]))?.exit == 0
+            let file = std.sys.Fs.read("$root/t")?
+            t = hematome.trace.Transcript.decode(file)?
+            t.records[0].result = 8
+            std.sys.Fs.write("$root/result", t.encode())?
+            t = hematome.trace.Transcript.decode(file)?
+            t.cost_table = 9
+            std.sys.Fs.write("$root/costs", t.encode())?
+            t = hematome.trace.Transcript.decode(file)?
+            t.entry = "none"
+            std.sys.Fs.write("$root/entry", t.encode())?
+            t = hematome.trace.Transcript.decode(file)?
+            t.limits.max_call_depth = 0xFFFFFFFF
+            std.sys.Fs.write("$root/depth", t.encode())?
+            for (args, exit, err) in [
+                (["DIR/p.wasm", "DIR/result"].to_vec(), 6u8, "the replay diverged at record 1: Ending\n"),
+                (["DIR/denied.wasm", "DIR/verdict"], 0, "trap 12 CapabilityDenied in function 8, instruction 4, byte 298\n"),
+                (["DIR/denied.wasm", "DIR/verdict", "--check-policy"], 6, "the replay diverged at record 0: Verdict\n"),
+                (["DIR/denied.wasm", "DIR/t"], 3, "hematome: the transcript is of another module\n"),
+                (["DIR/p.wasm", "DIR/costs"], 3, "hematome: the transcript has version 9 of the fuel costs, and this command has 1\n"),
+                (["DIR/p.wasm", "DIR/entry"], 3, "hematome: the module has no function with the entry and the arguments of the transcript\n"),
+                (["DIR/p.wasm", "DIR/depth"], 3, "hematome: limits.max_call_depth is above 1048576\n"),
+            ] {
+                let all: Vec<str> = ["replay"]
+                for a in args { all.push(a.clone()) }
+                assert hematome(root, all)? == Ran { exit, out: "", err: err.clone() }
+            }
+            let ran = hematome(root, ["replay", "DIR/p.wasm", "DIR/result", "--json"])?
+            check_report(ran.out)?
+            assert ran.exit == 6 && ran.out.contains("\"ending\":{\"kind\":\"diverged\",\"record\":1,\"field\":\"Ending\"}")
+        })?
+    }
+}
+
+test "a transcript never replaces a file, and never stays without a run" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install_all(root)?
+            std.sys.Fs.write("$root/t", std.bytes.of_str("mine"))?
+            let exists = Ran { exit: 1, out: "", err: "hematome: cannot create \"DIR/t\": File exists\n" }
+            assert hematome(root, recorded("p.wasm", []))? == exists
+            assert std.sys.Fs.read("$root/t")? == std.bytes.of_str("mine")
+            std.sys.Fs.remove("$root/t")?
+            // Not through a link either.
+            std.sys.Fs.symlink("$root/elsewhere", "$root/t")?
+            assert hematome(root, recorded("p.wasm", []))? == exists
+            assert !std.sys.Fs.exists("$root/elsewhere")?
+            std.sys.Fs.remove("$root/t")?
+            // The command is wrong, so nothing ran.
+            assert hematome(root, recorded("p.wasm", ["--entry", "none"]))?.exit == 2
+            assert !std.sys.Fs.exists("$root/t")?
+            // The run happened, so its results are there, but no hash of a file that is gone.
+            provide { FullDisk } {
+                let ran = hematome(root, recorded("p.wasm", ["--json"]))?
+                assert ran.exit == 1 && ran.err.starts_with("hematome: cannot write \"DIR/t\", so there is no transcript: ")
+                check_report(ran.out)?
+                assert ran.out.contains("\"value\":7") && ran.out.ends_with(",\"transcript_sha256\":null}\n")
+            }
+            assert !std.sys.Fs.exists("$root/t")?
+        })?
+    }
+}
+
+test "inspect shows a transcript, and its replies only on request" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install_all(root)?
+            assert hematome(root, recorded("p.wasm", ["--entry", "read"]))?.exit == 0
+            let file = std.sys.Fs.read("$root/t")?
+            let t = hematome.trace.Transcript.decode(file)?
+            let r = t.records[0].clone()
+            let text = hematome(root, ["inspect", "DIR/t"])?
+            assert text == Ran { exit: 0, err: "", out: "transcript ${file.len()} bytes, SHA-256 ${hash(file)}
+module SHA-256 ${hash(plugin("http://127.0.0.1:1/"))}
+manifest SHA-256 ${hash(t.manifest.canonical())}
+cost table 1
+limits fuel 1000, memory pages 256, call depth 1024, value slots 65536, host calls 10000, transcript bytes 67108864
+entry \"read\" ()
+record 0 fs_read Allowed, fuel ${r.fuel_before}, request 4 bytes SHA-256 ${std.text.to_hex(r.request_sha256.to_vec())}, result 8, reply 8 bytes SHA-256 ${hash(std.bytes.of_str("contents"))}
+returned (i64:8)
+steps ${t.steps}, fuel left ${t.fuel_left}
+memory 1 pages, SHA-256 ${std.text.to_hex(t.memory_sha256.to_vec())}
+" }
+            let contents = "636f6e74656e7473"
+            assert hematome(root, ["inspect", "DIR/t", "--show-replies"])?.out.contains(" contents $contents\n")
+            let json = hematome(root, ["inspect", "--json", "DIR/t"])?.out
+            assert !json.contains(contents) && json.starts_with("{\"schema\":\"hematome.inspect/1\",\"kind\":\"transcript\",")
+            let shown = hematome(root, ["inspect", "--json", "--show-replies", "DIR/t"])?.out
+            assert shown.replace(",\"hex\":\"$contents\"", "") == json && shown != json
+            let v = std.json.Value.parse(json)?
+            assert v.get("records")?.at(0)?.get("import")?.as_str() == .Some("fs_read") && v.get("entry")?.as_str() == .Some("read")
+            std.sys.Fs.remove("$root/t")?
+            // The digest of a request with a secret in it would help to guess the secret.
+            assert hematome(root, recorded("leak.wasm", ["--entry", "send"]))?.exit == 5
+            assert hematome(root, ["inspect", "DIR/t"])?.out.contains("record 0 net_send LeakOutbound, fuel ")
+            assert !hematome(root, ["inspect", "DIR/t"])?.out.contains(" bytes SHA-256 0000")
+            assert hematome(root, ["inspect", "DIR/t", "--json"])?.out.contains(",\"sha256\":null},")
+        })?
+    }
+}
+
+test "inspect gives a module as JSON" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            install_all(root)?
+            let out = hematome(root, ["inspect", "DIR/p.wasm", "--json"])?.out
+            let _ = std.json.Value.parse(out)?
+            assert out.starts_with("{\"schema\":\"hematome.inspect/1\",\"kind\":\"module\",\"bytes\":${plugin("http://127.0.0.1:1/").len()},")
+            assert out.contains("{\"module\":\"hematome_v1\",\"name\":\"clock_now\",\"kind\":\"function\",\"type\":{\"params\":[],\"results\":[\"i64\"]},\"needs\":\"clock\",\"problem\":null}")
+            assert out.contains("{\"name\":\"add\",\"kind\":\"function\",\"type\":{\"params\":[\"i32\",\"i64\"],\"results\":[\"i64\"]}}")
+            assert out.ends_with(",\"memories\":[{\"min\":1,\"max\":2}],\"tables\":[],\"start\":null}\n")
+        })?
+    }
+}

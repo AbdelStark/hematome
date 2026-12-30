@@ -14,7 +14,8 @@ There is no release. The packages have no stable interface.
 | `cap`, `taint` | The manifest, policies for network, files, clock and secrets, a vault for credentials, and a scanner for leaks |
 | `host` | Directories, HTTP and the wall clock |
 | `sandbox` | The embedding API: load a module, invoke it, read how it ended |
-| `cli` | `hematome run` and `hematome inspect`, with a report for people or as JSON |
+| `trace` | Transcripts of the host calls of a run. A replay runs the module again from one, without any host service |
+| `cli` | `hematome run`, `hematome replay` and `hematome inspect`, with a report for people or as JSON |
 | `escapes` | A runner for hostile modules with its first cases, and a script that runs your own module |
 | `parity` | Golden vectors, module generator and trace comparison between the two machines |
 | Browser build | The core compiles to WebAssembly with an empty import section |
@@ -25,8 +26,7 @@ The embedding API and the command run modules. Neither is stable, so do not buil
 
 | Part | What it will do | Design |
 |---|---|---|
-| `trace` | Recorded runs and offline replay | [RFC-0010](../../docs/rfcs/RFC-0010-transcript-and-replay.md) |
-| `cli` | `hematome replay`, and recording a run | [RFC-0014](../../docs/rfcs/RFC-0014-embedding-api-and-cli.md) |
+| `trace` | Faults that a test plans, such as a reply that is cut short | [RFC-0010](../../docs/rfcs/RFC-0010-transcript-and-replay.md) |
 | `escapes` | The complete suite of hostile modules | [RFC-0015](../../docs/rfcs/RFC-0015-escape-suite-and-refusal-tests.md) |
 | `bench` | Benchmarks. No speed is claimed until they exist | [RFC-0016](../../docs/rfcs/RFC-0016-benchmarks.md) |
 
