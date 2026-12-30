@@ -41,6 +41,8 @@ FR7 lists three properties to prove. FR8 makes the model the reference for every
 | `Hematome/Trace.lean` | Step-trace encoding |
 | `Hematome/Theorems.lean` | The four theorems and nothing else |
 | `Main.lean` | The `hematome-spec` executable |
+| `Statements.lean` | The protected theorems, restated in full |
+| `Gate.lean`, `gate/` | The gates below |
 
 The model has its own decoder. If it consumed Blood's parsed output instead, a decoder bug would be invisible to parity testing.
 
@@ -140,9 +142,9 @@ Host replies come from a script file in the RFC-0005 encoding, so that parity co
 ### Gates
 
 1. `lake build` with warnings as errors.
-2. A Lean script collects the axioms of T1 to T4. Only `propext`, `Classical.choice` and `Quot.sound` are allowed. This rejects `sorryAx` and the axiom behind `native_decide`.
-3. A text check rejects `sorry`, `admit`, `axiom`, `unsafe`, `partial`, `implemented_by` and `extern` in `spec/`. The last two could make the executable differ from the proven definition. Lean's core library uses them internally, which is part of the trusted base.
-4. The type of each theorem is compared with a committed statement file, so a theorem cannot be weakened unnoticed.
+2. A Lean script collects the axioms of every theorem in `Statements.lean`. Only `propext`, `Classical.choice` and `Quot.sound` are allowed. This rejects `sorryAx` and the axiom behind `native_decide`.
+3. A text check rejects `sorry`, `admit`, `axiom`, `native_decide`, `unsafe`, `partial`, `implemented_by` and `extern` in `spec/`. The last two could make the executable differ from the proven definition. Lean's core library uses them internally, which is part of the trusted base.
+4. `Statements.lean` restates T1 to T4 in full and proves each restatement by the model's theorem alone. If a theorem is weakened, its restatement no longer type-checks and gate 1 fails.
 
 ### Failure modes
 
