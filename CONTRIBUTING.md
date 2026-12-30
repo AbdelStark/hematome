@@ -7,7 +7,7 @@
 3. Describe the problem, the solution, how you validated it, and any caveats.
 4. All gates must pass. Do not skip a test or loosen a gate to get there.
 
-User-visible changes add a line to the Unreleased section of [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a pull request.
+User-visible changes add a line to the Unreleased section of [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in a pull request. The [code of conduct](CODE_OF_CONDUCT.md) applies everywhere in the project.
 
 ## Changes to machine behavior
 

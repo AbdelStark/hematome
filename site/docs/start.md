@@ -1,6 +1,6 @@
 # Build from source
 
-There is no release yet, and no `hematome` command. You can build the packages, run the tests and compare the machine with the model.
+There is no release yet. From a clone, you can run a module, build the packages, run the tests and compare the machine with the model.
 
 ## What you need
 
@@ -20,6 +20,23 @@ blood test
 ```
 
 `blood test` includes the golden vectors. It repeats runs of the Lean model in the Blood machine and compares the traces.
+
+## Run a module
+
+A manifest says what the module may use. This one grants nothing:
+
+```sh
+echo '{"schema":"hematome.manifest/1"}' > none.json
+blood run hematome.cli.main -- run parity/golden/1/depth.wasm --manifest none.json
+```
+
+The module calls itself forever, so the run ends with `trap 9 CallDepthExceeded in function 0, instruction 0, byte 32`. To see the imports of a module and the grants that they need, without running it:
+
+```sh
+blood run hematome.cli.main -- inspect parity/golden/1/host.wasm
+```
+
+To embed the sandbox in a Blood program, start from [the example](../../examples/embed.blood), which `blood run examples` runs.
 
 ## Run the conformance corpus
 

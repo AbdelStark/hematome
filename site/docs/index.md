@@ -10,7 +10,7 @@ hematome runs a WebAssembly module that you do not trust and controls what the m
 A sandbox makes two promises. Before a run, it can tell you everything that the guest may touch. After the run, it can show you everything that the guest did touch. hematome is designed to keep both:
 
 - **Fuel** bounds every run. Each instruction costs at least one unit, so no loop is free.
-- **Capabilities** are the only way out. A guest reaches the host through imports, and an import works only if a manifest grants it. This part is specified and not built.
+- **Capabilities** are the only way out. A guest reaches the host through imports, and an import works only if a manifest grants it. The demo on this site grants nothing.
 - **Determinism** makes a run repeatable. The same module, inputs and limits stop at the same instruction on every machine.
 - **A formal model** says what "correct" means. Theorems hold for the model, and traces connect the implementation to it.
 
