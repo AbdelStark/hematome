@@ -1,0 +1,101 @@
+namespace hematome.wasm
+
+/// A position in untrusted bytes. Every read checks the remaining length first, and nothing else
+/// in this package indexes module bytes.
+pub struct Cursor {
+    priv bytes: [u8]
+    priv at: u64
+    priv end: u64
+}
+
+pub fn Cursor.new(bytes: [u8]) -> Cursor from { bytes } {
+    Cursor { bytes, at: 0, end: bytes.len() }
+}
+
+pub fn Cursor.offset(c: Cursor) -> u64 { c.at }
+
+pub fn Cursor.remaining(c: Cursor) -> u64 { c.end - c.at }
+
+/// Fails with `code` at the current offset.
+pub fn Cursor.refuse(c: Cursor, code: DecodeCode) fails { DecodeError } {
+    fail DecodeError { at: c.at, code }
+}
+
+pub fn Cursor.byte(mut c: Cursor) -> u8 fails { DecodeError } {
+    if c.at >= c.end { fail DecodeError { at: c.at, code: .UnexpectedEnd } }
+    let b = c.bytes[c.at]
+    c.at += 1
+    b
+}
+
+/// Takes the next `n` bytes.
+pub fn Cursor.take(mut c: Cursor, n: u64) -> [u8] from { c } fails { DecodeError } {
+    if n > c.end - c.at { fail DecodeError { at: c.at, code: .LengthOutOfBounds } }
+    let from = c.at
+    c.at += n
+    c.bytes[from..from + n]
+}
+
+/// Splits off a cursor over the next `n` bytes and moves past them. Offsets stay absolute.
+pub fn Cursor.split(mut c: Cursor, n: u64) -> Cursor from { c } fails { DecodeError } {
+    if n > c.end - c.at { fail DecodeError { at: c.at, code: .LengthOutOfBounds } }
+    let from = c.at
+    c.at += n
+    Cursor { bytes: c.bytes, at: from, end: from + n }
+}
+
+/// Unsigned LEB128 of at most `bits` bits. A longer encoding, or set bits beyond the width in the
+/// last byte, is malformed.
+priv fn unsigned(mut c: Cursor, bits: u32) -> u64 fails { DecodeError } {
+    loop (shift: u32 = 0, acc: u64 = 0) {
+        let at = c.at
+        let b = c.byte()?
+        let left = bits - shift
+        if left < 7 && (b & 127).to_u32() >> left != 0 {
+            fail DecodeError { at, code: if b >= 128 { DecodeCode.IntegerTooLong } else { DecodeCode.IntegerTooLarge } }
+        }
+        let next = acc | ((b & 127).to_u64() << shift)
+        if b < 128 { break next }
+        if left <= 7 { fail DecodeError { at, code: .IntegerTooLong } }
+        continue(shift + 7, next)
+    }
+}
+
+/// Signed LEB128 of at most `bits` bits, sign-extended to 64. The unused bits of the last byte
+/// must repeat the sign bit.
+priv fn signed(mut c: Cursor, bits: u32) -> i64 fails { DecodeError } {
+    loop (shift: u32 = 0, acc: u64 = 0) {
+        let at = c.at
+        let b = c.byte()?
+        let left = bits - shift
+        if left <= 7 {
+            if b >= 128 { fail DecodeError { at, code: .IntegerTooLong } }
+            let top = b >> (left.to_u8() - 1)
+            let ones: u8 = 127u8 >> (left.to_u8() - 1)
+            if top != 0 && top != ones { fail DecodeError { at, code: .IntegerTooLarge } }
+        }
+        let next = acc | ((b & 127).to_u64() << shift)
+        if b < 128 {
+            let used = shift + 7
+            if used >= 64 { break next.to_i64() }
+            break (next << (64 - used)).to_i64() >> (64 - used).to_i64()
+        }
+        continue(shift + 7, next)
+    }
+}
+
+pub fn Cursor.u32(mut c: Cursor) -> u32 fails { DecodeError } { unsigned(mut c, 32)?.to_u32() }
+
+pub fn Cursor.i32(mut c: Cursor) -> i32 fails { DecodeError } { signed(mut c, 32)?.to_i32() }
+
+pub fn Cursor.i64(mut c: Cursor) -> i64 fails { DecodeError } { signed(mut c, 64)? }
+
+/// A vector length. Each element takes at least one byte, so a count above the remaining input is
+/// refused before anything is allocated for it. Section 03 fixes the order of the two checks.
+pub fn Cursor.count(mut c: Cursor, limit: u64) -> u64 fails { DecodeError } {
+    let at = c.at
+    let n = c.u32()?.to_u64()
+    if n > c.end - c.at { c.refuse(.LengthOutOfBounds)? }
+    if n > limit { fail DecodeError { at, code: .Limit } }
+    n
+}

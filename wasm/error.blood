@@ -1,0 +1,53 @@
+namespace hematome.wasm
+
+/// Why a module is not well-formed under the hematome profile. Section 03 describes each code.
+@derive(Copy, Eq, Show)
+pub enum DecodeCode {
+    UnexpectedEnd
+    BadMagic
+    BadVersion
+    IntegerTooLong
+    IntegerTooLarge
+    LengthOutOfBounds
+    UnknownSection
+    SectionOrder
+    SectionSize
+    MalformedUtf8
+    BadType
+    BadFlag
+    CodeCount
+    BadBody
+    UnknownOpcode
+    UnsupportedFloat
+    Limit
+}
+
+/// Stable number for reports. The mapping does not depend on declaration order.
+pub fn DecodeCode.code(c: DecodeCode) -> u16 {
+    match c {
+        .UnexpectedEnd => 1
+        .BadMagic => 2
+        .BadVersion => 3
+        .IntegerTooLong => 4
+        .IntegerTooLarge => 5
+        .LengthOutOfBounds => 6
+        .UnknownSection => 7
+        .SectionOrder => 8
+        .SectionSize => 9
+        .MalformedUtf8 => 10
+        .BadType => 11
+        .BadFlag => 12
+        .CodeCount => 13
+        .BadBody => 14
+        .UnknownOpcode => 15
+        .UnsupportedFloat => 16
+        .Limit => 17
+    }
+}
+
+/// A malformed module: what is wrong, and the byte offset of the item that is wrong.
+@derive(Copy, Eq, Show)
+pub struct DecodeError {
+    pub at: u64
+    pub code: DecodeCode
+}
