@@ -201,7 +201,7 @@ The manifest is JSON with schema identifier `hematome.manifest/1`. [RFC-0006](..
 | `secret.grants[].use` | `bearer`, `sign` | required |
 | `secret.grants[].hosts` | set of hosts that have an `https` rule in `net`, not empty, only for `bearer` | required |
 | `secret.grants[].max_message_bytes` | integer below 2^32, only for `sign` | 65,536 |
-| `secret.grants[].max_uses` | integer below 2^32 | 1,000 |
+| `secret.grants[].max_uses` | integer below 2^32, the number of allowed calls in a run that may use the secret | 1,000 |
 | `fuel.readable` | boolean | `false` |
 
 `max_file_bytes` limits where a write may end. It does not limit reads, and files that are longer already stay as they are. Symbolic links below a mount are refused, even if they stay in it. A package tree with such links is thus only partly readable, and a copy with the links resolved can be mounted instead.

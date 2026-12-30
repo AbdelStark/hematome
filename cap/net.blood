@@ -4,8 +4,9 @@ namespace hematome.cap
 /// credentials and sent, and its reply is compared with them too. A request that is denied never gets
 /// to the transport, and its verdict does not depend on the credentials.
 pub layer Net.Policed(manifest: view Manifest): Net needs { NetTransport, hematome.taint.Vault, hematome.taint.Audit } {
+    let uses: std.sync.Mutex<Vec<u32>> = no_uses(manifest)
     fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError } {
-        let limit = match judge_net(manifest, request.peek_uninspected()) {
+        let limit = match judge_net(manifest, uses, request.peek_uninspected()) {
             .Malformed => {
                 let _ = deny(move request, call, NET, .Allowed)
                 fail CapError.Invalid
@@ -13,7 +14,7 @@ pub layer Net.Policed(manifest: view Manifest): Net needs { NetTransport, hemato
             .Denied { reason } => fail deny(move request, call, NET, reason)
             .Allowed { max_reply: of_rule } => std.num.min(of_rule, max_reply)
         }
-        released(NetTransport.send(clear(move request, call, NET, .LeakOutbound)?, limit)?, limit, call, NET)?
+        released(manifest, NetTransport.send(clear(manifest, move request, call, NET, .LeakOutbound)?, limit)?, limit, call, NET)?
     }
 }
 
@@ -24,31 +25,38 @@ priv enum NetVerdict {
     Allowed { max_reply: u32 }
 }
 
-priv fn judge_net(m: Manifest, bytes: [u8]) -> NetVerdict {
+priv fn judge_net(m: Manifest, uses: std.sync.Mutex<Vec<u32>>, bytes: [u8]) -> NetVerdict {
     let request = NetRequest.decode(bytes) ?? return .Malformed
+    let grants = if m.secret is .Some(grants) { grants.view_of() } else { [] }
+    if request.auth is .Some(handle) && handle.to_u64() >= grants.len() { return .Malformed }
+    let rule = match net_verdict(m, request) {
+        (.Allowed, .Some(rule)) => rule
+        (reason, _) => return .Denied { reason }
+    }
     if request.auth is .Some(handle) {
-        let grants = if m.secret is .Some(g) { g.len() } else { 0 }
-        if handle.to_u64() >= grants { return .Malformed }
+        let reason = check_bearer(grants[handle.to_u64()], rule)
+        if reason != .Allowed { return .Denied { reason } }
+        if !take_use(uses, grants, handle) { return .Denied { reason: .SecretUse } }
     }
-    match net_verdict(m, request) {
-        // shortcut: no request may use a secret, until the bearer checks of #55 are here.
-        (.Allowed, .Some(rule)) => if request.auth is .Some(_) { .Denied { reason: .SecretUse } } else { .Allowed { max_reply: rule.max_reply_bytes } }
-        (reason, _) => .Denied { reason }
-    }
+    .Allowed { max_reply: rule.max_reply_bytes }
 }
 
 /// Compares data with the credentials. A leak is a denial with `reason`, and the caller ends the run.
-priv fn clear(move data: hematome.taint.Tainted, call: u64, capability: u8, reason: Reason) -> hematome.taint.Cleared
+/// Without a `secret` section there is nothing to compare with, whatever the vault holds, so a secret
+/// that is not granted cannot influence the run.
+priv fn clear(m: Manifest, move data: hematome.taint.Tainted, call: u64, capability: u8, reason: Reason) -> hematome.taint.Cleared
 needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
     let request_len = data.peek_uninspected().len()
     let event = hematome.taint.AuditEvent { call, capability, reason: reason.code(), request_len }
-    try { hematome.taint.inspect(move data, event)? } catch { hematome.taint.Leak {} => fail CapError.Denied { reason } }
+    try {
+        if m.secret is .Some(_) { hematome.taint.inspect(move data, event)? } else { provide { hematome.taint.Vault.Empty } { hematome.taint.inspect(move data, event)? } }
+    } catch { hematome.taint.Leak {} => fail CapError.Denied { reason } }
 }
 
 /// A reply of the host for the guest, if it is within `limit` and has no credential in it.
-priv fn released(move reply: Vec<u8>, limit: u32, call: u64, capability: u8) -> Vec<u8> needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
+priv fn released(m: Manifest, move reply: Vec<u8>, limit: u32, call: u64, capability: u8) -> Vec<u8> needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
     if reply.len() > limit.to_u64() { fail CapError.TooLarge }
-    let cleared = clear(hematome.taint.Tainted.from_guest(move reply), call, capability, .LeakInbound)?
+    let cleared = clear(m, hematome.taint.Tainted.from_guest(move reply), call, capability, .LeakInbound)?
     let bytes = cleared.view().to_vec()
     cleared.finish()
     move bytes

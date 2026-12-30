@@ -96,7 +96,6 @@ test "a denied request never gets to the transport" {
         (encoded(3, NONE, "https://a/", [], "x".repeat(65536)), .NetRequestSize),
         // The verdict does not say that there is a credential in it.
         (encoded(3, NONE, "https://b/", [], "the-secret"), .NetHost),
-        (encoded(3, 0, "https://a/", [], ""), .SecretUse),
     ] {
         let seen = send(request, "reply", 100)?
         assert seen.result == .Err(.Denied { reason }) && seen.sent == 0 && seen.events == [event(reason, request.len())]

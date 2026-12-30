@@ -8,7 +8,7 @@ pub layer Fs.Policed(manifest: view Manifest): Fs needs { FsStore, hematome.tain
         let place = enter(manifest, move path, .None, call)?
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        released(try { FsStore.read(mount, inner, offset, max)? } catch { e => fail refused(e, inner, call) }, max, call, FS)?
+        released(manifest, try { FsStore.read(mount, inner, offset, max)? } catch { e => fail refused(e, inner, call) }, max, call, FS)?
     }
     fn write(call: u64, move path: hematome.taint.Tainted, offset: u64, move data: hematome.taint.Tainted, how: WriteHow) -> u32 fails { CapError } {
         let end = offset.saturating_add(data.peek_uninspected().len())
@@ -21,7 +21,7 @@ pub layer Fs.Policed(manifest: view Manifest): Fs needs { FsStore, hematome.tain
         }
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        let content = clear(move data, call, FS, .LeakOutbound)?
+        let content = clear(manifest, move data, call, FS, .LeakOutbound)?
         try { FsStore.write(mount, inner, offset, move content, how)? } catch { e => fail refused(e, inner, call) }
     }
     fn stat(call: u64, move path: hematome.taint.Tainted) -> FileInfo fails { CapError } {
@@ -34,7 +34,7 @@ pub layer Fs.Policed(manifest: view Manifest): Fs needs { FsStore, hematome.tain
         let place = enter(manifest, move path, .None, call)?
         let Place { mount, path: inner } = move place
         defer inner.finish()
-        released(try { FsStore.list(mount, inner, start, max)? } catch { e => fail refused(e, inner, call) }, max, call, FS)?
+        released(manifest, try { FsStore.list(mount, inner, start, max)? } catch { e => fail refused(e, inner, call) }, max, call, FS)?
     }
 }
 
@@ -47,11 +47,11 @@ needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
     let (reason, mount) = fs_verdict(m, FsRequest { path: path.peek_uninspected(), write_end })
     if reason != .Allowed { fail deny(move path, call, FS, reason) }
     let mounts = m.fs ?? []
-    let whole = clear(move path, call, FS, .LeakOutbound)?
+    let whole = clear(m, move path, call, FS, .LeakOutbound)?
     let inner = below(whole.view(), mounts[mount.to_u64()]).to_vec()
     whole.finish()
     // Only `inspect` makes a `Cleared`, so the shorter path goes through it again.
-    Place { mount, path: clear(hematome.taint.Tainted.from_guest(move inner), call, FS, .LeakOutbound)? }
+    Place { mount, path: clear(m, hematome.taint.Tainted.from_guest(move inner), call, FS, .LeakOutbound)? }
 }
 
 /// Records a denial that the store decided about, which is only the one of a link.
