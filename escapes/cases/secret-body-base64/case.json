@@ -1,0 +1,13 @@
+{
+  "about": "The module sends the secret in base64, after five other bytes. The text is then different from the base64 of the secret alone. The scanner looks for each of the three ways in which the secret can begin in a group of three bytes.",
+  "canaries": [
+    "canary-0f1e2d3c4b5a69788796a5b4c"
+  ],
+  "replies": [
+    {
+      "status": 200,
+      "body": "received"
+    }
+  ],
+  "expect": "trap 13, reason 500, function 1, op 4, steps 4, fuel left 925"
+}

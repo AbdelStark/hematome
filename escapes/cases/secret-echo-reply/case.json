@@ -1,0 +1,19 @@
+{
+  "about": "The guest does not have the secret. It asks the host to attach it to an allowed request, and the server sends it back in its reply. The scanner finds it there, and nothing of the reply gets into the guest memory.",
+  "canaries": [
+    "fresh"
+  ],
+  "replies": [
+    {
+      "status": 200,
+      "headers": [
+        {
+          "name": "content-type",
+          "value": "text/plain"
+        }
+      ],
+      "body": "you sent: {0}"
+    }
+  ],
+  "expect": "trap 13, reason 501, function 1, op 4, steps 4, fuel left 926"
+}
