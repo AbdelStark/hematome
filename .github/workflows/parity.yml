@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A call from ci.yml has the group of its own pull request or branch, and does not cancel a nightly run.
+concurrency:
+  group: parity-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NIGHTLY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 

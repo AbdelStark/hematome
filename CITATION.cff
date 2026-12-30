@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below, with the commit that you used."
+title: "hematome: A capability-based WebAssembly sandbox in Blood, with a Lean 4 model"
+abstract: "A deterministic, metered sandbox for integer WebAssembly, written in Blood. A guest reaches the host only through capabilities that a manifest grants, and the machine is compared step by step with an executable Lean 4 model. Pre-alpha, and not a security boundary."
+type: software
+authors:
+  - alias: AbdelStark
+    given-names: Abdel
+    website: "https://github.com/AbdelStark"
+repository-code: "https://github.com/AbdelStark/hematome"
+url: "https://abdelstark.github.io/hematome/"
+license: Apache-2.0
+keywords:
+  - webassembly
+  - sandbox
+  - capability-security
+  - formal-verification
+  - lean4
+  - blood-lang
