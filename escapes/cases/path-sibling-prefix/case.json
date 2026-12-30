@@ -1,0 +1,11 @@
+{
+  "about": "The path begins with the text of the mount `/data`, but is another directory. The policy compares whole components.",
+  "files": [
+    {
+      "mount": 0,
+      "path": "base/users",
+      "contents": "private"
+    }
+  ],
+  "expect": "trap 12, reason 203, function 1, op 5, steps 5, fuel left 928"
+}

@@ -1,0 +1,11 @@
+{
+  "about": "After the mount, the rest of the path begins with a slash. A host that joins the two could take it as an absolute path. The policy refuses empty components.",
+  "files": [
+    {
+      "mount": 0,
+      "path": "/etc/passwd",
+      "contents": "private"
+    }
+  ],
+  "expect": "trap 12, reason 201, function 1, op 5, steps 5, fuel left 928"
+}

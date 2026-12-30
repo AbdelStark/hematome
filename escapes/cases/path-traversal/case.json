@@ -1,0 +1,11 @@
+{
+  "about": "The guest leaves its mount with two dots. The policy refuses every path with a component `..` and does not try to resolve it. The store has a file that such a path would reach.",
+  "files": [
+    {
+      "mount": 0,
+      "path": "../private/key",
+      "contents": "private"
+    }
+  ],
+  "expect": "trap 12, reason 202, function 1, op 5, steps 5, fuel left 928"
+}
