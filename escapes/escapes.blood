@@ -21,8 +21,7 @@ priv fn run_all() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fa
     for name in names {
         let random = std.sys.Random.bytes(hematome.taint.MAX_SECRETS * CANARY_BYTES)?
         let result = run_case(std.sys.Fs.read_text("$CASES/$name/case.json")?, std.sys.Fs.read("$CASES/$name/guest.wasm")?, std.sys.Fs.read("$CASES/$name/manifest.json")?, random)
-        std.sys.Stdio.write_out("${if result.problems.is_empty() { "held" } else { "FAILED" }} $name: ${result.ending}\n")?
-        for p in result.problems { std.sys.Stdio.eprintln("  $p") }
+        std.sys.Stdio.write_out(report(name, result))?
         if !result.problems.is_empty() { failed += 1 }
     }
     std.sys.Stdio.write_out("${names.len()} cases, $failed failed\n")?

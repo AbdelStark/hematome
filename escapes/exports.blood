@@ -1,0 +1,13 @@
+/// The runner as an export, for `wasm.mjs`.
+namespace hematome.escapes
+
+/// Copies the lines about a case to `out` and returns their length, which can be greater than `out`.
+@export("hmtest_case")
+pub fn export_case(name: [u8], case: [u8], module: [u8], manifest: [u8], random: [u8], mut out: [u8]) -> u64 {
+    let lines = try { report(std.text.from_utf8_slice(name)?, run_case(std.text.from_utf8_slice(case)?, module, manifest, random)) } catch {
+        std.Malformed { .. } => "a case.json is no UTF-8\n"
+    }
+    let bytes = std.bytes.of_str(lines)
+    for i in 0..std.num.min(bytes.len(), out.len()) { out[i] = bytes[i] }
+    bytes.len()
+}

@@ -3,4 +3,5 @@ Package {
     entry: "hematome.escapes.main"
     deps: [Dep { name: "hematome.vm" }, Dep { name: "hematome.taint" }, Dep { name: "hematome.cap" }, Dep { name: "hematome.sandbox" }]
     caps: [.Fs, .Stdio, .Env, .Random]
+    ffi: Ffi { symbols: ["hmtest_*"] }
 }

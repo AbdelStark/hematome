@@ -27,10 +27,15 @@ CI runs these commands on Linux x86-64 and macOS arm64. They need Blood 0.0.27, 
 blood check
 blood lint
 blood test
+blood run examples
+blood run escapes
 node tools/core-purity.mjs
 node tools/links.mjs
 node --test 'tools/*.test.mjs'
+node --test escapes/refusals.test.mjs escapes/coverage.test.mjs
 ```
+
+The last command checks that the compiler refuses misuse of the API, and that a case or a golden vector ends with each trap code. [escapes/README.md](escapes/README.md) explains it and the escape cases that `blood run escapes` runs.
 
 The proof gates need Lean 4.37.0, which `elan` installs from `spec/lean-toolchain`. [spec/README.md](spec/README.md) explains them:
 
@@ -85,7 +90,7 @@ node tools/wasm-size.mjs hematome.wasm
 node --test web/probe.test.mjs
 ```
 
-With the same variables and the converted corpus, `node parity/wasm/run.mjs` compares the machine as WebAssembly with native code. [parity/README.md](parity/README.md#webassembly) explains it.
+With the same variables and the converted corpus, `node parity/wasm/run.mjs` compares the machine as WebAssembly with native code. [parity/README.md](parity/README.md#webassembly) explains it. `node escapes/wasm.mjs` does the same for the escape cases.
 
 CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that does not match `tools/downloads.sha256`.
 
