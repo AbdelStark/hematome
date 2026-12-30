@@ -299,6 +299,17 @@ jobs:
           BLOOD_WASM_LD: /usr/bin/wasm-ld-18
       - run: node --test escapes/escape.test.mjs
       - run: node site/build.mjs
+      # The runner has both browsers and their drivers.
+      - run: |
+          tools/fetch.sh https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz "$HOME/axe"
+          tar -xzf "$HOME/axe/axe-core-4.14.1.tgz" -C "$HOME/axe"
+          echo "AXE=$HOME/axe/package/axe.min.js" >> "$GITHUB_ENV"
+      - run: node --test site/browser/browser.test.mjs
+        env:
+          BROWSER: chrome
+      - run: node --test site/browser/browser.test.mjs
+        env:
+          BROWSER: firefox
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site/dist

@@ -29,9 +29,8 @@
 .gauges h2, .steps h2 { font-size: 1.25rem; margin-bottom: .5rem; }
 .gauges dl { margin: 1.25rem 0; font: 400 .8125rem/1.45 var(--font-mono); }
 .gauges dl div { display: grid; grid-template-columns: 1rem 1fr; gap: 0 .7rem; padding: .5rem 0; border-top: 1px solid var(--rule); }
-.gauges dt::before { content: ""; }
-.gauges i { width: 1rem; height: 1rem; border-radius: 50%; margin-top: .15rem; grid-row: span 2; border: 1px solid var(--text); }
-.gauges i.fuel { background: var(--bruise-3); } .gauges i.memory { background: var(--bruise-5); } .gauges i.slots { background: var(--bruise-1); } .gauges i.depth { background: var(--bruise-4); }
+.gauges dl div::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; margin-top: .15rem; grid-row: span 2; border: 1px solid var(--text); }
+.gauges .fuel::before { background: var(--bruise-3); } .gauges .memory::before { background: var(--bruise-5); } .gauges .slots::before { background: var(--bruise-1); } .gauges .depth::before { background: var(--bruise-4); }
 .gauges dd { margin: 0; color: var(--quiet); }
 .inputs { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; font: 400 .8125rem/1.4 var(--font-mono); }
 .inputs input { display: block; width: 100%; margin-top: .25rem; }

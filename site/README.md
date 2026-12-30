@@ -23,6 +23,12 @@ The first command builds what the front page runs, and the second one what `esca
 node --test 'site/*.test.mjs'
 ```
 
+`browser/` tests the built site in Chrome or Firefox: each link of the demo, the controls, a module of the visitor, and the rules of WCAG 2.2 AA that a program can check, on every page. Run it after `node site/build.mjs`. It needs the driver of the browser, `chromedriver` or `geckodriver`, on the `PATH` and the file `axe.min.js` of [axe-core](https://github.com/dequelabs/axe-core) 4.14.1:
+
+```sh
+BROWSER=chrome AXE=path/to/axe.min.js node --test site/browser/browser.test.mjs
+```
+
 `demo/` holds the exports that the page needs. They are built with the interpreter into one WebAssembly module, which needs Clang and `wasm-ld` with the same major version (`BLOOD_CC`, `BLOOD_WASM_LD`).
 
 `build.mjs`, `markdown.mjs`, `assets/base.css`, `assets/docs.css` and `js/docs.mjs` are the same in the five projects that the footer lists. Change them in all five.
