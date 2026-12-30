@@ -45,7 +45,7 @@ priv fn execute(o: RunOptions) -> Finished needs {
         config.limits.fuel = fuel
     }
     let module = read_file(o.module)?
-    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: refusal(e) } }
+    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: e.message() } }
     let secrets = read_secrets(config.manifest, o.secrets)?
     let dirs = match try open_mounts(config.manifest, o.mounts) {
         .Ok(dirs) => move dirs
@@ -129,24 +129,6 @@ needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secr
     if o.record is .None { return (program.invoke(o.entry, o.args)?, .None) }
     let (outcome, transcript) = program.invoke_recorded(o.entry, o.args)?
     (move outcome, .Some(move transcript))
-}
-
-/// Why a module does not load. `hematome inspect` shows the imports.
-priv fn refusal(e: hematome.sandbox.LoadError) -> str {
-    match e {
-        .Decode { at, code } => "the module is malformed at byte $at, code $code"
-        .Invalid { at, code, .. } => "the module is invalid at byte $at, code $code"
-        .Link { import, code } => if code == hematome.sandbox.LinkCode.NotGranted.code() {
-            "the manifest does not grant the import $import of the module"
-        } else {
-            "the import $import of the module is no function that a guest can use, code $code"
-        }
-        .Limit { which } => match which {
-            hematome.sandbox.LIMIT_VALUE_SLOTS => "limits.max_value_slots is above ${hematome.sandbox.MAX_VALUE_SLOTS}"
-            hematome.sandbox.LIMIT_CALL_DEPTH => "limits.max_call_depth is above ${hematome.sandbox.MAX_CALL_DEPTH}"
-            _ => "the module starts with more memory than the limit"
-        }
-    }
 }
 
 /// What the operator should know before a run with a network.

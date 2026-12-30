@@ -5,29 +5,15 @@ namespace hematome.cli
 priv fn replay(o: ReplayOptions) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let module = read_file(o.module)?
     let file = read_file(o.transcript)?
-    let outcome = hematome.sandbox.replay(module, file, o.check_policy) catch { e => fail Failure { exit: 3, message: replay_refusal(e) } }
+    let outcome = hematome.sandbox.replay(module, file, o.check_policy) catch { e => fail Failure { exit: 3, message: e.message() } }
     let t = decoded(file)?
-    let matched = if outcome.ending is .Diverged { record, .. } { record } else { t.records.len() }
-    let denied = 0u64
-    for r in t.records[..matched] { if r.reason != .Allowed { denied += 1 } }
+    let denied = hematome.sandbox.denied_calls(t, outcome)
     let exit = tell(Finished { module: move module, manifest: t.manifest.clone(), fuel: t.limits.fuel, outcome: move outcome, denied, last: .None, transcript: .Some(move file) }, o.json, true)?
     if exit == 6 { 6 } else { 0 }
 }
 
 priv fn decoded(file: [u8]) -> hematome.trace.Transcript fails { Failure } {
-    hematome.trace.Transcript.decode(file) catch { e => fail Failure { exit: 3, message: transcript_problem(e) } }
-}
-
-priv fn transcript_problem(e: hematome.trace.TranscriptError) -> str { "the transcript is malformed at byte ${e.at}: ${hematome.sandbox.variant_name("${e.problem}")}" }
-
-priv fn replay_refusal(e: hematome.sandbox.ReplayError) -> str {
-    match e {
-        .Transcript { error } => transcript_problem(error)
-        .ModuleMismatch => "the transcript is of another module"
-        .CostTable { version } => "the transcript has version $version of the fuel costs, and this command has ${hematome.vm.COST_TABLE_VERSION}"
-        .Load { error } => refusal(error)
-        .Invoke { .. } => "the module has no function with the entry and the arguments of the transcript"
-    }
+    hematome.trace.Transcript.decode(file) catch { e => fail Failure { exit: 3, message: hematome.sandbox.transcript_message(e) } }
 }
 
 /// Prints a transcript, except the replies, which can be secret.

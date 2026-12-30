@@ -116,9 +116,7 @@ pub fn Run.transcript(r: Run) -> view hematome.trace.Transcript { r.transcript }
 pub fn Run.observe(mut r: Run, move trace: hematome.vm.Trace) { r.activity.trace = .Some(move trace) }
 
 /// The header and the steps of the trace, or nothing without `observe`.
-pub fn Run.trace(r: Run) -> Vec<u8> { trace_bytes(r.activity) }
-
-priv fn trace_bytes(a: Activity) -> Vec<u8> { if a.trace is .Some(t) { t.bytes().to_vec() } else { [] } }
+pub fn Run.trace(r: Run) -> Vec<u8> { if r.activity.trace is .Some(t) { t.bytes().to_vec() } else { [] } }
 
 /// A replay in slices. `replay` describes what it does.
 pub struct Replaying {
@@ -166,9 +164,3 @@ pub fn Replaying.step(mut r: Replaying, max_steps: u64) -> Option<Outcome> {
 
 /// The transcript that this replays.
 pub fn Replaying.transcript(r: Replaying) -> view hematome.trace.Transcript { r.recorded }
-
-/// Adds the steps from now on to `trace`.
-pub fn Replaying.observe(mut r: Replaying, move trace: hematome.vm.Trace) { r.activity.trace = .Some(move trace) }
-
-/// The header and the steps of the trace, or nothing without `observe`.
-pub fn Replaying.trace(r: Replaying) -> Vec<u8> { trace_bytes(r.activity) }

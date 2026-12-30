@@ -1,0 +1,154 @@
+/// A guest with a host that is only in memory. A slice makes new layers, so this keeps what they count.
+namespace hematome.web
+
+/// The config of `hm_open`.
+@derive(std.Json)
+priv struct Setup {
+    /// The text of a manifest.
+    manifest: str
+    entry: str = "run"
+    /// As for `--arg` of the command, such as `i32:7`.
+    args: Vec<str> = []
+    /// One for each grant in the manifest.
+    secrets: Vec<str> = []
+    files: Vec<SetupFile> = []
+    /// The first request gets the first one. A request without a reply is `Unreachable`.
+    replies: Vec<SetupReply> = []
+    /// The seed of `FaultPlan.Seeded`. It is text, because JSON of JavaScript has no numbers with 64 bits.
+    seed: str = "0"
+    /// How many of 1,000 calls that get past the policy have a fault.
+    faults: u32 = 0
+    /// The steps to keep for `READ_TRACE`, 64 bytes each.
+    trace_first: u64 = 0
+    trace_count: u64 = 0
+}
+
+@derive(std.Json)
+priv struct SetupFile { mount: u32, path: str, contents: str }
+
+@derive(std.Json)
+priv struct SetupReply { status: u16, headers: Vec<SetupHeader> = [], body: str = "" }
+
+@derive(std.Json)
+priv struct SetupHeader { name: str, value: str }
+
+/// Why there is no run. The page shows `message` as text. It can have text from the module or the config.
+@derive(std.Json)
+priv struct Refusal { kind: str, message: str }
+
+priv struct Guest {
+    program: hematome.sandbox.Program
+    run: hematome.sandbox.Run
+    secrets: Vec<str>
+    files: Vec<hematome.cap.MemoryFile>
+    replies: Vec<Vec<u8>>
+    next_reply: u64
+    seed: u64
+    faults: u32
+    faultable: Faultable
+}
+
+/// How many calls got to the two layers that can have faults.
+@derive(Copy)
+priv struct Faultable { net: u64, fs: u64 }
+
+priv fn prepare(module: [u8], config: [u8]) -> Guest fails { Refusal } {
+    let c = try { std.json.decode<Setup>(std.text.from_utf8_slice(config)?)? } catch {
+        std.Malformed { .. } => fail refused("config", "the config is not UTF-8")
+        e => fail refused("config", "$e")
+    }
+    let manifest = hematome.cap.Manifest.parse(std.bytes.of_str(c.manifest)) catch {
+        hematome.cap.ManifestError { at, problem } => fail refused("manifest", "the manifest is wrong at $at: ${hematome.sandbox.variant_name("$problem")}")
+    }
+    let settings = hematome.sandbox.Config.new(move manifest)
+    let program = hematome.sandbox.load(module, settings) catch { e => fail refused(if e is .Link { .. } { "link" } else { "module" }, e.message()) }
+    let args: Vec<hematome.vm.Value> = []
+    for a in c.args { args.push(hematome.vm.Value.parse(a) ?? fail refused("config", "not an argument: $a")) }
+    let grants: u64 = if settings.manifest.secret is .Some(s) { s.len() } else { 0 }
+    if c.secrets.len() != grants { fail refused("config", "${c.secrets.len()} secrets for $grants grants") }
+    hematome.taint.SecretSet.scrub(hold(settings.manifest, c.secrets) catch {
+        hematome.taint.BadSecret { index } => fail refused("config", "the secret $index cannot be a credential")
+    })
+    let replies: Vec<Vec<u8>> = []
+    for r in c.replies {
+        let headers: Vec<(Vec<u8>, Vec<u8>)> = [(std.bytes.of_str(h.name), std.bytes.of_str(h.value)) for h in r.headers]
+        replies.push(hematome.cap.encode_reply(r.status, move headers, std.bytes.of_str(r.body)) ?? fail refused("config", "a reply is too large"))
+    }
+    let seed = std.num.parse_u64(c.seed) catch { _ => fail refused("config", "not a seed: ${c.seed}") }
+    let run = try { provide { hematome.cap.Fuel.Fixed(settings.limits.fuel) } { program.start(c.entry, args)? } } catch {
+        hematome.sandbox.InvokeError.UnknownEntry => fail refused("entry", "the module exports no function ${c.entry}")
+        hematome.sandbox.InvokeError.ArgumentTypes => fail refused("entry", "the function ${c.entry} takes other arguments")
+    }
+    if c.trace_count > 0 { run.observe(hematome.vm.Trace.window(module, c.trace_first, c.trace_count)) }
+    Guest {
+        program: move program, run: move run, secrets: c.secrets.clone()
+        files: [hematome.cap.MemoryFile { mount: f.mount, path: std.bytes.of_str(f.path), bytes: std.bytes.of_str(f.contents) } for f in c.files]
+        replies: move replies, next_reply: 0, seed, faults: c.faults, faultable: Faultable { net: 0, fs: 0 }
+    }
+}
+
+priv fn refused(kind: str, message: str) -> Refusal { Refusal { kind: kind.clone(), message: message.clone() } }
+
+/// The secrets in the order of the grants.
+priv fn hold(m: hematome.cap.Manifest, secrets: [str]) -> hematome.taint.SecretSet fails { hematome.taint.BadSecret } {
+    let set = hematome.taint.SecretSet.new()
+    errdefer hematome.taint.SecretSet.scrub(move set)
+    let grants = m.secret ?? []
+    for i in 0..secrets.len() {
+        let use_for: hematome.taint.CredentialUse = if grants[i].use_for is .Bearer { .. } { .Bearer } else { .Sign }
+        set.add(hematome.taint.Credential.from_bytes(std.bytes.of_str(secrets[i])), use_for)?
+    }
+    move set
+}
+
+/// Runs up to `max_steps` steps, with layers that go on where those of the last slice stopped.
+priv fn slice(mut g: Guest, max_steps: u64) -> Option<hematome.sandbox.Outcome> {
+    let m = g.run.transcript().manifest.clone()
+    m.clock = resumed(m.clock, g.run.transcript())
+    // `prepare` has added the same ones.
+    let secrets = hold(m, g.secrets) catch { hematome.taint.BadSecret { .. } => assert false }
+    let files = std.sync.Mutex.new(std.mem.take(mut g.files))
+    let next = std.sync.Mutex.new(g.next_reply)
+    let faultable = std.sync.Mutex.new(g.faultable)
+    let outcome = provide {
+        hematome.taint.Vault.Held(move secrets), hematome.taint.Audit.Discard, hematome.cap.Fuel.Fixed(m.limits.fuel),
+        hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(m), hematome.cap.Signer.HmacSha256, hematome.cap.Secret.Policed(m),
+        hematome.cap.NetTransport.Canned(g.replies, next), hematome.cap.FsStore.Memory(files), hematome.trace.FaultPlan.Seeded(g.seed, g.faults)
+    } {
+        provide { Resumed(faultable) } {
+            provide { hematome.trace.NetTransport.Faulted, hematome.trace.FsStore.Faulted } {
+                provide { hematome.cap.Net.Policed(m), hematome.cap.Fs.Policed(m) } { g.run.step(g.program, max_steps) }
+            }
+        }
+    }
+    g.files = std.sync.Mutex.into_inner(move files)
+    g.next_reply = std.sync.Mutex.into_inner(move next)
+    g.faultable = std.sync.Mutex.into_inner(move faultable)
+    move outcome
+}
+
+/// The clock from the reading that comes after those in `t`.
+priv fn resumed(clock: Option<hematome.cap.ClockMode>, t: hematome.trace.Transcript) -> Option<hematome.cap.ClockMode> {
+    let .Some(.Virtual { start_ns, tick_ns }) = clock else { return clock }
+    let readings = 0u64
+    for r in t.records { if r.import == hematome.sandbox.HostFn.ClockNow.row() && r.reason == .Allowed { readings += 1 } }
+    .Some(.Virtual { start_ns: start_ns.saturating_add(tick_ns.saturating_mul(readings)), tick_ns })
+}
+
+/// The plan below, with the numbers of the calls from `counts`. The layers that ask it count from 0 in
+/// each slice.
+priv layer Resumed(counts: view std.sync.Mutex<Faultable>): hematome.trace.FaultPlan needs { hematome.trace.FaultPlan } {
+    fn next(call: u64, import: u8) -> hematome.trace.Fault {
+        let _ = call
+        let n = counts.with { mut c =>
+            if import == hematome.sandbox.HostFn.NetSend.row() {
+                c.net += 1
+                c.net - 1
+            } else {
+                c.fs += 1
+                c.fs - 1
+            }
+        }
+        hematome.trace.FaultPlan.next(n, import)
+    }
+}

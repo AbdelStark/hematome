@@ -1,38 +1,116 @@
-/// Exports of hematome.wasm, the module behind the demo page. See RFC-0013.
+/// The exports of hematome.wasm, the module behind the demo page. RFC-0013 describes them.
 ///
-/// The `hm_probe_*` exports only show that the parts of `std` that the core needs link without
-/// imports. The session exports of RFC-0013 replace them.
+/// They are internal. Only the worker of the page calls them, from the same commit, and they can change
+/// in any version. An embedder uses `hematome.sandbox`.
+///
+/// A session is a number that is never 0. A closed number is not given again. No export fails for a
+/// wrong number, but a wrong pointer or length is a mistake that nothing here can find.
 namespace hematome.web
 
-pub service Counter { fn add(n: u64) -> u64; }
+/// The answers of `hm_step`.
+const NO_SESSION: u32 = 0
+const PAUSED: u32 = 1
+const ENDED: u32 = 2
+/// Nothing ran. `READ_ERROR` has the reason.
+const REFUSED: u32 = 3
 
-pub layer Counter.Held: Counter {
-    let total: std.sync.Mutex<u64> = std.sync.Mutex.new(0u64)
-    fn add(n: u64) -> u64 { total.with { mut t => { t += n; t } } }
+/// The values of `what` for `hm_read`. The first two are there after the end of the run.
+const READ_REPORT: u32 = 0
+const READ_TRANSCRIPT: u32 = 1
+/// The header of a step trace and the steps so far that are in the window of the config.
+const READ_TRACE: u32 = 2
+/// `{"kind":..,"message":..}`
+const READ_ERROR: u32 = 3
+
+priv struct Session { work: Work, outcome: Option<hematome.sandbox.Outcome> }
+
+priv enum Work {
+    Guest { guest: Guest }
+    Replay { replay: hematome.sandbox.Replaying }
+    Refused { why: Refusal }
 }
 
-struct Session { items: Vec<u64> }
+/// Loads a module for the call that `config` describes, which is JSON with the fields of `Setup`.
+/// Returns a session, also if the module or the config is refused, or 0 if there is no room for one.
+@export("hm_open")
+pub fn open(module: [u8], config: [u8]) -> u64 { keep(guest_work(module, config)) }
 
-/// Writes the SHA-256 of `data` to `out`. Returns 0, or 1 if `out` is not 32 bytes long.
-@export("hm_probe_sha256")
-pub fn probe_sha256(data: [u8], mut out: [u8]) -> u32 {
-    if out.len() != 32 { return 1 }
-    let digest = std.crypto.sha256(data)
-    for i in 0..32u64 { out[i] = digest[i] }
-    0
-}
+/// Loads a module for a replay of `transcript`. Returns a session like `hm_open`.
+@export("hm_replay")
+pub fn replay(module: [u8], transcript: [u8]) -> u64 { keep(replay_work(module, transcript)) }
 
-/// Reads the number `n` from a JSON object and passes it through a stateful layer and a boxed
-/// session. Returns `2n + 1`, or 0 if any part fails.
-@export("hm_probe_state")
-pub fn probe_state(text: [u8]) -> u64 {
-    let n = try { std.json.Cursor.new(text).field("n")?.as_u64()? } catch { std.json.Bad { .. } => return 0 }
-    let twice = provide { Counter.Held } {
-        let _ = Counter.add(n)
-        Counter.add(n)
+/// Runs up to `max_steps` steps and says whether there are more. The number of steps in a call has no
+/// influence on what `hm_read` gives in the end.
+@export("hm_step")
+pub fn step(session: u64, max_steps: u64) -> u32 { advance(session, max_steps) }
+
+priv fn Session.step(mut s: Session, max_steps: u64) -> u32 {
+    if s.outcome.is_some() { return ENDED }
+    let work = std.mem.replace(mut s.work, Work.Refused { why: refused("", "") })
+    match move work {
+        .Guest { guest } => {
+            s.outcome = slice(mut guest, max_steps)
+            s.work = .Guest { guest: move guest }
+        }
+        .Replay { replay } => {
+            s.outcome = replay.step(max_steps)
+            s.work = .Replay { replay: move replay }
+        }
+        .Refused { why } => {
+            s.work = .Refused { why: move why }
+            return REFUSED
+        }
     }
-    let raw = std.hot.try_box_new(Session { items: [] }).ok() ?? 0
-    let len = std.hot.try_with_box_mut<Session, u64>(raw) { mut s => { s.items.push(twice); s.items.len() } } ?? 0
-    if !std.hot.try_box_drop<Session>(raw) || std.hot.try_box_drop<Session>(raw) { return 0 }
-    twice + len
+    if s.outcome.is_some() { ENDED } else { PAUSED }
+}
+
+/// Copies what the session has of `what` to `out`, as much as fits, and returns the length of all of it.
+/// The length is 0 if there is no such session or nothing to read.
+@export("hm_read")
+pub fn read(session: u64, what: u32, mut out: [u8]) -> u64 {
+    let bytes = lookup(session, what)
+    for i in 0..std.num.min(bytes.len(), out.len()) { out[i] = bytes[i] }
+    bytes.len()
+}
+
+/// Frees a session. A number that is no session is ignored.
+@export("hm_close")
+pub fn close(session: u64) { let _ = std.hot.try_box_drop<Session>(session) }
+
+priv fn guest_work(module: [u8], config: [u8]) -> Work {
+    try { Work.Guest { guest: prepare(module, config)? } } catch { why => Work.Refused { why: move why } }
+}
+
+priv fn replay_work(module: [u8], transcript: [u8]) -> Work {
+    try { Work.Replay { replay: hematome.sandbox.start_replay(module, transcript, false)? } } catch {
+        e => Work.Refused { why: Refusal { kind: "replay", message: e.message() } }
+    }
+}
+
+priv fn advance(session: u64, max_steps: u64) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(session) { mut s => s.step(max_steps) } ?? NO_SESSION
+}
+
+priv fn lookup(session: u64, what: u32) -> Vec<u8> { std.hot.try_with_box<Session, Vec<u8>>(session) { s => contents(s, what) } ?? [] }
+
+priv fn keep(move work: Work) -> u64 { std.hot.try_box_new(Session { work: move work, outcome: .None }).ok() ?? 0 }
+
+priv fn contents(s: Session, what: u32) -> Vec<u8> {
+    let t: view hematome.trace.Transcript = match s.work {
+        .Guest { guest } => {
+            if what == READ_TRACE { return guest.run.trace() }
+            guest.run.transcript()
+        }
+        .Replay { replay } => replay.transcript()
+        .Refused { why } => return if what == READ_ERROR { std.bytes.of_str(std.json.encode(why.clone())) } else { [] }
+    }
+    let o = s.outcome ?? return []
+    match what {
+        READ_REPORT => std.bytes.of_str(hematome.sandbox.Report {
+            module_sha256: t.module_sha256, manifest: t.manifest.clone(), fuel: t.limits.fuel, outcome: o.clone(),
+            denied: hematome.sandbox.denied_calls(t, o), transcript_sha256: .Some(std.crypto.sha256(t.encode()))
+        }.json())
+        READ_TRANSCRIPT => t.encode()
+        _ => []
+    }
 }

@@ -70,3 +70,42 @@ pub fn variant_name(name: str) -> str {
     }
     name[start..end].clone()
 }
+
+/// How many calls of a recorded run the policy or the scanner refused. After a difference in a replay,
+/// only the calls before it count.
+pub fn denied_calls(t: hematome.trace.Transcript, o: Outcome) -> u64 {
+    let matched = if o.ending is .Diverged { record, .. } { record } else { t.records.len() }
+    let denied = 0u64
+    for r in t.records[..matched] { if r.reason != .Allowed { denied += 1 } }
+    denied
+}
+
+/// Why a module does not load. `hematome inspect` shows the imports.
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .Decode { at, code } => "the module is malformed at byte $at, code $code"
+        .Invalid { at, code, .. } => "the module is invalid at byte $at, code $code"
+        .Link { import, code } => if code == LinkCode.NotGranted.code() {
+            "the manifest does not grant the import $import of the module"
+        } else {
+            "the import $import of the module is no function that a guest can use, code $code"
+        }
+        .Limit { which } => match which {
+            LIMIT_VALUE_SLOTS => "limits.max_value_slots is above ${MAX_VALUE_SLOTS}"
+            LIMIT_CALL_DEPTH => "limits.max_call_depth is above ${MAX_CALL_DEPTH}"
+            _ => "the module starts with more memory than the limit"
+        }
+    }
+}
+
+pub fn ReplayError.message(e: ReplayError) -> str {
+    match e {
+        .Transcript { error } => transcript_message(error)
+        .ModuleMismatch => "the transcript is of another module"
+        .CostTable { version } => "the transcript has version $version of the fuel costs, and this build has ${hematome.vm.COST_TABLE_VERSION}"
+        .Load { error } => error.message()
+        .Invoke { .. } => "the module has no function with the entry and the arguments of the transcript"
+    }
+}
+
+pub fn transcript_message(e: hematome.trace.TranscriptError) -> str { "the transcript is malformed at byte ${e.at}: ${variant_name("${e.problem}")}" }

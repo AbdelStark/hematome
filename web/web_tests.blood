@@ -1,0 +1,120 @@
+/// What is behind the exports, as native code. `test.mjs` calls the exports.
+namespace hematome.web
+
+/// Four times, reads the clock, writes the time to the end of `/d/f`, reads the file and sends a request:
+///
+///     (func (export "run") (local $i i32)
+///       (loop $again
+///         (i64.store (i32.const 64) (call $clock_now))
+///         (drop (call $fs_write (i32.const 0) (i32.const 4) (i64.extend_i32_u (i32.mul (local.get $i) (i32.const 8))) (i32.const 64) (i32.const 8) (i32.const 0)))
+///         (drop (call $fs_read (i32.const 0) (i32.const 4) (i64.const 0) (i32.const 128) (i32.const 64)))
+///         (drop (call $net_send (i32.const 16) (i32.const 33) (i32.const 256) (i32.const 64)))
+///         (br_if $again (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 4)))))
+const STATEFUL: str = "0061736d010000000123056000017e60067f7f7e7f7f7f017e60057f7f7e7f7f017e60047f7f7f7f017e600000025d040b68656d61746f6d655f763109636c6f636b5f6e6f7700000b68656d61746f6d655f76310866735f777269746500010b68656d61746f6d655f76310766735f7265616400020b68656d61746f6d655f7631086e65745f73656e640003030201040503010001071002066d656d6f727902000372756e00040a4d014b01017f034041c000100037030041004104200041086cad41c0004108410010011a41004104420041800141c00010021a4110412141800241c00010031a200041016a22004104490d000b0b0b30020041000b042f642f660041100b2101ffffffff1200000068747470733a2f2f612e6578616d706c652f000000000000"
+
+/// A config for `STATEFUL`. The clock starts at 5 and has ticks of 3. There are three replies.
+priv fn setup(more: str) -> Vec<u8> {
+    let manifest = "{'schema':'hematome.manifest/1','limits':{'fuel':2000},'net':{'allow':[{'scheme':'https','host':'a.example','methods':['GET'],'path_prefix':'/'}]},'fs':{'mounts':[{'guest':'/d','source':'data','write':true}]},'clock':{'mode':'virtual','start_ns':5,'tick_ns':3}}".replace("'", "\"")
+    let rest = "'files':[{'mount':0,'path':'f','contents':'before'}],'replies':[{'status':200,'body':'a'},{'status':201,'body':'bb'},{'status':202,'body':'ccc'}]$more}".replace("'", "\"")
+    std.bytes.of_str("{\"manifest\":${std.json.encode(manifest)},$rest")
+}
+
+/// The transcript and the trace of a run in slices.
+priv fn finished(module: [u8], config: [u8], slice: u64) -> (Vec<u8>, Vec<u8>) {
+    let session = keep(guest_work(module, config))
+    while advance(session, slice) == PAUSED { assert lookup(session, READ_TRANSCRIPT).is_empty() && lookup(session, READ_REPORT).is_empty() }
+    assert advance(session, slice) == ENDED
+    let all = (lookup(session, READ_TRANSCRIPT), lookup(session, READ_TRACE))
+    let _ = std.hot.try_box_drop<Session>(session)
+    move all
+}
+
+test "the host goes on where the last slice stopped" {
+    let module = std.text.from_hex(STATEFUL)?
+    let config = setup(",'trace_count':1000")
+    let whole = finished(module, config, std.u64.MAX)
+    let t = hematome.trace.Transcript.decode(whole.0)?
+    let results = [r.result for r in t.records]
+    assert results == [
+        5, 8, 8, 9
+        8, 8, 16, 10
+        11, 8, 24, 11
+        14, 8, 32, -6
+    ]
+    assert t.records[14].reply == [5, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0]
+    for slice in [1u64, 7, 100, 10000] { assert finished(module, config, slice) == whole }
+}
+
+test "the faults of a seed do not depend on the slices" {
+    let module = std.text.from_hex(STATEFUL)?
+    let plain = finished(module, setup(""), std.u64.MAX)
+    let seen: Vec<Vec<u8>> = [plain.0.clone()]
+    for seed in 0..12u64 {
+        let config = setup(",'seed':'${std.u64.MAX - seed}','faults':400")
+        let whole = finished(module, config, std.u64.MAX)
+        for slice in [1u64, 7, 100] { assert finished(module, config, slice) == whole }
+        let (net, fs) = (0u64, 0u64)
+        for r in hematome.trace.Transcript.decode(whole.0)?.records {
+            if r.import == 5 { continue }
+            let n = if r.import == 0 { net } else { fs }
+            if r.import == 0 { net += 1 } else { fs += 1 }
+            let fault = provide { hematome.trace.FaultPlan.Seeded(std.u64.MAX - seed, 400) } { hematome.trace.FaultPlan.next(n, r.import) }
+            // The fourth request can have no reply.
+            assert (r.result < 0) == !(fault is .None | .Truncate { .. }) || r.import == 0 && r.result == -6
+        }
+        if !seen.contains(whole.0) { seen.push(whole.0.clone()) }
+    }
+    assert seen.len() > 8
+    assert finished(module, setup(",'seed':'7'"), 7) == plain
+}
+
+test "a window has its part of the trace" {
+    let module = std.text.from_hex(STATEFUL)?
+    let whole = finished(module, setup(",'trace_count':1000"), 7).1
+    let part = finished(module, setup(",'trace_first':10,'trace_count':3"), 7).1
+    assert part[..40] == whole[..40] && part[40..] == whole[40 + 64 * 10..40 + 64 * 13]
+    assert finished(module, setup(""), 7).1.is_empty()
+}
+
+test "a session says why nothing runs" {
+    let module = std.text.from_hex(STATEFUL)?
+    for (config, kind, message) in [
+        (std.bytes.of_str("{"), "config", "")
+        ([0xFFu8].to_vec(), "config", "not UTF-8")
+        (std.bytes.of_str("{\"manifest\":\"{}\"}"), "manifest", "schema")
+        (setup(",'args':['7']"), "config", "not an argument: 7")
+        (setup(",'args':['i32:7']"), "entry", "other arguments")
+        (setup(",'entry':'walk'"), "entry", "no function")
+        (setup(",'secrets':['0123456789']"), "config", "1 secrets for 0 grants")
+        (setup(",'seed':'-1'"), "config", "not a seed: -1")
+        (setup(",'seed':'18446744073709551616'"), "config", "not a seed")
+        (std.bytes.of_str("{\"manifest\":\"{\\\"schema\\\":\\\"hematome.manifest/1\\\"}\"}"), "link", "does not grant the import 0")
+    ] {
+        let session = keep(guest_work(module, config))
+        assert session != 0 && advance(session, 1) == REFUSED && advance(session, 1) == REFUSED
+        let e = std.json.decode<Refusal>(std.text.from_utf8_slice(lookup(session, READ_ERROR))?)?
+        assert e.kind == kind && e.message.contains(message)
+        for what in [READ_REPORT, READ_TRANSCRIPT, READ_TRACE] { assert lookup(session, what).is_empty() }
+        let _ = std.hot.try_box_drop<Session>(session)
+    }
+    let malformed = keep(guest_work([0], setup("")))
+    assert std.text.from_utf8_slice(lookup(malformed, READ_ERROR))?.contains("\"module\",\"message\":\"the module is malformed at byte")
+    let _ = std.hot.try_box_drop<Session>(malformed)
+    let (transcript, _) = finished(module, setup(""), 7)
+    let wrong = [0u8, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    for (guest, file, message) in [(wrong.to_vec(), transcript.clone(), "another module"), (module.clone(), transcript[1..].to_vec(), "malformed at byte 0")] {
+        let session = keep(replay_work(guest, file))
+        assert advance(session, 1) == REFUSED
+        let e = std.json.decode<Refusal>(std.text.from_utf8_slice(lookup(session, READ_ERROR))?)?
+        assert e.kind == "replay" && e.message.contains(message)
+        let _ = std.hot.try_box_drop<Session>(session)
+    }
+}
+
+test "a secret that cannot be a credential is refused without its text" {
+    let manifest = "{'schema':'hematome.manifest/1','net':{'allow':[{'scheme':'https','host':'a.example','methods':['GET'],'path_prefix':'/'}]},'secret':{'grants':[{'name':'t','use':'bearer','hosts':['a.example']}]}}".replace("'", "\"")
+    let config = "{\"manifest\":${std.json.encode(manifest)},\"secrets\":[\"short\"]}"
+    let session = keep(guest_work([0, 0x61, 0x73, 0x6D, 1, 0, 0, 0], std.bytes.of_str(config)))
+    assert std.text.from_utf8_slice(lookup(session, READ_ERROR))? == "{\"kind\":\"config\",\"message\":\"the secret 0 cannot be a credential\"}"
+    let _ = std.hot.try_box_drop<Session>(session)
+}

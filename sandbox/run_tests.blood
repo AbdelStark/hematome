@@ -41,10 +41,10 @@ test "a slice changes nothing in a run or its replay" {
         for slice in [1u64, 7, 10000] {
             assert sliced(module, host, more, slice)? == whole
             let r = start_replay(module, whole.transcript, true)?
-            r.observe(hematome.vm.Trace.new(module, false))
+            r.activity.trace = .Some(hematome.vm.Trace.new(module, false))
             let ended = r.step(slice)
             while ended.is_none() { ended = r.step(slice) }
-            assert ended == .Some(whole.outcome.clone()) && r.trace() == whole.trace
+            assert ended == .Some(whole.outcome.clone()) && (r.activity.trace is .Some(t) && t.bytes() == whole.trace)
         }
     }
 }

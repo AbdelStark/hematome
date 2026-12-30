@@ -79,6 +79,18 @@ pub layer NetTransport.Mock(move fixtures: Vec<Fixture>): NetTransport {
     }
 }
 
+/// Gives the reply `next` and those after it, one for each request, whatever the requests are. After the
+/// last one a request is `Unreachable`. The caller keeps `next`, so it can go on with it later.
+pub layer NetTransport.Canned(replies: view Vec<Vec<u8>>, next: view std.sync.Mutex<u64>): NetTransport {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError } {
+        request.finish()
+        let i = next.with { mut n => { n += 1; n - 1 } }
+        if i >= replies.len() { fail CapError.Unreachable }
+        if replies[i].len() > max_reply.to_u64() { fail CapError.TooLarge }
+        replies[i].clone()
+    }
+}
+
 /// Adds each request that gets to the transport below to `log`.
 pub layer NetTransport.Logged(log: view std.sync.Mutex<Vec<Vec<u8>>>): NetTransport needs { NetTransport } {
     fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError } {
