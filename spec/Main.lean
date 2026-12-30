@@ -6,7 +6,8 @@ open Hematome
 
 def usage := "usage: hematome-spec check MODULE...
        hematome-spec run   MODULE [--entry NAME] [--arg TYPE:VALUE]... [--fuel N] [--host SCRIPT]
-       hematome-spec trace MODULE [the same options] [--state-hashes] -o FILE"
+       hematome-spec trace MODULE [the same options] [--state-hashes] -o FILE
+       hematome-spec session MODULE COMMANDS"
 
 structure Options where
   entry  : String := "run"
@@ -78,6 +79,51 @@ def invoke (file : String) (o : Options) (emit : ByteArray → IO Unit) : IO UIn
   IO.println s!"\{\"schema\":\"hematome.spec-run/1\",\"ending\":{ending},\"result\":{result},\"steps\":\"{steps}\",\"fuel\":\"{s.fuel}\",\"func\":{s.func},\"op\":{s.op},\"pages\":{s.mem.pages}}"
   return 0
 
+/-- How a run ended: 0 or the code of the trap, and the state. -/
+def ended : Result → Nat × State
+  | .done s | .next s => (0, s)
+  | .trap t s => (t.code, s)
+
+/-- A name as hexadecimal UTF-8, so that a command line can hold any name. -/
+def hexName (s : String) : String :=
+  s.toUTF8.foldl (fun out b => out ++ String.ofList [Nat.digitChar (b.toNat / 16), Nat.digitChar (b.toNat % 16)]) ""
+
+/-- Instantiates a module without imports and runs the lines of `commands` on that one instance.
+Its memory, table and globals live on from call to call, also after a trap. Each call has its own
+fuel. Prints a line for the instantiation, and one for each command. -/
+def session (file commands : String) : IO UInt32 := do
+  let fuel := 2 ^ 62
+  let (report, valid) := check (← IO.FS.readBinFile file)
+  let some v := valid | rejected report
+  -- The machine of the conformance runner has the same limit.
+  let .ok (cfg, program) := v.link {} { pages := 65536 } | rejected "the module cannot be linked"
+  let print (ending : Nat) (result : Option UInt64) : IO Unit :=
+    IO.println s!"\{\"ending\":{ending},\"result\":{(result.map fun r => s!"\"{r}\"").getD "null"}}"
+  let call (func : Nat) (args : Array UInt64) (s : State) : Nat × State :=
+    match enter cfg func args { s with fuel, slots := #[], frames := #[] } with
+    | .next s => ended (run cfg (Script.env {}) s)
+    | r => ended r
+  let mut (ending, s) := ended (instantiate program fuel)
+  if ending = 0 then if let some f := program.start then (ending, s) := call f #[] s
+  print ending none
+  if ending ≠ 0 then return 0
+  for line in (← IO.FS.lines commands) do
+    match line.splitOn " " with
+    | ["get", name] =>
+      let some e := v.module.exports.find? fun e => e.kind = .global && hexName e.name = name
+        | return ← misused s!"no such global: {line}"
+      print 0 s.glob[e.index]?
+    | "call" :: name :: args =>
+      let some e := v.module.exports.find? fun e => e.kind = .func && hexName e.name = name
+        | return ← misused s!"no such function: {line}"
+      let some args := args.mapM parseArg | return ← misused s!"malformed arguments: {line}"
+      let some (.guest f) := cfg.funcs[e.index]? | return ← misused s!"no such function: {line}"
+      unless f.type.params = args.map (·.1) do return ← misused s!"the arguments do not match: {line}"
+      (ending, s) := call e.index (args.map (·.2)).toArray s
+      print ending (if ending = 0 then s.slots[0]? else none)
+    | _ => return ← misused s!"not a command: {line}"
+  return 0
+
 def main : List String → IO UInt32
   | "check" :: files@(_ :: _) => do
     let mut code : UInt32 := 0
@@ -89,6 +135,7 @@ def main : List String → IO UInt32
   | "run" :: file :: rest => match parseOptions {} rest with
     | some o@{ output := none, hashes := false, .. } => invoke file o fun _ => pure ()
     | _ => misused usage
+  | ["session", file, commands] => session file commands
   | "trace" :: file :: rest => match parseOptions {} rest with
     | some o@{ output := some output, .. } => do
       -- The file appears under its name only when the run has ended.

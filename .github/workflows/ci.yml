@@ -80,7 +80,7 @@ jobs:
           tools/fetch.sh "https://github.com/WebAssembly/wabt/releases/download/1.0.42/$archive" "$HOME/wabt"
           tar -xzf "$HOME/wabt/$archive" -C "$HOME/wabt" --strip-components 1
           echo "$HOME/wabt/bin" >> "$GITHUB_PATH"
-      - run: node --test parity/supplement.test.mjs parity/golden.test.mjs parity/mutants.test.mjs
+      - run: node --test parity/golden.test.mjs parity/mutants.test.mjs
       # The committed vectors are those of the model.
       - run: node parity/golden.mjs && git add -A parity/golden && git diff --cached --exit-code --stat
 
@@ -135,6 +135,15 @@ jobs:
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: blood run parity -- conformance
       - run: blood run parity -- conformance --supplement
+      # The model, on the same scripts.
+      - run: |
+          archive=lean-4.37.0-linux.tar.zst
+          tools/fetch.sh "https://github.com/leanprover/lean4/releases/download/v4.37.0/$archive" "$HOME/lean"
+          tar --zstd -xf "$HOME/lean/$archive" -C "$HOME/lean" --strip-components 1
+          echo "$HOME/lean/bin" >> "$GITHUB_PATH"
+      - run: cd spec && lake build hematome-spec
+      - run: blood run --release parity -- conformance --engine lean
+      - run: blood run --release parity -- conformance --engine lean --supplement
 
   parity:
     uses: ./.github/workflows/parity.yml

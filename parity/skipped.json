@@ -3,16 +3,58 @@
     "reason": "The module also has an f32 type, which is refused before the malformed part is read.",
     "lines": [474]
   }],
+  "binary-leb128": [{
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [74, 86, 98]
+  }],
+  "data": [{
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [27, 40, 50, 55, 61, 66, 83, 98, 117, 127, 132, 137, 143, 149, 154, 211, 227, 258, 273]
+  }],
   "elem": [{
     "reason": "An instance shares a memory, a table or a mutable global with another one. The machine has no imported memory or table, and copies imported globals.",
     "lines": [357, 366, 367, 370, 379, 380, 381]
+  }, {
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [28, 43, 53, 60, 91, 101, 116, 122, 128, 134, 186, 203, 220, 237, 318, 329]
+  }],
+  "func_ptrs": [{
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [1, 27, 28, 29, 30]
+  }],
+  "globals": [{
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [301]
   }],
   "imports": [{
     "reason": "The module imports from `test`, which has floats and is refused.",
     "lines": [19, 98, 99, 101, 103, 104, 107, 116, 120, 124, 128, 132, 140, 144, 148, 152, 160, 164, 168, 172, 176, 181, 185, 189, 231, 235, 244, 248, 252, 322, 323, 324, 335, 344, 348, 361, 365, 369, 417, 418, 419, 428, 437, 441, 454, 458, 462]
+  }, {
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [111, 193, 197, 201, 239, 256, 260, 264, 271, 283, 284, 285, 286, 287, 290, 302, 303, 304, 305, 306, 325, 326, 327, 328, 329, 330, 331, 332, 339, 352, 356, 373, 381, 388, 389, 390, 391, 393, 399, 400, 401, 402, 420, 421, 422, 423, 424, 425, 432, 445, 449, 466, 470, 474, 479, 483, 487, 491, 492, 493, 494, 495]
   }],
   "linking": [{
     "reason": "An instance shares a memory, a table or a mutable global with another one. The machine has no imported memory or table, and copies imported globals.",
     "lines": [50, 68, 69, 71, 72, 75, 77, 81, 83, 154, 170, 172, 173, 175, 176, 178, 179, 181, 182, 188, 190, 192, 279, 288, 289, 291, 293, 306, 314, 315, 316, 317, 318, 319, 320, 321, 371, 387, 388]
+  }, {
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [9, 18, 19, 20, 22, 28, 32, 87, 91, 112, 132, 133, 134, 137, 138, 139, 142, 143, 144, 147, 148, 149, 151, 152, 168, 169, 174, 180, 185, 186, 187, 200, 204, 207, 216, 228, 239, 263, 276, 277, 290, 299, 324, 335, 345]
+  }],
+  "names": [{
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [1085, 1097]
+  }],
+  "start": [{
+    "engine": "lean",
+    "reason": "Its module imports from `spectest` or from another module. The model links `hematome_v1` only.",
+    "lines": [80, 86, 92]
   }]
 }

@@ -202,3 +202,34 @@ test('refusals leave no output file', () => {
   assert.equal(spec('run', join(dir, 'missing')).status, 1)
   assert.ok(!existsSync(out) && !existsSync(`${out}.part`))
 })
+
+test('a session keeps one instance, also after a trap', () => {
+  // `add` adds its argument to a global and to the first word of the memory, and traps if it is 0.
+  const module = file('session.wasm', wasm(
+    section(1, [0x60, 1, I32, 1, I32], [0x60, 0, 0]),
+    section(3, [0], [1]),
+    section(5, [0, 1]),
+    section(6, [I32, 1, 0x41, 5, 0x0b]),
+    section(7, [...name('add'), 0, 0], [...name('sum "1"'), 3, 0], [...name(''), 0, 1]),
+    section(10,
+      body([0], [0x23, 0, 0x20, 0, 0x6a, 0x24, 0], [0x41, 0, 0x41, 0, 0x28, 2, 0, 0x20, 0, 0x6a, 0x36, 2, 0],
+        [0x20, 0, 0x45, 0x04, 0x40, 0x00, 0x0b], [0x41, 0, 0x28, 2, 0]),
+      body([0], [0x01])),
+  ))
+  const hex = (s) => Buffer.from(s).toString('hex')
+  const session = (...lines) => spec('session', module, file('commands', Buffer.from(lines.join('\n'))))
+  const { status, out } = session(`call ${hex('add')} i32:2`, `call ${hex('add')} i32:0`, `call ${hex('add')} i32:3`,
+    `get ${hex('sum "1"')}`, 'call ')
+  assert.equal(status, 0)
+  assert.deepEqual(out.map((r) => [r.ending, r.result]), [[0, null], [0, '2'], [1, null], [0, '5'], [0, '10'], [0, null]])
+  for (const line of ['call 00', `get ${hex('add')}`, `call ${hex('add')}`, `call ${hex('add')} i64:1`, 'x']) {
+    assert.equal(session(line).status, 2, line)
+  }
+})
+
+test('a session ends if the module does not start', () => {
+  const start = file('start.wasm', wasm(section(1, [0x60, 0, 0]), section(3, [0]), [8, 1, 0], section(10, body([0], [0x00]))))
+  const { status, out } = spec('session', start, file('commands', Buffer.from('call 00')))
+  assert.deepEqual([status, out], [0, [{ ending: 1, result: null }]])
+  assert.equal(spec('session', clock, file('commands', [])).status, 0)
+})

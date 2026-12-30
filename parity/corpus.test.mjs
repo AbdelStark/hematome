@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -32,6 +32,14 @@ test('commands get the class of the module they are about', () => {
 
 test('a script that cannot be converted is an error', () => {
   assert.throws(() => convert('broken', '(module', dir), /wast2json: .*broken\.wast/s)
+})
+
+test('a supplement replaces a script that the corpus does not cover', () => {
+  const corpus = JSON.parse(readFileSync(new URL('corpus.json', import.meta.url), 'utf8'))
+  for (const file of readdirSync(new URL('supplement', import.meta.url))) {
+    assert.equal(corpus[file.replace('.wast', '')]?.retained, 0, file)
+    assert.ok(readFileSync(new URL(`supplement/${file}`, import.meta.url), 'utf8').includes(file), `${file} names the script`)
+  }
 })
 
 test('every difference from the manifest is named', () => {

@@ -30,9 +30,9 @@ priv struct Command {
 @derive(std.Json)
 priv struct Script { source_filename: str, commands: Vec<Command> }
 
-/// Commands of one script that are not run, by line.
+/// Commands of one script that are not run, by line. With `engine` "lean", only the model skips them.
 @derive(std.Json)
-pub struct Skipped { pub reason: str, pub lines: Vec<u64> }
+pub struct Skipped { pub reason: str, pub lines: Vec<u64>, pub engine: str = "" }
 
 pub struct Report {
     /// Assertions about float-free modules that hold, and those that were skipped.
@@ -128,6 +128,27 @@ priv fn is_expected(r: Refusal, assertion: str, text: str) -> bool {
     }
 }
 
+/// Compares the end of a call with what its command expects.
+priv fn check_result(c: Command, got: Result<Option<u64>, hematome.vm.Trap>) fails { Mismatch } {
+    if c.type == "assert_trap" || c.type == "assert_exhaustion" {
+        if !(got is .Err(code) && names_trap(c.text, code)) { fail Mismatch { what: "$got, want: ${c.text}" } }
+    } else {
+        // An action without an assertion only lists the types of its results.
+        let want: Option<u64> = if c.expected.is_empty() { .None } else if c.type == "action" { got.ok() ?? .None } else { .Some(number(c.expected[0])?) }
+        if got != .Ok(want) { fail Mismatch { what: "$got, want $want" } }
+    }
+}
+
+/// The lines that `engine` skips. Reports those without a command.
+priv fn skipped_lines(script: Script, skipped: [Skipped], engine: str, mut r: Report) -> Vec<u64> {
+    let lines: Vec<u64> = []
+    for s in skipped { if s.engine == "" || s.engine == engine { for line in s.lines { lines.push(line) } } }
+    for line in lines {
+        if !script.commands.any({ c => c.line == line }) { r.failures.push("$line: skipped, but there is no such command") }
+    }
+    lines
+}
+
 /// Runs one command about a float-free module.
 priv fn run_command(mut w: World, mut names: Names, c: Command, bytes: [u8]) fails { Mismatch } {
     match c.type {
@@ -151,13 +172,7 @@ priv fn run_command(mut w: World, mut names: Names, c: Command, bytes: [u8]) fai
         "action" | "assert_return" | "assert_trap" | "assert_exhaustion" => {
             let .Some(action) = c.action else { fail Mismatch { what: "no action" } }
             let got = perform(w, names, action)?
-            if c.type == "assert_trap" || c.type == "assert_exhaustion" {
-                if !(got is .Err(code) && names_trap(c.text, code)) { fail Mismatch { what: "$got, want: ${c.text}" } }
-            } else {
-                // An action without an assertion only lists the types of its results.
-                let want: Option<u64> = if c.expected.is_empty() { .None } else if c.type == "action" { got.ok() ?? .None } else { .Some(number(c.expected[0])?) }
-                if got != .Ok(want) { fail Mismatch { what: "$got, want $want" } }
-            }
+            check_result(c, got)?
         }
         _ => fail Mismatch { what: "unknown command ${c.type}" }
     }
@@ -169,11 +184,7 @@ pub fn run_script(json: str, modules: Map<str, Vec<u8>>, skipped: [Skipped]) -> 
     let r = Report {}
     let w = new_world()
     let names = Names { last: .None, named: Map.new() }
-    let lines: Vec<u64> = []
-    for s in skipped { for line in s.lines { lines.push(line) } }
-    for line in lines {
-        if !script.commands.any({ c => c.line == line }) { r.failures.push("$line: skipped, but there is no such command") }
-    }
+    let lines = skipped_lines(script, skipped, "", mut r)
     let empty: Vec<u8> = []
     for c in script.commands {
         let bytes: view Vec<u8> = match c.filename { .Some(f) => modules.get_view(f) ?? empty, .None => empty }
