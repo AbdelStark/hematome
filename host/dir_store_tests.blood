@@ -1,0 +1,175 @@
+namespace hematome.host
+
+/// The directories `paths` as mounts, in this order.
+priv fn mounts(paths: [str]) -> MountDirs needs { std.os.Libc } fails { std.os.Errno } {
+    let dirs = MountDirs.new()
+    errdefer dirs.close()
+    for path in paths { dirs.add(path)? }
+    move dirs
+}
+
+test "the store in a directory passes the suite" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            for (mount, path, text) in START {
+                let full = "$root/$mount/$path"
+                std.sys.Fs.make_dir_all(full[..last_slash(full)])?
+                std.sys.Fs.write(full, std.bytes.of_str(text))?
+            }
+            provide { DirStore(mounts(["$root/0", "$root/1"])?) } { store_suite()? }
+        })?
+    }
+}
+
+priv fn last_slash(path: str) -> u64 {
+    let at = 0u64
+    for i in 0..path.len { if path.byte(i) == 0x2F { at = i } }
+    at
+}
+
+/// A mount `m` with a file, a directory, links in each position and a pipe. `secret` is what
+/// the host has outside of it, if anything.
+priv fn build(root: str, secret: Option<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.make_dir_all("$root/m/dir")?
+    std.sys.Fs.write("$root/m/dir/file", std.bytes.of_str("inside"))?
+    for (target, link) in [
+        ("/etc", "etc"), ("dir", "sibling"), ("dir/file", "last"), ("nothing", "dangling"), ("../outside", "out"), ("../outside/secret", "secret"),
+        ("loop", "loop"), (".", "dir/self"),
+    ] {
+        std.sys.Fs.symlink(target, "$root/m/$link")?
+    }
+    let mkfifo = std.sys.command("mkfifo")
+    std.sys.arg(mut mkfifo, "$root/m/pipe")
+    let _ = std.sys.Process.run(mkfifo)?
+    if secret is .Some(text) {
+        std.sys.Fs.make_dir_all("$root/outside")?
+        std.sys.Fs.write("$root/outside/secret", std.bytes.of_str(text))?
+    }
+}
+
+priv fn guest(text: str) -> hematome.taint.Tainted { hematome.taint.Tainted.from_guest(std.bytes.of_str(text)) }
+
+/// What a guest gets for a series of calls, and the events in the audit log.
+priv fn calls(root: str) -> (Vec<str>, Vec<hematome.taint.AuditEvent>) needs { std.os.Libc } fails { std.os.Errno, hematome.cap.ManifestError } {
+    let text = "{'schema':'hematome.manifest/1','fs':{'mounts':[{'guest':'/m','source':'m','write':true}]}}"
+    let manifest = hematome.cap.Manifest.parse(std.bytes.of_str(text.replace("'", "\"")))?
+    let seen: Vec<str> = []
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    errdefer { let _ = std.sync.Mutex.into_inner(move events) }
+    let dirs = mounts(["$root/m"])?
+    provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Memory(events), DirStore(move dirs), hematome.cap.Fs.Policed(manifest) } {
+        for path in [
+            "/m", "/m/dir", "/m/dir/file", "/m/none", "/m/etc", "/m/etc/passwd", "/m/sibling", "/m/sibling/file", "/m/last", "/m/dangling", "/m/dangling/x",
+            "/m/out", "/m/out/secret", "/m/out/none", "/m/secret", "/m/secret/x", "/m/loop", "/m/dir/self/file", "/m/pipe", "/m/pipe/x",
+            "/outside/secret", "/outside", "/m/../outside/secret", "/etc/passwd",
+        ] {
+            let how = hematome.cap.WriteHow { create: false, truncate: false }
+            seen.push("$path read ${try hematome.cap.Fs.read(0, guest(path), 0, 99)}")
+            seen.push("$path stat ${try hematome.cap.Fs.stat(0, guest(path))}")
+            seen.push("$path list ${try hematome.cap.Fs.list(0, guest(path), 0, 999)}")
+            seen.push("$path write ${try hematome.cap.Fs.write(0, guest(path), 0, guest("INSIDE"), how)}")
+        }
+    }
+    (move seen, std.sync.Mutex.into_inner(move events))
+}
+
+test "no link and no pipe is followed, and the outcome does not depend on what is outside" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            build("$root/a", .Some("one"))?
+            build("$root/b", .Some("another secret"))?
+            build("$root/c", .None)?
+            let one = calls("$root/a")?
+            assert calls("$root/b")? == one && calls("$root/c")? == one
+            let (seen, events) = move one
+
+            let link = "Result.Err { error: CapError.Denied { reason: Reason.FsSymlink } }"
+            for path in [
+                "/m/etc", "/m/etc/passwd", "/m/sibling", "/m/sibling/file", "/m/last", "/m/dangling", "/m/dangling/x", "/m/out", "/m/out/secret", "/m/out/none",
+                "/m/secret", "/m/secret/x", "/m/loop", "/m/dir/self/file",
+            ] {
+                for op in ["read", "stat", "list", "write"] { assert seen.contains("$path $op $link") }
+            }
+            for op in ["read", "stat", "write"] { assert seen.contains("/m/pipe $op Result.Err { error: CapError.Io }") }
+            // 14 paths with a link and 4 outside of the mount, with 4 calls each. A denied write
+            // outside has a second event for its data.
+            assert events.len() == 14 * 4 + 4 * 5
+            assert std.sys.Fs.read("$root/a/outside/secret")? == std.bytes.of_str("one") && std.sys.Fs.read("$root/a/m/dir/file")? == std.bytes.of_str("INSIDE")
+        })?
+    }
+}
+
+test "a pipe is no file, even with a reader" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            build(root, .None)?
+            let m = std.os.DirFd.open_dir("$root/m")?
+            defer m.close_quiet()
+            let reader = m.open_at_bytes(std.bytes.of_str("pipe"), std.os.O_RDONLY | std.os.O_NONBLOCK, 0)?
+            defer std.os.close_quiet(move reader)
+            provide { DirStore(mounts(["$root/m"])?) } {
+                assert write("pipe", 0, "", KEEP)? == .Err(.Io) && write("pipe", 0, "x", TRUNCATE)? == .Err(.Io) && read(0, "pipe", 0, 9)? == .Err(.Io)
+            }
+        })?
+    }
+}
+
+test "a link cannot be created over, and a list has only what a guest can use" {
+    provide { std.sys.Host, std.os.Libc } {
+        std.test.with_temp_dir("hematome", { root =>
+            build(root, .Some("one"))?
+            provide { DirStore(mounts(["$root/m"])?) } {
+                for path in ["dangling", "out/new", "secret", "last"] {
+                    assert write(path, 0, "x", hematome.cap.WriteHow { create: true, truncate: true })? == .Err(.Denied { reason: .FsSymlink })
+                }
+                assert list("", 0, 99)? == .Ok(b"\x02\x03\x00dir".to_vec()) && list("dir", 0, 99)? == .Ok(b"\x01\x04\x00file".to_vec())
+                assert read(1, "dir/file", 0, 9)? == .Err(.Io)
+            }
+            assert !std.sys.Fs.exists("$root/m/nothing")? && !std.sys.Fs.exists("$root/outside/new")? && std.sys.Fs.read("$root/outside/secret")? == std.bytes.of_str("one")
+            assert std.sys.Fs.read("$root/m/dir/file")? == std.bytes.of_str("inside")
+        })?
+    }
+}
+
+/// Reads `d/file` 10,000 times: how often it had the content of the mount, was refused as a link, was
+/// missing or busy for a moment, or had anything else.
+priv fn read_often() -> (u64, u64, u64, u64) needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    let (inside, link, missing, wrong) = (0u64, 0u64, 0u64, 0u64)
+    for _ in 0..10000 {
+        match read(0, "d/file", 0, 99)? {
+            .Ok(text) => if text == std.bytes.of_str("inside") { inside += 1 } else { wrong += 1 }
+            .Err(.Denied { reason: .FsSymlink }) => link += 1
+            .Err(.NotFound) | .Err(.NotDir) | .Err(.Io) => missing += 1
+            .Err(_) => wrong += 1
+        }
+    }
+    (inside, link, missing, wrong)
+}
+
+test "a directory that becomes a link during 10,000 reads never leads outside" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        std.test.with_temp_dir("hematome", { root =>
+            for (at, text) in [("m/d", "inside"), ("outside", "outside")] {
+                std.sys.Fs.make_dir_all("$root/$at")?
+                std.sys.Fs.write("$root/$at/file", std.bytes.of_str(text))?
+            }
+            std.sys.Fs.symlink("../outside", "$root/m/link")?
+            let done = std.sync.Atomic.new(false)
+            provide { DirStore(mounts(["$root/m"])?) } {
+                let (inside, link, _, wrong) = scope {
+                    let swapper = fork {
+                        while !done.load(.Acquire) {
+                            for (from, to) in [("d", "kept"), ("link", "d"), ("d", "link"), ("kept", "d")] { std.sys.Fs.rename("$root/m/$from", "$root/m/$to") ?? () }
+                        }
+                    }
+                    let counts = try read_often()
+                    done.store(true, .Release)
+                    let _ = std.tasks.Task.join(move swapper)
+                    counts.ok() ?? (0, 0, 0, 1)
+                }
+                // Both states were there, so the test means something.
+                assert wrong == 0 && inside > 0 && link > 0
+            }
+        })?
+    }
+}
