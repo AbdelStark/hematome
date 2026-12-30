@@ -33,7 +33,7 @@ priv struct Source {
     code: [u8]
 }
 
-/// Compiles functions next to a memory of one to four pages, a mutable `i32` global 0, and a mutable
+/// Compiles functions next to a table of five elements, a memory of one to four pages, a mutable `i32` global 0, and a mutable
 /// `i64` global 1.
 priv fn module(functions: [Source]) -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
     let types: Vec<u8> = [functions.len().to_u8()]
@@ -54,6 +54,7 @@ priv fn module(functions: [Source]) -> hematome.wasm.Validated fails { hematome.
     let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
     section(mut m, 1, types)
     section(mut m, 3, funcs)
+    section(mut m, 4, [1, 0x70, 0, 5])
     section(mut m, 5, [1, 1, 1, 4])
     section(mut m, 6, [2, 0x7F, 1, 0x41, 0, 0x0B, 0x7E, 1, 0x42, 0, 0x0B])
     section(mut m, 10, bodies)
@@ -376,5 +377,46 @@ test "a call that cannot be paid for costs nothing" {
             assert (stop == .Finished) == (fuel == 5)
             assert m.fuel() == 0 && m.steps() == std.num.min(fuel - 2, 2)
         }
+    }
+}
+
+test "call_indirect checks bounds, then the element, then the type" {
+    // Function i has type i. Types 1 and 2 are equal. Function 0 calls element `parameter` as type 1.
+    let v = module([
+        Source { params: [I32], results: [I32], locals: [0], code: [0x41, 40, 0x20, 0, 0x11, 1, 0] }
+        Source { params: [I32], results: [I32], locals: [0], code: [0x20, 0, 0x41, 1, 0x6A] }
+        Source { params: [I32], results: [I32], locals: [1, 9, I64], code: [0x20, 0, 0x41, 2, 0x6A] }
+        Source { params: [I64], results: [I32], locals: [0], code: [0x41, 3] }
+        Source { params: [I32], results: [], locals: [0], code: [] }
+    ])?
+    let table: Vec<u32> = [2, 3, 4, 5, EMPTY]
+    let cases: Vec<(u64, Result<u64, Trap>)> = [
+        (0, .Ok(41)), (1, .Ok(42)), (2, .Err(.IndirectCallTypeMismatch)), (3, .Err(.IndirectCallTypeMismatch))
+        (4, .Err(.UninitializedElement)), (5, .Err(.TableOutOfBounds)), (0xFFFFFFFF, .Err(.TableOutOfBounds))
+    ]
+    for (index, want) in cases {
+        let m = Machine.new(Limits { fuel: 100, max_value_slots: 32 }, Memory.new(0, 0), [0, 0])
+        m.table = table.clone()
+        match m.invoke(v, 0, [index]) {
+            .Finished => assert want == .Ok(m.stack()[0])
+            // The call costs one unit, and its operands stay.
+            .Trapped { code } => assert want == .Err(code) && m.stack() == [index, 40, index] && m.fuel() == 97 && m.steps() == 2
+        }
+    }
+}
+
+test "an indirect call has the cost and limits of a direct one" {
+    let v = module([
+        Source { params: [], results: [], locals: [0], code: [0x41, 0, 0x11, 1, 0] }
+        Source { params: [], results: [], locals: [1, 9, I32], code: [] }
+    ])?
+    for (fuel, slots, depth, stop, left) in [
+        (6u64, 9u32, 2u32, Stop.Finished, 0u64), (3, 9, 2, .Trapped { code: .OutOfFuel }, 2)
+        (6, 8, 2, .Trapped { code: .ValueStackExceeded }, 2), (6, 8, 1, .Trapped { code: .CallDepthExceeded }, 2)
+    ] {
+        let m = Machine.new(Limits { fuel, max_value_slots: slots, max_call_depth: depth }, Memory.new(0, 0), [0, 0])
+        m.table = [2]
+        assert m.invoke(v, 0, []) == stop && m.fuel() == left
+        assert m.stack().len() == if stop == .Finished { 0 } else { 1 }
     }
 }

@@ -21,11 +21,16 @@ pub struct Frame {
     pub base: u32
 }
 
+/// Table entry without a function.
+priv const EMPTY: u32 = 0
+
 /// The state of one instance. Locals and operands share `slots`, which never grows, so the loop
 /// does not allocate. `func` is a function index of the module, where imports come first, and `op`
 /// is an index into the ops of the whole module.
 pub struct Machine {
     priv memory: Memory
+    /// One entry per element: the function index plus one, or `EMPTY`.
+    priv table: Vec<u32>
     priv globals: Vec<u64>
     priv slots: Vec<u64>
     priv top: u64
@@ -40,7 +45,7 @@ pub struct Machine {
 /// A machine with `limits.fuel` and the given memory and globals. An `i32` is zero-extended.
 pub fn Machine.new(limits: Limits, move memory: Memory, move globals: Vec<u64>) -> Machine {
     Machine {
-        memory: move memory, globals: move globals, slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
+        memory: move memory, table: [], globals: move globals, slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
         frames: Vec.with_capacity(limits.max_call_depth.to_u64()), func: 0, op: 0, fuel: limits.fuel, steps: 0, limits
     }
 }
@@ -95,6 +100,16 @@ priv fn Machine.enter(
     m.func = func
     m.op = f.entry.to_u64()
     m.top += locals
+}
+
+/// The function that `call_indirect` reaches through element `index`. Types are compared by
+/// structure, because equal types have equal canonical numbers.
+priv fn resolve(table: [u32], code: hematome.wasm.Validated, index: u32, type: u32) -> u32 fails { Trap } {
+    if index.to_u64() >= table.len() { fail Trap.TableOutOfBounds }
+    if table[index] == EMPTY { fail Trap.UninitializedElement }
+    let func = table[index] - 1
+    if code.signatures()[func] != code.types()[type] { fail Trap.IndirectCallTypeMismatch }
+    func
 }
 
 /// Removes `count` slots, below the top one if the branch carries it. Returns the new top.
@@ -167,10 +182,12 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                 base = m.frames[m.frames.len() - 1].base.to_u64()
                 next = last.return_op.to_u64()
             }
-            0x10 => {
+            0x10 | 0x11 => {
+                let indirect = i.code == 0x11
+                let func = if indirect { resolve(m.table, code, slots[sp - 1].to_u32(), i.arg)? } else { i.arg }
                 m.fuel = fuel
-                m.top = sp
-                let entered = try m.enter(mut slots, i.arg, funcs[i.arg - imported], next)
+                m.top = if indirect { sp - 1 } else { sp }
+                let entered = try m.enter(mut slots, func, funcs[func - imported], next)
                 fuel = m.fuel
                 match entered {
                     .Ok(_) => {
@@ -178,6 +195,7 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                         sp = m.top
                         next = m.op
                     }
+                    // The table index is still on the stack.
                     .Err(t) => {
                         if t == .OutOfFuel { fuel += 1 }
                         fail t
@@ -245,7 +263,7 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                 }
                 sp -= 1
             }
-            // Indirect calls follow in #27.
+            // Validation accepts no other instruction.
             _ => assert false
         }
         pc = next
