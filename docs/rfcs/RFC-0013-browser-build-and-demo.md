@@ -90,6 +90,10 @@ The site is plain HTML, CSS and ES modules. Documentation pages are generated fr
 
 A content security policy in a `meta` element allows only `'self'`, plus `'wasm-unsafe-eval'` for scripts. The page works by keyboard, respects reduced motion, does not use color as the only signal, and meets WCAG 2.2 AA contrast.
 
+### Interim site
+
+Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the guests of the test corpus in a module built from `site/demo`, without scenarios, capability toggles, share links or a step inspector. It rebuilds that module instead of using a tested artifact, and it is published from `ci.yml` after the gates that exist. The design below replaces it.
+
 ### Deployment
 
 The deploy workflow runs on `main`. Its deploy job depends on all jobs marked as deployment gates in [07-testing-strategy](../spec/07-testing-strategy.md#ci-gates). It downloads the tested `hematome.wasm` artifact and does not rebuild it. The page footer shows the commit and the SHA-256 of the module. Pull requests build the site but do not deploy it.

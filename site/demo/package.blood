@@ -1,0 +1,6 @@
+Package {
+    name: "hematome.site"
+    deps: [Dep { name: "hematome.wasm" }, Dep { name: "hematome.vm" }]
+    caps: []
+    ffi: Ffi { symbols: ["hmsite_*"] }
+}
