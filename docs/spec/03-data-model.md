@@ -1,0 +1,141 @@
+# 03. Data Model
+
+This document owns every number and code shared between components. Other documents reference these tables and do not restate values.
+
+## Run limits
+
+```blood
+namespace hematome.vm
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub fuel: u64
+    pub max_memory_pages: u32 = 256
+    pub max_call_depth: u32 = 1024
+    pub max_value_slots: u32 = 65536
+    pub max_host_calls: u32 = 10000
+    pub max_transcript_bytes: u64 = 67108864
+}
+```
+
+`fuel` has no default in the library. The CLI default is 100,000,000. The browser demo uses 5,000,000 fuel and 64 pages. One page is 65,536 bytes.
+
+## Structural limits
+
+The decoder enforces these before allocating proportional memory. They are fixed in v0.1.
+
+| Item | Limit | Item | Limit |
+|---|---|---|---|
+| Module size | 8 MiB | Function body | 1 MiB |
+| Types | 65,536 | Declared locals per function | 8,192 |
+| Functions | 65,536 | Block nesting | 1,024 |
+| Imports | 1,024 | `br_table` targets | 65,536 |
+| Exports | 65,536 | Table elements | 65,536 |
+| Globals | 4,096 | Data or element segments | 65,536 |
+| Parameters per type | 1,000 | Name length | 4,096 bytes |
+
+The conformance profile must pass under these limits. If a retained vector needs a larger value, this table changes, not the vector.
+
+## Values
+
+```blood
+pub enum Value { I32 { bits: u32 }, I64 { bits: u64 } }
+```
+
+The interpreter stores each value in one `u64` slot. An `i32` slot holds the zero-extended bits; its upper 32 bits are always zero, and step traces depend on that.
+
+## Trap codes
+
+Codes are stable across releases and appear in transcripts, step traces and the CLI report.
+
+| Code | Name | Cause |
+|---|---|---|
+| 1 | `Unreachable` | `unreachable` executed |
+| 2 | `IntegerDivideByZero` | Division or remainder by zero |
+| 3 | `IntegerOverflow` | Signed `MIN / -1` |
+| 4 | `MemoryOutOfBounds` | Load, store or host-call buffer outside memory |
+| 5 | `TableOutOfBounds` | `call_indirect` index outside the table |
+| 6 | `UninitializedElement` | `call_indirect` on an empty element |
+| 7 | `IndirectCallTypeMismatch` | `call_indirect` signature differs |
+| 8 | `OutOfFuel` | Remaining fuel is less than the instruction's cost |
+| 9 | `CallDepthExceeded` | Frames exceed `max_call_depth` |
+| 10 | `ValueStackExceeded` | Slots exceed `max_value_slots` |
+| 11 | `MemoryLimitExceeded` | Growth beyond `max_memory_pages` |
+| 12 | `CapabilityDenied` | Policy refused a host call in trap mode |
+| 13 | `ExfiltrationBlocked` | Credential material found in a request or reply |
+| 14 | `HostCallLimit` | `max_host_calls` or `max_transcript_bytes` reached |
+
+## Guest error codes
+
+Host imports return a non-negative result or one of these negative `i64` values.
+
+| Value | Name | Value | Name |
+|---|---|---|---|
+| -1 | `DENIED` | -6 | `UNREACHABLE` |
+| -2 | `INVALID` | -7 | `IO` |
+| -3 | `NOT_FOUND` | -8 | `EXISTS` |
+| -4 | `TOO_LARGE` | -9 | `NOT_DIR` |
+| -5 | `TIMEOUT` | -10 | `IS_DIR` |
+
+## Verdicts
+
+`Reason` is a fieldless enum. `Reason.code` maps it to a stable `u16` with an exhaustive `match`, so the numbers do not depend on declaration order.
+
+```blood
+@derive(Copy, Eq, Show) pub enum Reason { Allowed, NetNotGranted, NetScheme, ..  }
+pub fn Reason.code(r: Reason) -> u16
+pub fn Reason.from_code(code: u16) -> Option<Reason>
+```
+
+| Code | Name | Code | Name |
+|---|---|---|---|
+| 0 | `Allowed` | 202 | `FsTraversal` |
+| 100 | `NetNotGranted` | 203 | `FsScope` |
+| 101 | `NetScheme` | 204 | `FsWrite` |
+| 102 | `NetHost` | 205 | `FsSize` |
+| 103 | `NetPort` | 206 | `FsSymlink` |
+| 104 | `NetMethod` | 300 | `ClockNotGranted` |
+| 105 | `NetPath` | 400 | `SecretNotGranted` |
+| 106 | `NetRequestSize` | 401 | `SecretUse` |
+| 107 | `NetUrl` | 402 | `SecretBinding` |
+| 108 | `NetHeader` | 500 | `LeakOutbound` |
+| 200 | `FsNotGranted` | 501 | `LeakInbound` |
+| 201 | `FsPathSyntax` | | |
+
+The `NotGranted` codes are produced by the `DenyAll` layers. With a manifest, an ungranted import already fails at link time.
+
+A guest never sees a `Reason`. It appears in the transcript, the audit log and the demo inspector.
+
+## Capability manifest
+
+The manifest is JSON with schema identifier `hematome.manifest/1`. [RFC-0006](../rfcs/RFC-0006-capability-manifest-and-policy.md#manifest-schema) defines each field. Unknown fields, duplicate keys, and numbers outside their integer range are errors.
+
+## Binary formats
+
+Hand-specified binary formats use little-endian fixed-width integers. Variable data is a `u32` length followed by bytes. The compiler's own serialization derive is not used, because its layout is tied to a pre-alpha compiler version and the Lean and JavaScript readers need an independent definition.
+
+| Format | Magic | Version field | Specified in |
+|---|---|---|---|
+| Transcript | `HMTR` | `u16`, now 1 | RFC-0010 |
+| Step trace | `HMST` | `u16`, now 1 | RFC-0012 |
+
+JSON formats carry a `schema` string: `hematome.manifest/1`, `hematome.report/1`, `hematome.bench/1`.
+
+## Named invariants
+
+| ID | Invariant | Checked by |
+|---|---|---|
+| INV-CAP-1 | No guest instruction runs when any import is unknown, mistyped or ungranted | Link tests, escape suite |
+| INV-CAP-2 | A policy verdict is a function of the manifest, the request and the guest's own earlier allowed calls. It never depends on host state | Property tests, Lean theorem T4 |
+| INV-FUEL-1 | Every step costs at least 1 fuel, charged before the step has any effect | Lean theorem T1, parity |
+| INV-FUEL-2 | The cost of an operation is known before it starts | Unit tests, parity |
+| INV-MEM-1 | Every guest access lies in `[0, mem.size)` | Lean theorem T3, parity, fuzzing |
+| INV-SEC-1 | Credential bytes never enter guest memory | Canary scan in the escape suite |
+| INV-SEC-2 | A transport receives only `Cleared` values | Compile-refusal tests |
+| INV-SEC-3 | A scanner match always traps, whatever the denial mode | Escape suite |
+| INV-SEC-4 | Transcripts, logs and errors contain no credential bytes or digests of them | Canary scan |
+| INV-DET-1 | Core code uses no floats, clocks, randomness or unordered iteration | Lint gate, cross-target tests |
+| INV-TRAP-1 | A guest trap is a value; a Blood trap is a defect | Fuzzing |
+| INV-TRC-1 | Replay needs no host service | Function signature, replay tests |
+| INV-TRC-2 | Encoding a decoded transcript reproduces the same bytes | Property tests |
+| INV-SPEC-1 | A change to implementation code does not change `spec/` | Path gate |
+| INV-WEB-1 | `hematome.wasm` has an empty import section | Build gate |

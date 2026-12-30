@@ -1,0 +1,88 @@
+# 01. Architecture
+
+## Package graph
+
+The repository is one Blood workspace plus one Lean project. Package names are `hematome.<dir>`.
+
+| Directory | Responsibility | Depends on | Blood `caps` | FFI |
+|---|---|---|---|---|
+| `wasm/` | Binary decoder, validator, pre-resolved code | none | `[]` | no |
+| `vm/` | Interpreter, memory, tables, fuel register, traps | `wasm` | `[]` | no |
+| `taint/` | `Credential`, `Tainted`, `Cleared`, scanner, vault, audit sink | none | `[]` | no |
+| `cap/` | Capability services, manifest, policy, in-memory layers | `taint` | `[]` | no |
+| `trace/` | Transcript codec, recorder, replayer, fault layers | `cap`, `taint` | `[]` | no |
+| `sandbox/` | Embedding facade; binds guest imports to `cap` services | all above | `[]` | no |
+| `host/` | Live adapters: directory-backed `Fs`, HTTP transport, OS clock | `cap`, `taint`, `http` | `[.Fs, .Net, .Clock, .Random]` | `std.os.Libc` only |
+| `cli/` | `hematome run`, `inspect`, `replay` | `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio]` | no |
+| `web/` | `@export` surface of `hematome.wasm` | `sandbox` | `[]` | exports only |
+| `bridge/` | Optional signer and fault-plan adapters for sibling libraries | `cap`, `trace` | `[]` | no |
+| `escapes/` | Adversarial modules and refusal cases | `sandbox` (test) | `[]` | no |
+| `parity/` | Conformance runner, module generator, trace comparison | `vm`, `sandbox` (test) | `[.Fs, .Stdio]` | no |
+| `bench/` | Benchmark harness and JSON reporter | `sandbox` | `[.Fs, .Stdio]` | no |
+| `spec/` | Lean 4 model, proofs, trace emitter | none | n/a | n/a |
+| `site/` | Static site and browser demo | build outputs | n/a | n/a |
+
+`wasm`, `vm`, `taint`, `cap`, `trace` and `sandbox` form the **core**. The core declares `caps: []` and no `ffi` field, so the compiler refuses `std.Unsafe`, foreign symbols and every host service inside it.
+
+`host`, `web` and `bridge` are not in the PRD layout. They exist because `@export` functions and `std.os.Libc` calls require an `ffi` manifest entry, and giving that entry to a core package would void G6.
+
+### Dependency rules
+
+- The graph above is acyclic. `vm` does not know about capabilities; it calls a `HostBus` service that `sandbox` implements.
+- No core package depends on a third-party or first-party library package. The core uses only `std`.
+- `host` is the only package that performs I/O on behalf of a guest.
+
+A Blood manifest `caps` list limits what a package may provide itself. It does not limit services that a caller passes in. Reviewers must therefore check `needs` rows on public core functions; the only services a core function may need are defined in core packages.
+
+## Run lifecycle
+
+```
+bytes ──decode──▶ Module ──validate──▶ Validated ──link(manifest)──▶ Instance ──invoke──▶ Outcome
+                                                                       │  ▲
+                                                             host call │  │ reply
+                                                                       ▼  │
+                      Recorded ─▶ Policed(inspect, policy) ─▶ transport or in-memory layer
+```
+
+1. **Decode.** `wasm.decode` parses bytes under structural limits.
+2. **Validate.** `wasm.validate` type-checks the module and emits flat code with resolved branch targets.
+3. **Link.** `sandbox` matches each import with the guest ABI table and the manifest. An unknown, mistyped or ungranted import is a `LinkError`. No guest instruction has run at this point (INV-CAP-1).
+4. **Instantiate.** Memory, table and globals are allocated under the run limits. Data and element segments are bounds-checked before any is copied. The start function, if present, runs on the same fuel budget.
+5. **Invoke.** The interpreter runs the named export until it returns or traps.
+6. **Settle.** The vault scrubs its credentials, the transcript is sealed, and the caller receives an `Outcome`.
+
+The diagram and the list describe the same sequence.
+
+## Host call path
+
+A host import runs these stages in order:
+
+1. The machine charges fuel for the call, using sizes known before the call ([RFC-0004](../rfcs/RFC-0004-fuel-metering.md)).
+2. `sandbox` bounds-checks each guest pointer range and copies the request into a `Tainted` value.
+3. The `Recorded` layer opens a transcript record.
+4. The `Policed` layer inspects the request for credential material and evaluates the manifest policy.
+5. On approval, the base layer performs the effect using a `Cleared` value.
+6. The reply is scanned for credential bytes, then recorded, then copied into guest memory.
+
+Stages 3 to 5 are Blood layers over one service, wired as `provide { <transport>, Net.Policed, Net.Recorded }`. In Blood the last listed wrapper sits closest to the caller, so the recorder sees the guest's request first and the final reply last.
+
+## Trust boundaries
+
+| Boundary | Untrusted side | Enforcement |
+|---|---|---|
+| B1 module bytes | Module author | Structural limits, full validation |
+| B2 guest memory and calls | Running guest | Bounds checks, import table, policy, inspection |
+| B3 host replies | Remote servers, files | Size caps, inbound credential scan |
+| B4 transcript file | Anyone who can edit it | Checksum, strict decoder, divergence detection |
+| B5 share link | Anyone who can send a URL | Closed grammar; scenario ids only |
+
+## Concurrency
+
+One sandbox instance runs on one thread. The core spawns no tasks. Hosts may run many instances in parallel, because an instance shares no mutable state with another. The browser runs one instance per Web Worker.
+
+## Determinism rules for core code
+
+- No floating-point values.
+- No iteration over `Map` or `Set`; use sorted vectors when order is observable.
+- Fixed-width integers only, with explicit wrapping where Wasm wraps.
+- No dependence on allocation addresses, time, environment or thread identity.
