@@ -1,0 +1,155 @@
+namespace hematome.cap
+
+priv fn push_counted(mut out: Vec<u8>, bytes: [u8], width: u64) {
+    for i in 0..width { out.push((bytes.len() >> (8 * i)).to_u8()) }
+    out.push_bytes(bytes)
+}
+
+/// A request in the encoding of RFC-0005.
+priv fn encoded(method: u8, auth: u32, url: str, headers: [(str, str)], body: str) -> Vec<u8> {
+    let out: Vec<u8> = [method]
+    out.push_u32_le(auth)
+    push_counted(mut out, std.bytes.of_str(url), 4)
+    out.push_bytes([headers.len().to_u8(), 0])
+    for (name, value) in headers {
+        push_counted(mut out, std.bytes.of_str(name), 2)
+        push_counted(mut out, std.bytes.of_str(value), 4)
+    }
+    push_counted(mut out, std.bytes.of_str(body), 4)
+    move out
+}
+
+priv const NONE: u32 = 0xFFFFFFFF
+
+test "a request is read as it was written, and no prefix of it is one" {
+    let bytes = encoded(5, 7, "https://a/", [("accept", "*/*"), ("x", "")], "body")
+    let r = NetRequest.decode(bytes) ?? fail std.NotFound {}
+    assert r.method == .Patch && r.auth == .Some(7) && r.url == std.bytes.of_str("https://a/") && r.body == std.bytes.of_str("body")
+    assert r.headers.len() == 2 && r.headers[0].value == std.bytes.of_str("*/*") && r.headers[1].name == std.bytes.of_str("x")
+    assert r.size == bytes.len()
+    for n in 0..bytes.len() { assert NetRequest.decode(bytes[..n]) is .None }
+    bytes.push(0)
+    assert NetRequest.decode(bytes) is .None
+    for method in 0u8..=255 {
+        let known = NetRequest.decode(encoded(method, NONE, "", [], "")) is .Some(_)
+        assert known == (method >= 1 && method <= 6)
+    }
+    assert (NetRequest.decode(encoded(1, NONE, "", [], "")) ?? fail std.NotFound {}).auth == .None
+}
+
+test "arbitrary requests do not trap" {
+    let rng = std.rand.seeded(50)
+    let full = encoded(1, NONE, "https://a/", [("accept", "*/*")], "body")
+    let decoded = 0u64
+    for _ in 0..50000 {
+        let bytes = full.clone()
+        for _ in 0..1 + rng.below(3) { bytes[rng.below(bytes.len())] = [0u8, 1, 0xFF, 0x80][rng.below(4)] }
+        if NetRequest.decode(bytes) is .Some(_) { decoded += 1 }
+    }
+    assert decoded > 1000 && decoded < 49000
+}
+
+/// The results of one call, the requests that got to the transport, and the events of the audit log.
+priv struct Seen {
+    result: Result<Vec<u8>, CapError>
+    sent: u64
+    events: Vec<hematome.taint.AuditEvent>
+}
+
+priv fn manifest() -> Manifest fails { ManifestError } {
+    Manifest.parse(with("'net':{'allow':[{'scheme':'https','host':'a','methods':['POST'],'path_prefix':'/','max_reply_bytes':20}]},'secret':{'grants':[{'name':'s','use':'bearer','hosts':['a']}]}"))?
+}
+
+/// Sends `request` with a mock that answers it with `reply`, and a vault with `the-secret`.
+priv fn send(request: [u8], reply: str, max_reply: u32) -> Seen fails { ManifestError, hematome.taint.BadSecret } {
+    let m = manifest()?
+    let secrets = hematome.taint.SecretSet.new()
+    errdefer hematome.taint.SecretSet.scrub(move secrets)
+    secrets.add(hematome.taint.Credential.from_bytes(std.bytes.of_str("the-secret")), .Bearer)?
+    let fixtures: Vec<Fixture> = [Fixture { request: request.to_vec(), reply: std.bytes.of_str(reply) }]
+    let sent: std.sync.Mutex<Vec<Vec<u8>>> = std.sync.Mutex.new([])
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    let result = provide {
+        hematome.taint.Vault.Held(move secrets), hematome.taint.Audit.Memory(events), NetTransport.Mock(move fixtures), NetTransport.Logged(sent),
+        Net.Policed(m)
+    } {
+        try { Net.send(3, hematome.taint.Tainted.from_guest(request.to_vec()), max_reply)? }
+    }
+    Seen { result: move result, sent: std.sync.Mutex.into_inner(move sent).len(), events: std.sync.Mutex.into_inner(move events) }
+}
+
+priv fn event(reason: Reason, request_len: u64) -> hematome.taint.AuditEvent {
+    hematome.taint.AuditEvent { call: 3, capability: 1, reason: reason.code(), request_len }
+}
+
+test "an allowed request is sent once, and its reply comes back" {
+    let seen = send(encoded(3, NONE, "https://a/x", [], "hello"), "reply", 100)?
+    assert seen.result == .Ok(std.bytes.of_str("reply")) && seen.sent == 1 && seen.events == []
+}
+
+test "a denied request never gets to the transport" {
+    for (request, reason) in [
+        (encoded(1, NONE, "https://a/", [], ""), Reason.NetMethod),
+        (encoded(3, NONE, "https://b/", [], ""), .NetHost),
+        (encoded(3, NONE, "https://a/../b", [], ""), .NetUrl),
+        (encoded(3, NONE, "https://a/", [("Host", "b")], ""), .NetHeader),
+        (encoded(3, NONE, "https://a/", [], "x".repeat(65536)), .NetRequestSize),
+        // The verdict does not say that there is a credential in it.
+        (encoded(3, NONE, "https://b/", [], "the-secret"), .NetHost),
+        (encoded(3, 0, "https://a/", [], ""), .SecretUse),
+    ] {
+        let seen = send(request, "reply", 100)?
+        assert seen.result == .Err(.Denied { reason }) && seen.sent == 0 && seen.events == [event(reason, request.len())]
+    }
+}
+
+test "a request that is no request is invalid" {
+    let whole = encoded(3, NONE, "https://a/", [], "the-secret")
+    for request in [whole[..0].to_vec(), whole[..whole.len() - 1].to_vec(), encoded(3, 1, "https://a/", [], "")] {
+        let seen = send(request, "reply", 100)?
+        assert seen.result == .Err(.Invalid) && seen.sent == 0 && seen.events == [event(.Allowed, request.len())]
+    }
+}
+
+test "a credential in a request stops it before the transport" {
+    for request in [
+        encoded(3, NONE, "https://a/?q=the-secret", [], ""),
+        encoded(3, NONE, "https://a/", [("x-key", "the-secret")], ""),
+        encoded(3, NONE, "https://a/", [], "dGhlLXNlY3JldA=="),
+    ] {
+        let seen = send(request, "reply", 100)?
+        assert seen.result == .Err(.Denied { reason: .LeakOutbound }) && seen.sent == 0 && seen.events == [event(.LeakOutbound, request.len())]
+    }
+}
+
+test "a credential in a reply does not get to the guest" {
+    let seen = send(encoded(3, NONE, "https://a/", [], ""), "x: the-secret", 100)?
+    assert seen.result == .Err(.Denied { reason: .LeakInbound }) && seen.sent == 1 && seen.events == [event(.LeakInbound, 13)]
+}
+
+test "a reply is limited by the rule and by the buffer" {
+    let request = encoded(3, NONE, "https://a/", [], "")
+    assert send(request, "x".repeat(20), 100)?.result is .Ok(_)
+    assert send(request, "x".repeat(21), 100)?.result == .Err(.TooLarge)
+    assert send(request, "x".repeat(5), 5)?.result is .Ok(_)
+    assert send(request, "x".repeat(6), 5)?.result == .Err(.TooLarge)
+}
+
+/// A transport that does not follow its contract.
+priv layer NetTransport.Careless: NetTransport {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError } {
+        request.finish()
+        Vec.zeroed_u8(max_reply.to_u64() + 1)
+    }
+}
+
+test "a reply that ignores the limit is refused, and an unknown request is unreachable" {
+    let m = manifest()?
+    let request = encoded(3, NONE, "https://a/", [], "")
+    provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, NetTransport.Careless, Net.Policed(m) } {
+        assert (try { Net.send(0, hematome.taint.Tainted.from_guest(request.clone()), 5)? }) == .Err(.TooLarge)
+    }
+    provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, NetTransport.Mock([]), Net.Policed(m) } {
+        assert (try { Net.send(0, hematome.taint.Tainted.from_guest(request.clone()), 5)? }) == .Err(.Unreachable)
+    }
+}

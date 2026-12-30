@@ -34,7 +34,7 @@ Signatures are in [02-public-api](../spec/02-public-api.md#embedding-api). Typic
 let program = hematome.sandbox.load(bytes, config)?
 let outcome = provide {
     hematome.taint.Vault.Empty, hematome.taint.Audit.Discard,
-    hematome.cap.NetTransport.Mock(move fixtures), hematome.cap.Net.Policed,
+    hematome.cap.NetTransport.Mock(move fixtures), hematome.cap.Net.Policed(config.manifest),
     hematome.cap.Fs.DenyAll, hematome.cap.Clock.Virtual, hematome.cap.Secret.DenyAll,
     hematome.cap.Fuel.Fixed(config.limits.fuel)
 } {

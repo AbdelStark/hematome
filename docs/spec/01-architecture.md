@@ -43,7 +43,7 @@ bytes ──decode──▶ Module ──validate──▶ Validated ──link(
                                                                        │  ▲
                                                              host call │  │ reply
                                                                        ▼  │
-                      Recorded ─▶ Policed(inspect, policy) ─▶ transport or in-memory layer
+                      Recorded ─▶ Policed(policy, inspect) ─▶ transport or in-memory layer
 ```
 
 1. **Decode.** `wasm.decode` parses bytes under structural limits.
@@ -62,7 +62,7 @@ A host import runs these stages in order:
 1. The machine charges fuel for the call, using sizes known before the call ([RFC-0004](../rfcs/RFC-0004-fuel-metering.md)).
 2. `sandbox` bounds-checks each guest pointer range and copies the request into a `Tainted` value.
 3. The `Recorded` layer opens a transcript record.
-4. The `Policed` layer inspects the request for credential material and evaluates the manifest policy.
+4. The `Policed` layer evaluates the manifest policy. If the policy allows the request, the layer inspects it for credential material. The verdict about a denied request thus does not depend on the credentials.
 5. On approval, the base layer performs the effect using a `Cleared` value.
 6. The reply is scanned for credential bytes, then recorded, then copied into guest memory.
 

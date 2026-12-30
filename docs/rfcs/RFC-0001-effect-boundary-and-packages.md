@@ -53,7 +53,7 @@ pub service NetTransport {
     fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError };
 }
 
-pub layer Net.Policed: Net needs { NetTransport, hematome.taint.Vault, hematome.taint.Audit, Policy } { .. }
+pub layer Net.Policed(manifest: view Manifest): Net needs { NetTransport, hematome.taint.Vault, hematome.taint.Audit } { .. }
 ```
 
 The other pairs work in the same way:

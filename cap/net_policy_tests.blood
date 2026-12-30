@@ -4,7 +4,7 @@ priv fn rules() -> Manifest fails { ManifestError } {
     Manifest.parse(with("'net':{'allow':[{'scheme':'https','host':'api.example.com','methods':['GET','POST'],'path_prefix':'/v1','max_request_bytes':100},{'scheme':'https','host':'api.example.com','methods':['GET'],'path_prefix':'/files/','max_request_bytes':200},{'scheme':'http','host':'10.0.0.1','port':8080,'methods':['GET'],'path_prefix':'/'}]}"))?
 }
 
-priv fn judge(m: Manifest, method: Method, url: [u8], size: u64) -> Reason { check_net(m, NetRequest { method, url, headers: [], size }) }
+priv fn judge(m: Manifest, method: Method, url: [u8], size: u64) -> Reason { check_net(m, NetRequest { method, auth: .None, url, headers: [], body: [], size }) }
 
 test "each URL has its verdict" {
     let m = rules()?
@@ -121,8 +121,8 @@ test "the first check that fails gives the reason" {
     assert judge(Manifest.parse(with("'fuel':{}"))?, .Get, v1, 0) == .NetNotGranted
     // Headers come after the path and before the size.
     let bad = Header { name: std.bytes.of_str("Host"), value: [] }
-    assert check_net(m, NetRequest { method: .Get, url: v1, headers: [bad], size: 101 }) == .NetHeader
-    assert check_net(m, NetRequest { method: .Get, url: std.bytes.of_str("https://api.example.com/"), headers: [bad], size: 0 }) == .NetPath
+    assert check_net(m, NetRequest { method: .Get, auth: .None, url: v1, headers: [bad], body: [], size: 101 }) == .NetHeader
+    assert check_net(m, NetRequest { method: .Get, auth: .None, url: std.bytes.of_str("https://api.example.com/"), headers: [bad], body: [], size: 0 }) == .NetPath
 }
 
 test "two rules for one place allow what either allows" {

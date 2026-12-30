@@ -4,8 +4,11 @@ namespace hematome.cap
 /// A request in the encoding of RFC-0005, taken apart. Its bytes still belong to the encoding.
 pub struct NetRequest {
     pub method: Method
+    /// The handle of the secret that the host attaches.
+    pub auth: Option<u32>
     pub url: [u8]
     pub headers: Vec<Header>
+    pub body: [u8]
     /// Length of the encoding, which is what `max_request_bytes` limits.
     pub size: u64
 }
@@ -14,6 +17,57 @@ pub struct NetRequest {
 pub struct Header {
     pub name: [u8]
     pub value: [u8]
+}
+
+/// Reads the encoding of RFC-0005. Text is not checked here. `None` if a length does not fit, a method
+/// is unknown, or bytes are left.
+pub fn NetRequest.decode(bytes: [u8]) -> Option<NetRequest> from { bytes } {
+    let at = 0u64
+    let method = match (take(bytes, mut at, 1) ?? return .None)[0] {
+        1 => Method.Get
+        2 => Method.Head
+        3 => Method.Post
+        4 => Method.Put
+        5 => Method.Patch
+        6 => Method.Delete
+        _ => return .None
+    }
+    let handle = take_number(bytes, mut at, 4) ?? return .None
+    let url = take_counted(bytes, mut at, 4) ?? return .None
+    let count = take_number(bytes, mut at, 2) ?? return .None
+    let headers: Vec<Header> = []
+    for _ in 0..count {
+        let name = take_counted(bytes, mut at, 2) ?? return .None
+        let value = take_counted(bytes, mut at, 4) ?? return .None
+        headers.push(Header { name, value })
+    }
+    let body = take_counted(bytes, mut at, 4) ?? return .None
+    if at != bytes.len() { return .None }
+    let auth: Option<u32> = if handle == NO_AUTH { .None } else { .Some(handle.to_u32()) }
+    .Some(NetRequest { method, auth, url, headers: move headers, body, size: bytes.len() })
+}
+
+/// `auth_handle` of a request without a secret.
+priv const NO_AUTH: u64 = 0xFFFFFFFF
+
+priv fn take(bytes: [u8], mut at: u64, size: u64) -> Option<[u8]> from { bytes } {
+    if size > bytes.len() - at { return .None }
+    at += size
+    .Some(bytes[at - size..at])
+}
+
+/// A number of `width` bytes, the lowest one first.
+priv fn take_number(bytes: [u8], mut at: u64, width: u64) -> Option<u64> {
+    let raw = take(bytes, mut at, width) ?? return .None
+    let n = 0u64
+    for i in 0..width { n = n | raw[i].to_u64() << (8 * i) }
+    .Some(n)
+}
+
+/// Bytes after their length, which is a number of `width` bytes.
+priv fn take_counted(bytes: [u8], mut at: u64, width: u64) -> Option<[u8]> from { bytes } {
+    let size = take_number(bytes, mut at, width) ?? return .None
+    take(bytes, mut at, size)
 }
 
 /// The parts of a URL that `Url.parse` accepts.
@@ -69,11 +123,14 @@ priv fn read_port(digits: [u8]) -> Option<u16> {
 
 /// The verdict about a request. The first check that fails gives the reason, and a check fails if no
 /// rule passes it and all checks before it.
-pub fn check_net(m: Manifest, request: NetRequest) -> Reason {
-    let rules = if m.net is .Some(net) { net.allow.view_of() } else { return .NetNotGranted }
-    let url = Url.parse(request.url) ?? return .NetUrl
+pub fn check_net(m: Manifest, request: NetRequest) -> Reason { net_verdict(m, request).0 }
+
+/// The verdict, and `max_reply_bytes` of the first rule that allows the request.
+priv fn net_verdict(m: Manifest, request: NetRequest) -> (Reason, u32) {
+    let rules = if m.net is .Some(net) { net.allow.view_of() } else { return (.NetNotGranted, 0) }
+    let url = Url.parse(request.url) ?? return (.NetUrl, 0)
     let passed = 0u32
-    let fits = false
+    let max_reply: Option<u32> = .None
     for r in rules {
         let checks = [
             r.scheme == url.scheme, std.bytes.of_str(r.host) == url.host, r.port == url.port, r.methods.contains(request.method),
@@ -82,16 +139,17 @@ pub fn check_net(m: Manifest, request: NetRequest) -> Reason {
         let n = 0u32
         while n < 5 && checks[n.to_u64()] { n += 1 }
         passed = std.num.max(passed, n)
-        fits = fits || n == 5 && request.size <= r.max_request_bytes.to_u64()
+        if n == 5 && max_reply is .None && request.size <= r.max_request_bytes.to_u64() { max_reply = .Some(r.max_reply_bytes) }
     }
-    match passed {
+    let reason: Reason = match passed {
         0 => .NetScheme
         1 => .NetHost
         2 => .NetPort
         3 => .NetMethod
         4 => .NetPath
-        _ => if !request.headers.all({ h => is_header(h) }) { .NetHeader } else if fits { .Allowed } else { .NetRequestSize }
+        _ => if !request.headers.all({ h => is_header(h) }) { .NetHeader } else if max_reply is .Some(_) { .Allowed } else { .NetRequestSize }
     }
+    (reason, max_reply ?? 0)
 }
 
 /// A header that the guest may set. The name is an HTTP token, and the value has no line break.
