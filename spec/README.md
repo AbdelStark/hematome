@@ -8,7 +8,34 @@ The reference model of the hematome machine, in Lean 4.37.0 without external lib
 | `Statements.lean` | Every protected theorem, restated in full and proven by the model's theorem |
 | `Gate.lean` | Checks the axioms of everything in `Statements.lean` |
 | `Tests.lean` | Evaluated examples |
+| `Main.lean`, `cli.test.mjs` | The `hematome-spec` executable and its tests |
+| `VERSION` | Version of the model, which the implementation pins |
 | `gate/` | Script that runs all proof gates, and its tests |
+
+## Executable
+
+`lake build hematome-spec` builds `.lake/build/bin/hematome-spec`.
+
+```
+hematome-spec check MODULE...
+hematome-spec run   MODULE [--entry NAME] [--arg TYPE:VALUE]... [--fuel N] [--host SCRIPT]
+hematome-spec trace MODULE [the same options] -o FILE
+```
+
+- `check` decodes and validates each module and prints one JSON line for it, with the class (`valid`, `malformed` or `invalid`), the error code and the byte offset.
+- `run` calls an exported function and prints how the run ended. `ending` is 0 for a return and the trap code otherwise. 64-bit numbers are strings.
+- `trace` does the same and writes a step trace. The file appears only when the run has ended.
+- `--entry` defaults to `run`, and `--fuel` to 100,000,000. Arguments look like `i32:7` or `i64:-1`.
+- `--host` names a host script. Without one, every host call is denied.
+
+[RFC-0012](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#step-trace-format) defines the step trace and the host script.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The modules are valid, or the run ended with a return or a trap |
+| 1 | A file cannot be read or written |
+| 2 | Wrong usage, unknown entry, wrong arguments or a malformed host script |
+| 3 | A module was rejected |
 
 ## Gates
 
@@ -16,6 +43,7 @@ The reference model of the hematome machine, in Lean 4.37.0 without external lib
 cd spec
 lake build                          # the model and the statements
 lake exe hematome-spec-tests        # evaluated examples
+lake build hematome-spec && node --test cli.test.mjs
 node gate/gate.mjs                  # all proof gates
 node --test 'gate/*.test.mjs'       # tests of the gates themselves
 ```
