@@ -1,0 +1,162 @@
+namespace hematome.vm
+
+/// A module from its sections. The bytes of a section start after its size.
+priv fn sections(parts: [(u8, [u8])]) -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    for (id, contents) in parts { section(mut m, id, contents) }
+    hematome.wasm.validate(hematome.wasm.decode(m)?)?
+}
+
+/// A host function `(address: i32, length: i32, value: i64) -> i64`. It reads the range and
+/// the 64 bytes at address `length`, writes the value to the first address, and returns the remaining
+/// fuel. The value 99 is denied.
+layer HostBus.Stub: HostBus {
+    fn buffers(import: u32, args: [u64]) -> Buffers {
+        let addr = args[0].to_u32()
+        Buffers {
+            inputs: [Range { addr, len: args[1].to_u32() }, Range { addr: args[1].to_u32(), len: 64 }], output: Range { addr, len: 8 }
+        }
+    }
+    fn call(import: u32, args: [u64], mut memory: Memory, fuel: u64) -> HostResult {
+        assert import == 0 && args.len() == 3
+        if args[2] == 99 { return .Trap { code: .CapabilityDenied } }
+        let reply: Vec<u8> = Vec.filled(8, 0)
+        std.bytes.store_u64_le_slice(mut reply, 0, args[2])
+        assert memory.write(args[0].to_u32(), reply)
+        .Value { bits: fuel }
+    }
+}
+
+/// Functions 1 and 2 pass their parameters to the stub, function 2 through the table.
+priv fn caller() -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    sections([
+        (1, [1, 0x60, 3, I32, I32, I64, 1, I64]), (2, [1, 1, 0x68, 1, 0x66, 0, 0]), (3, [2, 0, 0])
+        (4, [1, 0x70, 0, 1]), (5, [1, 0, 1]), (9, [1, 0, 0x41, 0, 0x0B, 1, 0])
+        (10, [2, 10, 0, 0x20, 0, 0x20, 1, 0x20, 2, 0x10, 0, 0x0B, 13, 0, 0x20, 0, 0x20, 1, 0x20, 2, 0x41, 0, 0x11, 0, 0, 0x0B])
+    ])?
+}
+
+test "a host call receives its arguments and can write to memory" {
+    let v = caller()?
+    for func in 1..=2u32 {
+        let m = Machine.new(v, Limits { fuel: 100 }, [])?
+        provide { HostBus.Stub } {
+            assert m.initialize(v) == .Finished
+            assert m.invoke(v, func, [65528, 5, 0x1122334455667788]) == .Finished
+        }
+        // The arguments, the call (65, two blocks of request, one block of reply) and the return.
+        let before = if func == 1 { 3 } else { 4 }
+        assert m.stack() == [100 - before - 68] && m.fuel() == 100 - before - 69 && m.steps() == before + 1
+        assert m.host_calls() == 1
+        let .Some(bytes) = m.memory().slice(65528, 8) else { assert false }
+        assert bytes == [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
+    }
+}
+
+test "a host call checks fuel, then its limit, then ranges, and then asks the host" {
+    let v = caller()?
+    // Each case removes the first problem of the case before.
+    let cases: Vec<(u64, u32, u64, u64, Trap, u64, u32)> = [
+        (70, 0, 65529, 99, .OutOfFuel, 67, 0), (71, 0, 65529, 99, .HostCallLimit, 0, 0)
+        (71, 1, 65529, 99, .MemoryOutOfBounds, 0, 0), (71, 1, 65528, 99, .CapabilityDenied, 0, 1)
+    ]
+    for (fuel, max_host_calls, addr, value, trap, left, calls) in cases {
+        for func in 1..=2u32 {
+            // Function 2 also pushes the table index.
+            let extra = func.to_u64() - 1
+            let m = Machine.new(v, Limits { fuel: fuel + extra, max_host_calls }, [])?
+            provide { HostBus.Stub } {
+                assert m.initialize(v) == .Finished
+                assert m.invoke(v, func, [addr, 1, value]) == .Trapped { code: trap }
+            }
+            assert m.fuel() == left && m.host_calls() == calls && m.steps() == 3 + extra
+            // The index is gone as soon as the call is paid for. The arguments stay.
+            let height = if func == 2 && trap == .OutOfFuel { 7u64 } else { 6 }
+            assert m.stack().len() == height && m.stack()[0..6] == [addr, 1, value, addr, 1, value]
+            for b in m.memory().bytes { assert b == 0 }
+        }
+    }
+}
+
+test "a request range past the end traps, whatever the reply" {
+    let v = caller()?
+    let m = Machine.new(v, Limits { fuel: 1 << 40 }, [])?
+    provide { HostBus.Stub } {
+        assert m.invoke(v, 1, [0, 65537, 1]) == .Trapped { code: .MemoryOutOfBounds }
+        assert m.invoke(v, 1, [0xFFFFFFFF, 0xFFFFFFFF, 1]) == .Trapped { code: .MemoryOutOfBounds }
+        // The second range ends one byte too late, and then at the last byte.
+        assert m.invoke(v, 1, [0, 65473, 1]) == .Trapped { code: .MemoryOutOfBounds }
+        assert m.invoke(v, 1, [0, 65472, 1]) == .Finished
+    }
+}
+
+/// Type `[] -> []`, function 0, a table of three elements and a memory of one page.
+priv fn segments(elements: [u8], data: [u8]) -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    sections([
+        (1, [1, 0x60, 0, 0]), (3, [1, 0]), (4, [1, 0x70, 0, 3]), (5, [1, 0, 1]), (9, elements)
+        (10, [1, 2, 0, 0x0B]), (11, data)
+    ])?
+}
+
+priv fn initialized(v: hematome.wasm.Validated, imported_globals: [u64]) -> (Stop, Machine) {
+    let .Ok(m) = try Machine.new(v, Limits { fuel: 10 }, imported_globals) else { assert false }
+    provide { HostBus.Unused } {
+        let stop = m.initialize(v)
+        (stop, move m)
+    }
+}
+
+test "segments fill table and memory up to the last entry" {
+    // Elements at 1, and later ones overwrite earlier ones. Data at 65534.
+    let v = segments([1, 0, 0x41, 1, 0x0B, 2, 0, 0], [2, 0, 0x41, 0xFE, 0xFF, 3, 0x0B, 2, 7, 8, 0, 0x41, 0xFF, 0xFF, 3, 0x0B, 1, 9])?
+    let (stop, m) = initialized(v, [])
+    assert stop == .Finished && m.table == [EMPTY, 1, 1] && m.memory.bytes[65534] == 7 && m.memory.bytes[65535] == 9
+    // Empty segments may start at the end, but not after it.
+    let v = segments([1, 0, 0x41, 3, 0x0B, 0], [1, 0, 0x41, 0x80, 0x80, 4, 0x0B, 0])?
+    assert initialized(v, []).0 == .Finished
+    let v = segments([1, 0, 0x41, 4, 0x0B, 0], [0])?
+    assert initialized(v, []).0 == .Trapped { code: .TableOutOfBounds }
+    let v = segments([0], [1, 0, 0x41, 0x81, 0x80, 4, 0x0B, 0])?
+    assert initialized(v, []).0 == .Trapped { code: .MemoryOutOfBounds }
+}
+
+test "nothing is copied if a later segment is out of bounds" {
+    // Good and bad element segments, and good data.
+    let bad_table = segments([2, 0, 0x41, 0, 0x0B, 1, 0, 0, 0x41, 2, 0x0B, 2, 0, 0], [1, 0, 0x41, 0, 0x0B, 1, 7])?
+    let (stop, m) = initialized(bad_table, [])
+    assert stop == .Trapped { code: .TableOutOfBounds } && m.table == [EMPTY, EMPTY, EMPTY] && m.memory.bytes[0] == 0
+    // Good elements, and good and bad data. An offset of -1 is the last address.
+    let bad_data = segments([1, 0, 0x41, 0, 0x0B, 1, 0], [2, 0, 0x41, 0, 0x0B, 1, 7, 0, 0x41, 0x7F, 0x0B, 2, 8, 9])?
+    let (stop, m) = initialized(bad_data, [])
+    assert stop == .Trapped { code: .MemoryOutOfBounds } && m.table == [EMPTY, EMPTY, EMPTY] && m.memory.bytes[0] == 0
+}
+
+test "the start function shares the fuel" {
+    // Function 0 increments global 0 and is the start function. It takes four steps and a return.
+    let v = sections([
+        (1, [1, 0x60, 0, 0]), (3, [1, 0]), (6, [1, I32, 1, 0x41, 5, 0x0B]), (8, [0])
+        (10, [1, 9, 0, 0x23, 0, 0x41, 1, 0x6A, 0x24, 0, 0x0B])
+    ])?
+    let (stop, m) = initialized(v, [])
+    assert stop == .Finished && m.globals() == [6] && m.fuel() == 5 && m.steps() == 4
+    assert launch(mut m, v, 0, []) == .Finished && m.globals() == [7] && m.fuel() == 0 && m.steps() == 8
+    let short = Machine.new(v, Limits { fuel: 3 }, [])?
+    provide { HostBus.Unused } { assert short.initialize(v) == .Trapped { code: .OutOfFuel } }
+    assert short.globals() == [5] && short.steps() == 3
+}
+
+test "constant expressions read imported globals" {
+    // Global 1 and a data offset have the value of the imported global 0.
+    let v = sections([
+        (2, [1, 1, 0x68, 1, 0x67, 3, I32, 0]), (5, [1, 0, 1]), (6, [1, I32, 0, 0x23, 0, 0x0B])
+        (11, [1, 0, 0x23, 0, 0x0B, 1, 9])
+    ])?
+    let (stop, m) = initialized(v, [300])
+    assert stop == .Finished && m.globals() == [300, 300] && m.memory.bytes[300] == 9
+}
+
+test "initial memory above the limit is refused" {
+    let v = sections([(5, [1, 0, 3])])?
+    assert (try Machine.new(v, Limits { fuel: 1, max_memory_pages: 2 }, []) ).err() == .Some(MemoryTooLarge { pages: 3 })
+    assert Machine.new(v, Limits { fuel: 1, max_memory_pages: 3 }, [])?.memory().pages() == 3
+}

@@ -3,6 +3,8 @@ namespace hematome.wasm
 
 /// Size of one page of linear memory in bytes.
 pub const PAGE_BYTES: u64 = 65536
+/// Pages that 32-bit addresses can reach.
+pub const MAX_PAGES: u32 = 65536
 
 /// Structural limits. `docs/spec/03-data-model.md#structural-limits` owns the values.
 priv const MAX_MODULE_BYTES: u64 = 8388608
