@@ -108,14 +108,16 @@ The interpreter loop in `vm/machine.blood` is the hot path. [Section 08](docs/sp
 
 - It performs no heap allocation. `vm/budget_tests.blood` runs a workload under `@budget(max_heap_allocs: 0)`, which traps at the first one. In Blood, `.clone()` and the accessors that return owned values, such as `Vec.get`, allocate. An instruction that the workload does not reach needs to be added to it.
 - `memory.grow` is the exception, because new pages have to come from somewhere. The guest pays for them.
+- `bench/unmetered/` is a copy without charges for fuel. After a change of `vm/`, write it again with `node bench/unmetered.mjs`.
 - Work for tracing goes into the `Tracer` implementation of `vm/trace.blood`, not into the loop.
 
-Two functions open a deliberate hole, and the gate limits their callers in every package, tests included:
+Three names open a deliberate hole, and the gate limits their use in every package, tests included:
 
-| Function | Only used in |
+| Name | Only used in |
 |---|---|
 | `Vault.attach` | `host` |
 | `Tainted.peek_uninspected` | `cap` |
+| `hematome.unmetered`, the machine without fuel | `bench` |
 
 ## License
 

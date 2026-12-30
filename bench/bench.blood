@@ -1,2 +1,28 @@
 /// Benchmark harness and JSON reporter. See RFC-0016.
 namespace hematome.bench
+
+/// Measures everything and prints the report. Prints nothing to standard output if a workload is wrong.
+/// `hold N` is for the process whose memory is measured.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let args = std.os.args()
+    let why = try {
+        if args.len() == 2 && args[0] == "hold" {
+            std.sys.Stdio.write_out("${hold(integer(args[1])?)?}")?
+            return 0
+        }
+        if !args.is_empty() { fail Problem { why: "it takes no arguments" } }
+        let runner = Runner.of_this_machine()?
+        let results = measure_all(workloads()?, true)?
+        std.sys.Stdio.write_out(report(runner, results))?
+        return 0
+    } catch {
+        Problem { why } => why.clone()
+        std.sys.IoError { kind, path } => "$path: $kind"
+    }
+    std.sys.Stdio.eprintln("bench: $why")
+    1
+}
+
+/// Why there is no report.
+@derive(Eq, Show)
+priv struct Problem { why: str }

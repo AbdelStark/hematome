@@ -1,0 +1,143 @@
+/// The measurements of RFC-0016.
+namespace hematome.bench
+
+const WARMUP: u64 = 5
+const SAMPLES: u64 = 30
+/// A cold start is short, so it needs more.
+const COLD_WARMUP: u64 = 100
+const COLD_SAMPLES: u64 = 1000
+const INSTANCES: u64 = 100
+
+/// Measures P1 to P5. Every run is checked, also those of the warmup. The processes whose memory is
+/// measured are left out without `processes`.
+priv fn measure_all(all: [Workload], processes: bool) -> Vec<Metric>
+needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let results: Vec<Metric> = []
+    for w in all {
+        let l = load(w)?
+        match w.id {
+            "tiny" => {
+                results.push(cold_start(w, l)?)
+                if processes { results.push(memory(w)?) }
+            }
+            "calls" => results.push(transcript(w, l)?)
+            _ => results.push(throughput(w, l)?)
+        }
+        if w.id == "loop" { results.push(overhead(w, l)?) }
+    }
+    results
+}
+
+priv fn checked(w: Workload, o: hematome.sandbox.Outcome) fails { Problem } {
+    if !returned(o, w.result) { fail Problem { why: "${w.id} gives ${o.ending} and not ${w.result}" } }
+}
+
+/// P2: instructions in a second of `invoke`, which also creates the instance and hashes its memory.
+priv fn throughput(w: Workload, l: Loaded) -> Metric fails { Problem } {
+    let samples: Vec<i64> = []
+    for i in 0..WARMUP + SAMPLES {
+        let start = std.perf.now_ns()
+        let o = run(l.program, l.config, w.args)?
+        let time = std.perf.now_ns() - start
+        checked(w, o)?
+        if i >= WARMUP { samples.push((o.steps * 1_000_000_000 / time).to_i64()) }
+    }
+    Metric { id: w.id.clone(), metric: "instructions_per_second", unit: "1/s", warmup: WARMUP, samples: move samples, fuel: w.fuel }
+}
+
+/// P1: from the bytes of a module to the result of its one instruction.
+priv fn cold_start(w: Workload, l: Loaded) -> Metric fails { Problem } {
+    let samples: Vec<i64> = []
+    for i in 0..COLD_WARMUP + COLD_SAMPLES {
+        let start = std.perf.now_ns()
+        let o = run(program(w, l.module, l.config)?, l.config, w.args)?
+        let time = std.perf.now_ns() - start
+        checked(w, o)?
+        if i >= COLD_WARMUP { samples.push(time.to_i64()) }
+    }
+    Metric { id: w.id.clone(), metric: "cold_start", unit: "ns", warmup: COLD_WARMUP, samples: move samples, fuel: w.fuel }
+}
+
+/// P5: bytes of the transcript for 1,000 host calls. It is the same in each run.
+priv fn transcript(w: Workload, l: Loaded) -> Metric fails { Problem } {
+    let (o, bytes) = hosted(l.program, l.config, w.args, true)?
+    checked(w, o)?
+    Metric { id: w.id.clone(), metric: "transcript_per_1000_calls", unit: "bytes", warmup: 0, samples: [(bytes * 1000 / o.host_calls).to_i64()], fuel: w.fuel }
+}
+
+/// P3: how much longer the machine takes than its copy without charges for fuel, in pairs of runs.
+priv fn overhead(w: Workload, l: Loaded) -> Metric fails { Problem } {
+    let code = validated(l.module)?
+    let args: Vec<u64> = [(hematome.vm.Value.parse(a) ?? assert false).slot() for a in w.args]
+    let samples: Vec<i64> = []
+    for i in 0..WARMUP + SAMPLES {
+        let (metered, unmetered) = (time_metered(w, code, args)?, time_unmetered(w, code, args)?)
+        if i >= WARMUP { samples.push((metered - unmetered) * 10_000 / unmetered) }
+    }
+    Metric { id: w.id.clone(), metric: "metering_overhead", unit: "percent", warmup: WARMUP, samples: move samples, hundredths: true, fuel: w.fuel }
+}
+
+priv fn validated(module: [u8]) -> hematome.wasm.Validated fails { Problem } {
+    let m = hematome.wasm.decode(module) catch { e => fail Problem { why: "a module is malformed: $e" } }
+    hematome.wasm.validate(move m) catch { e => fail Problem { why: "a module is invalid: $e" } }
+}
+
+priv layer NoHost: hematome.vm.HostBus {
+    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { assert false }
+    fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult { assert false }
+}
+
+priv layer NoUnmeteredHost: hematome.unmetered.HostBus {
+    fn buffers(import: u32, args: [u64]) -> hematome.unmetered.Buffers { assert false }
+    fn call(import: u32, args: [u64], mut memory: hematome.unmetered.Memory, fuel: u64) -> hematome.unmetered.HostResult { assert false }
+}
+
+priv fn time_metered(w: Workload, code: hematome.wasm.Validated, args: [u64]) -> i64 fails { Problem } {
+    let start = std.perf.now_ns()
+    let m = hematome.vm.Machine.new(code, hematome.vm.Limits { fuel: w.fuel }, []) catch { _ => fail Problem { why: "${w.id} needs too much memory" } }
+    let stop = provide { NoHost } { m.invoke(code, 0, args) }
+    let time = std.perf.now_ns() - start
+    if stop != .Finished || !is_result(m.stack(), w.result) { fail Problem { why: "${w.id} is wrong with metering" } }
+    time.to_i64()
+}
+
+priv fn time_unmetered(w: Workload, code: hematome.wasm.Validated, args: [u64]) -> i64 fails { Problem } {
+    let start = std.perf.now_ns()
+    let m = hematome.unmetered.Machine.new(code, hematome.unmetered.Limits { fuel: w.fuel }, []) catch { _ => fail Problem { why: "${w.id} needs too much memory" } }
+    let stop = provide { NoUnmeteredHost } { m.invoke(code, 0, args) }
+    let time = std.perf.now_ns() - start
+    if stop != .Finished || !is_result(m.stack(), w.result) || m.fuel() != w.fuel { fail Problem { why: "${w.id} is wrong without metering" } }
+    time.to_i64()
+}
+
+priv fn is_result(stack: [u64], result: str) -> bool { hematome.vm.Value.parse(result) is .Some(v) && stack == [v.slot()] }
+
+/// P4: the peak memory of a process that holds instances of a guest without memory, for each of them.
+priv fn memory(w: Workload) -> Metric needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let program = std.sys.Process.self_path()?
+    let samples: Vec<i64> = []
+    for i in 0..WARMUP + SAMPLES {
+        let with = integer(output(program, ["hold", "$INSTANCES"])?)?.to_i64()
+        let without = integer(output(program, ["hold", "0"])?)?.to_i64()
+        if i >= WARMUP { samples.push((with - without) / INSTANCES.to_i64()) }
+    }
+    Metric { id: w.id.clone(), metric: "memory_per_instance", unit: "bytes", warmup: WARMUP, samples: move samples, fuel: w.fuel }
+}
+
+/// Keeps `count` instances of `tiny` that have run, and gives the peak memory of this process.
+priv fn hold(count: u64) -> u64 needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let all = workloads()?
+    let at = all.find_index({ w => w.id == "tiny" }) ?? fail Problem { why: "there is no workload tiny" }
+    let l = load(all[at])?
+    let held: Vec<hematome.vm.Machine> = []
+    for _ in 0..count {
+        let (o, machine, _) = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(all[at].fuel) } {
+            l.program.invoke_machine("run", []) catch { e => fail Problem { why: "tiny cannot be called: $e" } }
+        }
+        checked(all[at], o)?
+        held.push(move machine)
+    }
+    let peak = std.perf.peak_rss_bytes() ?? fail Problem { why: "this system does not report the peak memory" }
+    assert held.len() == count
+    peak
+}

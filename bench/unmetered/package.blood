@@ -1,0 +1,6 @@
+Package {
+    name: "hematome.unmetered"
+    deps: [Dep { name: "hematome.wasm" }]
+    caps: []
+    test_caps: [.Fs]
+}

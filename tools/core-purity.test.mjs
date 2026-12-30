@@ -53,6 +53,9 @@ test('restricts callers', () => {
   assert.equal(checkSource('cli', 'cli/a.blood', attach).length, 1)
   assert.deepEqual(checkSource('cap', 'cap/a.blood', peek), [])
   assert.equal(checkSource('host', 'host/a.blood', peek).length, 1)
+  const machine = 'fn f() { hematome.unmetered.Machine.new(c, l, []) }'
+  assert.deepEqual(checkSource('bench', 'bench/a.blood', machine), [])
+  for (const pkg of ['sandbox', 'cli']) assert.equal(checkSource(pkg, `${pkg}/a.blood`, machine).length, 1)
   assert.deepEqual(checkSource('taint', 'taint/a.blood', 'pub fn Tainted.peek_uninspected(t: Tainted) -> [u8] from { t } {}'), [])
 })
 

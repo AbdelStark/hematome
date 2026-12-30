@@ -13,10 +13,12 @@ const FORBIDDEN = [
   [/(?<![A-Za-z])f(16|32|64)(?![A-Za-z0-9])/g, 'floating point'],
 ]
 
-// Functions that open a deliberate hole. The declaring line itself starts with `fn`.
+// Names that open a deliberate hole. The declaring line itself starts with `fn`.
 const RESTRICTED = [
   { call: /(?<!\bfn )\bVault\.attach\b/g, name: 'Vault.attach', only: 'host' },
   { call: /(?<!\bfn Tainted\.)\bpeek_uninspected\b/g, name: 'Tainted.peek_uninspected', only: 'cap' },
+  // The machine without charges for fuel.
+  { call: /\bhematome\.unmetered\b/g, name: 'hematome.unmetered', only: 'bench' },
 ]
 
 /// Blanks out comments and character literals, and keeps string text because strings can hold

@@ -19,7 +19,8 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `escapes/` | Adversarial modules and refusal cases, cross-target replay | `vm`, `taint`, `cap`, `trace`, `sandbox` | `[.Fs, .Stdio, .Env, .Random]` | exports only |
 | `parity/` | Conformance runner, module generator, trace comparison | `wasm`, `vm`, `sandbox` | `[.Fs, .Stdio, .Env, .Process]` | no |
 | `examples/` | A program that embeds hematome | `sandbox`, `vm`, `cap`, `taint` | `[.Stdio]` | no |
-| `bench/` | Benchmark harness and JSON reporter | `vm`, `cap`, `sandbox` | `[.Fs, .Stdio]` | no |
+| `bench/` | Benchmark harness and JSON reporter | `wasm`, `vm`, `cap`, `sandbox`, `bench/unmetered` | `[.Fs, .Stdio, .Env, .Process, .Clock]` | no |
+| `bench/unmetered/` | Generated copy of `vm` without charges for fuel, only for `bench` | `wasm` | `[]` | no |
 | `spec/` | Lean 4 model, proofs, trace emitter | none | n/a | n/a |
 | `site/` | Static site and browser demo | build outputs | n/a | n/a |
 

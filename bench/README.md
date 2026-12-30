@@ -1,6 +1,29 @@
 # Benchmarks
 
-The guests that hematome is measured with. [RFC-0016](../docs/rfcs/RFC-0016-benchmarks.md) has the design. There is no harness yet, so there are no numbers.
+Measures hematome with fixed guests. [RFC-0016](../docs/rfcs/RFC-0016-benchmarks.md) has the design.
+
+```sh
+blood run bench --release > bench.json     # about a minute
+node bench/schema.mjs bench.json           # checks the report against schema.json
+```
+
+The report has the commit, the versions of the tools, the processor and the size of the memory. It has no name of the machine or of its user. `BENCH_RUNNER` sets the class of the runner, which is `local` without it. Two reports can only be compared if the class and the processor are equal.
+
+If a workload gives a wrong result, also in the warmup, the harness says so, prints no report and exits with 1.
+
+## Metrics
+
+| Metric | Unit | What is measured |
+|---|---|---|
+| `instructions_per_second` | 1/s | Completed steps in a second of `Program.invoke`, which also creates the instance and hashes its memory |
+| `metering_overhead` | percent | How much longer the machine takes for `loop` than the same machine without charges for fuel, in pairs of runs |
+| `cold_start` | ns | From the bytes of `tiny` to its result: `load` and `invoke` |
+| `memory_per_instance` | bytes | Peak memory of a process that holds 100 instances of `tiny`, less that of a process that holds none, divided by 100 |
+| `transcript_per_1000_calls` | bytes | Size of the transcript of `calls`, for 1,000 host calls. It is the same in each run, so there is one sample |
+
+Each result has the median and the quartiles of its samples. A noisy machine gives wide quartiles, so close other programs first.
+
+The machine without charges is `unmetered/`, a copy of `vm/` that `unmetered.mjs` writes. Only this package may use it, and a gate checks that. After a change of `vm/`, write it again with `node bench/unmetered.mjs`. A test fails if you forget.
 
 ## Workloads
 
@@ -23,6 +46,7 @@ Every workload has a fixed budget of fuel and a known result, so a broken interp
 |---|---|
 | `workloads/ID.wat`, `workloads/ID.wasm` | Source and module. `workloads.mjs` generates the source of `tiny` |
 | `workloads/manifest.json` | The [manifest](../docs/rfcs/RFC-0006-capability-manifest-and-policy.md) of all workloads |
+| `schema.json` | The format of a report, as a JSON Schema |
 | `workloads.json` | Arguments, fuel and expected results. Written by `workloads.mjs` |
 
 After a change of a workload, write the modules and the results again:
