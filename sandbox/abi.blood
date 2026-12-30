@@ -33,6 +33,21 @@ pub fn HostFn.type(f: HostFn) -> hematome.wasm.FuncType {
     hematome.wasm.FuncType { params: move params, results: [.I64] }
 }
 
+/// The row in the table of RFC-0005, from 0. Transcripts have this number.
+pub fn HostFn.row(f: HostFn) -> u8 {
+    match f {
+        .NetSend => 0
+        .FsRead => 1
+        .FsWrite => 2
+        .FsStat => 3
+        .FsList => 4
+        .ClockNow => 5
+        .SecretOpen => 6
+        .SecretSign => 7
+        .FuelRemaining => 8
+    }
+}
+
 /// The section of the manifest that grants the function.
 pub fn HostFn.grant(f: HostFn) -> str {
     match f {

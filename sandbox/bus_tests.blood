@@ -99,10 +99,12 @@ priv struct Plan {
     reply: str = "REPLY"
     error: Option<hematome.cap.CapError> = .None
     on_denied: hematome.cap.Denial = .Trap
+    /// Bytes for records.
+    room: u64 = 1000000
 }
 
 /// The end of the last call, its result, the first 64 bytes of memory, the calls that got to the stub,
-/// the remaining fuel and the number of host calls.
+/// the remaining fuel, the number of host calls and the records.
 priv struct Ran {
     stop: hematome.vm.Stop
     result: u64
@@ -110,6 +112,7 @@ priv struct Ran {
     log: Vec<str>
     fuel: u64
     host_calls: u32
+    records: Vec<hematome.trace.Record>
 }
 
 /// Runs calls of one guest whose memory starts with `data`, until one of them traps.
@@ -121,13 +124,15 @@ fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, hematome.vm.Me
     let log: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
     let stop = hematome.vm.Stop.Finished
     let reply = std.bytes.of_str(plan.reply)
-    provide { Stub(log, reply.view_of(), plan.error), HostBus.Guest(functions.view_of(), plan.on_denied) } {
+    let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
+    provide { Stub(log, reply.view_of(), plan.error), hematome.trace.Recorder.Memory(plan.room, records), HostBus.Guest(functions.view_of(), plan.on_denied) } {
         stop = m.initialize(v)
         for (f, args) in calls { if stop == .Finished { stop = m.invoke(v, 9 + index_of(functions, f), args) } }
     }
     Ran {
         stop, result: if stop == .Finished && !m.stack().is_empty() { m.stack()[0] } else { 0 }, memory: (m.memory().slice(0, 64) ?? []).to_vec(),
         log: std.sync.Mutex.into_inner(move log), fuel: m.fuel(), host_calls: m.host_calls(),
+        records: std.sync.Mutex.into_inner(move records),
     }
 }
 
@@ -152,6 +157,9 @@ test "each function passes its arguments on, and its reply goes to its buffer" {
     ] {
         let ran = run("pathcontent", [(f, args.clone())], Plan {})?
         assert ran.stop == .Finished && ran.result == result && ran.log == [line.clone()] && ran.host_calls == 1
+        let r = ran.records[0]
+        assert ran.records.len() == 1 && host_fn(TABLE[r.import.to_u64()].0) == .Some(f)
+        assert r.reason == .Allowed && r.result == result.to_i64() && r.reply == std.bytes.of_str(written)
         let memory = std.bytes.of_str("pathcontent")
         memory.resize_u8(64, 0)
         memory.copy_from_slice(at, std.bytes.of_str(written), 0, written.len())
@@ -235,6 +243,64 @@ test "a negative offset or an unknown flag gets to no service" {
     }
 }
 
+test "the fuel in a record is that before the call" {
+    let ran = run("x", [(.ClockNow, []), (.FuelRemaining, []), (.ClockNow, [])], Plan {})?
+    // Each function of the guest ends with a return. `clock_now` and `fuel_remaining` cost 65 with their step.
+    assert [r.fuel_before for r in ran.records] == [1000000, 1000000 - 2 * 66]
+}
+
+test "a record has the error code or the reason of a call without an answer" {
+    for (error, on_denied, reason, result) in [
+        (hematome.cap.CapError.NotFound, hematome.cap.Denial.Trap, hematome.cap.Reason.Allowed, -3i64), (.Invalid, .Errno, .Allowed, -2),
+        (.Denied { reason: .FsScope }, .Trap, .FsScope, 0), (.Denied { reason: .FsScope }, .Errno, .FsScope, -1),
+        (.Denied { reason: .LeakOutbound }, .Errno, .LeakOutbound, 0), (.Denied { reason: .LeakInbound }, .Errno, .LeakInbound, 0),
+    ] {
+        let records = run("path", [(.FsRead, [0, 4, 0, 20, 9])], Plan { error: .Some(error), on_denied })?.records
+        assert records.len() == 1 && records[0].reason == reason && records[0].result == result && records[0].reply.is_empty() && records[0].request_len == 4
+        assert (records[0].request_sha256 == [0u8; 32]) == (reason == .LeakOutbound)
+    }
+    // These get to no service, and a reply that is too long does not get to the guest.
+    assert run("path", [(.FsRead, [0, 4, 0x8000000000000000, 20, 9])], Plan {})?.records[0].result == -2
+    let long = run("path", [(.FsRead, [0, 4, 0, 20, 4])], Plan {})?.records
+    assert long[0].result == -4 && long[0].reply.is_empty()
+}
+
+test "a call without room for its record ends the run before it has an effect" {
+    let calls = [(HostFn.FsRead, [0u64, 4, 0, 20, 9].to_vec()), (.FsRead, [0, 4, 0, 20, 9])]
+    // The first record has 60 bytes and the 5 of the reply.
+    let both = run("path", calls, Plan { room: 65 + 69 })?
+    assert both.stop == .Finished && both.records.len() == 2
+    let one = run("path", calls, Plan { room: 65 + 68 })?
+    assert one.stop == trapped(.HostCallLimit) && one.records.len() == 1 && one.log.len() == 1 && one.host_calls == 2
+    assert run("", [(.FuelRemaining, [])], Plan { room: 0 })?.stop == .Finished
+}
+
+test "a denied request gets to no transport and is in the record" {
+    let manifest = granting(",'net':{'allow':[{'scheme':'https','host':'a.example','methods':['GET'],'path_prefix':'/'}]}")?
+    let url = "https://b.example/"
+    let request: Vec<u8> = [1, 0xFF, 0xFF, 0xFF, 0xFF]
+    request.push_u32_le(url.len().to_u32())
+    request.push_str(url)
+    request.push_bytes([0, 0, 0, 0, 0, 0])
+    let memory = hematome.vm.Memory.new(1, 1)
+    assert memory.write(0, request)
+    let functions: Vec<HostFn> = [.NetSend]
+    let sent: std.sync.Mutex<Vec<Vec<u8>>> = std.sync.Mutex.new([])
+    let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
+    provide { hematome.cap.NetTransport.Mock([]) } {
+        provide {
+            hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, hematome.cap.NetTransport.Logged(sent), hematome.cap.Net.Policed(manifest),
+            hematome.cap.Fs.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, hematome.trace.Recorder.Memory(1000, records),
+            HostBus.Guest(functions.view_of(), .Trap)
+        } {
+            assert hematome.vm.HostBus.call(0, [0, request.len(), 100, 100], mut memory, 0) == .Trap { code: .CapabilityDenied }
+        }
+    }
+    let kept = std.sync.Mutex.into_inner(move records)
+    assert std.sync.Mutex.into_inner(move sent).is_empty()
+    assert kept.len() == 1 && kept[0].reason == .NetHost && kept[0].request_len.to_u64() == request.len() && kept[0].request_sha256 != [0u8; 32]
+}
+
 test "a guest pays for its request and for the size of its buffer" {
     let base = run("", [(.NetSend, [0, 0, 0, 5])], Plan {})?.fuel
     assert run("", [(.NetSend, [0, 1, 0, 64])], Plan {})?.fuel == base - 1
@@ -253,7 +319,7 @@ test "a list with a small buffer has each of 1,000 entries once" {
     let names: Vec<Vec<u8>> = []
     provide {
         hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, hematome.cap.FsStore.Memory(held), hematome.cap.Fs.Policed(manifest),
-        hematome.cap.Net.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, HostBus.Guest(functions.view_of(), .Trap)
+        hematome.cap.Net.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap)
     } {
         assert m.initialize(v) == .Finished
         loop {
@@ -278,7 +344,7 @@ test "a step trace gets the number of bytes that the host wrote" {
     let memory = hematome.vm.Memory.new(1, 1)
     let functions: Vec<HostFn> = [.NetSend, .FsStat]
     let reply = std.bytes.of_str("REPLY")
-    provide { Stub(log, reply.view_of(), .None), HostBus.Guest(functions.view_of(), .Trap) } {
+    provide { Stub(log, reply.view_of(), .None), hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap) } {
         assert hematome.vm.HostBus.call(0, [0, 0, 0, 9], mut memory, 0) == .Value { bits: 5, written: 5 }
         assert hematome.vm.HostBus.call(0, [0, 0, 0, 4], mut memory, 0) == .Value { bits: 0xFFFFFFFFFFFFFFFC, written: 0 }
         assert hematome.vm.HostBus.call(1, [0, 0, 0], mut memory, 0) == .Value { bits: 0, written: 16 }
@@ -293,7 +359,7 @@ test "arbitrary arguments end in a result or in a trap of the guest" {
     let rng = std.rand.seeded(58)
     let reply = std.bytes.of_str("REPLY")
     let finished = 0u64
-    provide { Stub(log, reply.view_of(), .None), HostBus.Guest(functions.view_of(), .Trap) } {
+    provide { Stub(log, reply.view_of(), .None), hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap) } {
         for _ in 0..2000 {
             let i = rng.below(TABLE.len())
             let args: Vec<u64> = []

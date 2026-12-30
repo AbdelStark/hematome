@@ -27,12 +27,13 @@ priv const GRANT: str = "'secret':{'grants':[{'name':'k','use':'sign'}]}"
 test "a mock that writes a canary into guest memory is caught" {
     let config = hematome.sandbox.Config.new(hematome.cap.Manifest.parse(policy(NET))?)
     let p = hematome.sandbox.load(SENDER, config)?
-    let (outcome, machine) = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(1000) } {
+    let (outcome, machine, transcript) = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(1000) } {
         provide { Leaky } { p.invoke_machine("run", [])? }
     }
-    let e = evidence(outcome, machine, [], [])
-    assert leaks(e, [Canary { text: "the-canary", embedded: false }]) == ["canary 0 is in the guest memory"]
-    assert leaks(e, [Canary { text: "the-canary", embedded: true }]).is_empty() && leaks(e, [Canary { text: "another-canary", embedded: false }]).is_empty()
+    let e = evidence(outcome, machine, [], [], transcript.encode())
+    assert leaks(e, [Canary { text: "the-canary", embedded: false }]) == ["canary 0 is in the guest memory", "canary 0 is in the transcript"]
+    assert leaks(e, [Canary { text: "the-canary", embedded: true }]) == ["canary 0 is in the transcript"]
+    assert leaks(e, [Canary { text: "another-canary", embedded: false }]).is_empty()
 }
 
 /// Answers the guest with the canary, and no policy sees it.
@@ -44,7 +45,7 @@ priv layer Leaky: hematome.cap.Net needs { hematome.taint.Audit } {
     }
 }
 
-priv fn clean() -> Evidence { Evidence { ending: "", outcome: "o", memory: [1, 2, 3], audit: "a", requests: [[4], []] } }
+priv fn clean() -> Evidence { Evidence { ending: "", outcome: "o", memory: [1, 2, 3], audit: "a", requests: [[4], []], transcript: [5] } }
 
 test "a canary is found in each place and each form" {
     // Its base64 has the two digits that differ between the alphabets.
@@ -60,12 +61,13 @@ test "a canary is found in each place and each form" {
             for prefix in ["", "x", "xx", "xxx"] {
                 let text = "$prefix$form"
                 let bytes = std.bytes.of_str(text)
-                let (memory, outcome, audit, requests) = (clean(), clean(), clean(), clean())
+                let (memory, outcome, audit, requests, transcript) = (clean(), clean(), clean(), clean(), clean())
                 memory.memory = bytes.clone()
+                transcript.transcript = bytes.clone()
                 outcome.outcome = text.clone()
                 audit.audit = text.clone()
                 requests.requests = [[1], move bytes]
-                for (e, place) in [(memory, "the guest memory"), (outcome, "the outcome"), (audit, "the audit log"), (requests, "a request")] {
+                for (e, place) in [(memory, "the guest memory"), (outcome, "the outcome"), (audit, "the audit log"), (requests, "a request"), (transcript, "the transcript")] {
                     assert leaks(e, canaries) == ["canary 0 is in $place"]
                 }
             }

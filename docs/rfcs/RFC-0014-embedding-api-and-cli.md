@@ -42,7 +42,7 @@ provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) 
 
 `Offline` denies every host call. The layers for what the manifest grants go in an inner block, because a `provide` cannot replace a member of a bundle beside it. [`examples/embed.blood`](../../examples/embed.blood) is a whole program, and CI runs it.
 
-`load` validates and links, so an embedder can check a plugin at install time and run it later. `Program` is immutable and reusable. `Program.invoke_machine` also returns the machine, for tests that search the final memory.
+`load` validates and links, so an embedder can check a plugin at install time and run it later. `Program` is immutable and reusable. `Program.invoke_recorded` also returns the [transcript](RFC-0010-transcript-and-replay.md#recorder), and `Program.invoke_machine` the machine too, for tests that search the final memory.
 
 An embedder writes a custom handler as a layer for a host-facing service such as `NetTransport`. Implementing a guest-facing service directly bypasses the policy, and the documentation warns about it.
 

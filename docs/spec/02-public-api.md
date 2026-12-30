@@ -33,19 +33,23 @@ pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outc
     needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel }
     fails { InvokeError }
 
+pub fn Program.invoke_recorded(p: Program, entry: str, args: [hematome.vm.Value]) -> (Outcome, hematome.trace.Transcript)
+    needs { .. }                    // the same as invoke
+    fails { InvokeError }
+
 pub bundle Offline = { .. }
 ```
 
 `Config.new` takes the limits from the manifest, and a caller can change them afterwards. The codes in a `LoadError` are in [03-data-model](03-data-model.md). `UnknownEntry` also stands for an export that is no function or that the module only imports.
 
-The caller chooses behavior by providing layers. The same `invoke` runs live, in memory, recorded, faulted or replayed:
+The caller chooses behavior by providing layers. The same `invoke` runs live, in memory or faulted:
 
 | Purpose | Layers |
 |---|---|
 | Deny everything | `Offline`, which has `Net.DenyAll`, `Fs.DenyAll`, `Clock.DenyAll` and `Secret.DenyAll`, and `Fuel.Fixed` |
 | Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Policed` over `ClockSource.Virtual` |
 | Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore`, `Clock.Policed` over `host.WallClock` |
-| Record | Any of the above, wrapped by the `Recorded` layers |
+| Record | Any of the above, with `invoke_recorded` for `invoke` |
 | Replay | The `Replayed` layers alone |
 
 `Outcome` is always returned for a guest-caused ending. `fails` is reserved for misuse by the embedder, such as naming an export that does not exist.

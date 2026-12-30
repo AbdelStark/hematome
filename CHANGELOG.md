@@ -19,6 +19,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 - Parity suite: the conformance corpus in the machine and in the model, golden vectors, generated modules that are compared with the model on each pull request and every night, and the same results from native code and WebAssembly
 - Capabilities for the network, files, the clock and secrets, with a manifest, policies, taint types and a scanner for leaks
 - `hematome.sandbox` to load and run a module in a Blood program, and the commands `hematome run` and `hematome inspect`
+- `Program.invoke_recorded`, which also returns a transcript of the host calls, and a codec for transcript files
 - Escape suite: 29 modules that attack the sandbox and ten kinds of misuse that the compiler must refuse, on each pull request
 - `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section and one for its size. The baseline is 57,568 bytes after gzip, for a module without the interpreter
 - CI on Linux x86-64 and macOS arm64 with a verified compiler archive

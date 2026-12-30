@@ -11,6 +11,7 @@ priv fn leaks(e: Evidence, canaries: [Canary]) -> Vec<str> {
         if !canaries[i].embedded && holds(e.memory, canary) { found.push("canary $i is in the guest memory") }
         if holds(std.bytes.of_str(e.outcome), canary) { found.push("canary $i is in the outcome") }
         if holds(std.bytes.of_str(e.audit), canary) { found.push("canary $i is in the audit log") }
+        if holds(e.transcript, canary) { found.push("canary $i is in the transcript") }
         for r in e.requests { if holds(r, canary) { found.push("canary $i is in a request") } }
     }
     move found

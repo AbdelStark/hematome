@@ -101,7 +101,7 @@ The host calls a named export with integer arguments. A guest returns at most on
 | Invalid range | Trap 4 |
 | Request bytes do not follow the encoding | `INVALID`, recorded with reason 0 and an empty reply; no policy verdict applies |
 | Well-encoded request with a bad URL, header or path | Policy denial with its reason code |
-| Unknown flag bits, negative `offset` | `INVALID`. No service sees the call, so it is not recorded. Replay gets the same result from the arguments |
+| Unknown flag bits, negative `offset` | `INVALID`, recorded with reason 0 and an empty reply. No service sees the call |
 | Unknown handle | `INVALID` |
 
 ## Alternatives Considered

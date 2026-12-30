@@ -1,0 +1,60 @@
+namespace hematome.trace
+
+/// A host call as the guest made it.
+@derive(Copy)
+pub struct HostCall {
+    /// The row in the function table of RFC-0005, from 0.
+    pub import: u8
+    pub fuel_before: u64
+    pub args: [u64]
+    /// The two input buffers. A function with fewer has empty ones.
+    pub first: [u8]
+    pub second: [u8]
+}
+
+/// Receives the host calls of a run, except those of `fuel_remaining`.
+pub service Recorder {
+    /// Whether a record with a reply of `max_reply` bytes still fits. The caller asks before the call has
+    /// an effect, and ends the run with trap 14 otherwise. No effect is thus without a record.
+    fn reserve(max_reply: u32) -> bool
+    /// `reply` is what the guest gets. `result` is 0 if the call ends the run.
+    fn record(call: HostCall, reason: hematome.cap.Reason, result: i64, reply: [u8])
+}
+
+pub layer Recorder.Off: Recorder {
+    fn reserve(max_reply: u32) -> bool {
+        let _ = max_reply
+        true
+    }
+    fn record(call: HostCall, reason: hematome.cap.Reason, result: i64, reply: [u8]) { let _ = (call.import, reason, result, reply.len()) }
+}
+
+/// Bytes of a record without its reply.
+priv const RECORD_BYTES: u64 = 60
+
+/// Adds each call to `records`, which take up to `limit` bytes in a transcript. A request that the
+/// scanner blocked has a secret in it, so it is never hashed.
+pub layer Recorder.Memory(limit: u64, records: view std.sync.Mutex<Vec<Record>>): Recorder {
+    let used: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    fn reserve(max_reply: u32) -> bool { used.get() + RECORD_BYTES + max_reply.to_u64() <= limit }
+    fn record(call: HostCall, reason: hematome.cap.Reason, result: i64, reply: [u8]) {
+        used.set(used.get() + RECORD_BYTES + reply.len())
+        let request_sha256 = if reason == .LeakOutbound { [0u8; 32] } else { digest(call) }
+        let request_len = std.num.min(call.first.len() + call.second.len(), 0xFFFFFFFF).to_u32()
+        records.with { mut all =>
+            all.push(Record { import: call.import, reason, fuel_before: call.fuel_before, request_len, request_sha256, result, reply: reply.to_vec() })
+        }
+    }
+}
+
+/// The SHA-256 of the import, each argument and the input buffers. The arguments have the lengths of the
+/// buffers, so two different requests are never the same bytes.
+priv fn digest(call: HostCall) -> [u8; 32] {
+    let head: Vec<u8> = [call.import]
+    for a in call.args { head.push_u64_le(a) }
+    let h = std.crypto.Sha256.new()
+    h.update(head)
+    h.update(call.first)
+    h.update(call.second)
+    h.finish()
+}
