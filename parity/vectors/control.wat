@@ -1,0 +1,22 @@
+;; Blocks, branches, calls, locals and globals, after a start function.
+(module
+  (global $g (mut i64) (i64.const 5))
+  (start $init)
+  (func $init (local i64) (global.set $g (i64.add (global.get $g) (i64.const 2))))
+  (func $early (param i32) (result i64) (local i64 i32 i64)
+    (local.set 1 (i64.const 11))
+    (if (local.get 0) (then (return (local.get 1))))
+    (nop)
+    (i64.const 12))
+  (func $table (param i32) (result i32)
+    (block $c (block $b (block $a (br_table $a $b $c (local.get 0))) (return (i32.const 20))) (return (i32.const 21)))
+    (i32.const 22))
+  (func (export "run") (param $n i32) (result i64)
+    (loop
+      (drop (call $early (i32.and (local.get $n) (i32.const 1))))
+      (drop (call $table (local.get $n)))
+      (drop (if (result i32) (i32.and (local.get $n) (i32.const 1)) (then (i32.const 1)) (else (i32.const 2))))
+      (drop (block (result i32) (i32.const 3) (i32.const 4) (br 0 (i32.const 5))))
+      (drop (select (i32.const 6) (i32.const 7) (i32.and (local.get $n) (i32.const 1))))
+      (br_if 0 (local.tee $n (i32.sub (local.get $n) (i32.const 1)))))
+    (global.get $g)))

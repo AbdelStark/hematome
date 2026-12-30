@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const COMMIT = '977f97014c962f7bd1291fcc6d28b41a924882bf' // tag wg-1.0
-const WABT = '1.0.42'
+export const WABT = '1.0.42'
 // Everything that came after 1.0. Importing and exporting mutable globals is part of 1.0.
 const FEATURES = ['exceptions', 'saturating-float-to-int', 'sign-extension', 'simd', 'multi-value', 'tail-call',
   'bulk-memory', 'reference-types', 'annotations', 'memory64', 'multi-memory', 'extended-const', 'relaxed-simd']
