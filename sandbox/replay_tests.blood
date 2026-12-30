@@ -188,6 +188,12 @@ test "a transcript that does not belong to the module runs nothing" {
     edited.limits.max_memory_pages = 0
     assert (try replay(module, edited.encode(), false)) is .Err(.Load { error: .Limit { .. } })
     edited = t.clone()
+    edited.limits.max_value_slots = 0xFFFFFFFF
+    assert (try replay(module, edited.encode(), false)) == .Err(.Load { error: .Limit { which: LIMIT_VALUE_SLOTS } })
+    edited = t.clone()
+    edited.limits.max_call_depth = 0xFFFFFFFF
+    assert (try replay(module, edited.encode(), false)) == .Err(.Load { error: .Limit { which: LIMIT_CALL_DEPTH } })
+    edited = t.clone()
     edited.entry = "none"
     assert (try replay(module, edited.encode(), false)) == .Err(.Invoke { error: .UnknownEntry })
     edited = t.clone()

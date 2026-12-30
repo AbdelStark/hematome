@@ -9,7 +9,7 @@ pub enum LoadError {
     Invalid { func: u32, at: u64, code: u16 }
     /// `import` is the index of the import, and `code` is the one of a `LinkCode`.
     Link { import: u32, code: u16 }
-    /// `which` is `LIMIT_MEMORY_PAGES`.
+    /// `which` is one of the constants `LIMIT_*`.
     Limit { which: u16 }
 }
 

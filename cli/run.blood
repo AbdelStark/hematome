@@ -84,7 +84,11 @@ priv fn refusal(e: hematome.sandbox.LoadError) -> str {
         } else {
             "the import $import of the module is no function that a guest can use, code $code"
         }
-        .Limit { .. } => "the module starts with more memory than the limit"
+        .Limit { which } => match which {
+            hematome.sandbox.LIMIT_VALUE_SLOTS => "limits.max_value_slots is above ${hematome.sandbox.MAX_VALUE_SLOTS}"
+            hematome.sandbox.LIMIT_CALL_DEPTH => "limits.max_call_depth is above ${hematome.sandbox.MAX_CALL_DEPTH}"
+            _ => "the module starts with more memory than the limit"
+        }
     }
 }
 

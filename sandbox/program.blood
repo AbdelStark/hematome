@@ -24,12 +24,23 @@ pub struct Program {
     priv module_sha256: [u8; 32]
 }
 
-/// The only `which` of `LoadError.Limit`: the module starts with more memory than `max_memory_pages`.
+/// The `which` of `LoadError.Limit`. The module starts with more memory than `max_memory_pages`.
 pub const LIMIT_MEMORY_PAGES: u16 = 1
+/// `max_value_slots` is above `MAX_VALUE_SLOTS`.
+pub const LIMIT_VALUE_SLOTS: u16 = 2
+/// `max_call_depth` is above `MAX_CALL_DEPTH`.
+pub const LIMIT_CALL_DEPTH: u16 = 3
+
+/// The machine allocates both stacks before the first instruction, and a manifest or a transcript can
+/// come from someone else. 128 MiB of slots.
+pub const MAX_VALUE_SLOTS: u32 = 16777216
+pub const MAX_CALL_DEPTH: u32 = 1048576
 
 /// Checks a module against a manifest without running any of it. A plugin can be checked with this when
 /// it is installed, and run later.
 pub fn load(bytes: [u8], config: Config) -> Program fails { LoadError } {
+    if config.limits.max_value_slots > MAX_VALUE_SLOTS { fail LoadError.Limit { which: LIMIT_VALUE_SLOTS } }
+    if config.limits.max_call_depth > MAX_CALL_DEPTH { fail LoadError.Limit { which: LIMIT_CALL_DEPTH } }
     let code = try { hematome.wasm.validate(hematome.wasm.decode(bytes)?)? } catch {
         hematome.wasm.DecodeError { at, code } => fail LoadError.Decode { at, code: code.code() }
         hematome.wasm.ValidationError { func, at, code } => fail LoadError.Invalid { func, at, code: code.code() }

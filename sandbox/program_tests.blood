@@ -197,6 +197,23 @@ test "a transcript stays within its limit" {
     }
 }
 
+test "a stack that is too large to allocate does not load" {
+    let m = guest([("nop", 0, [1])], [])
+    for (slots, depth, which) in [
+        (MAX_VALUE_SLOTS + 1, 1024u32, LIMIT_VALUE_SLOTS), (0xFFFFFFFF, 1024, LIMIT_VALUE_SLOTS), (1024, MAX_CALL_DEPTH + 1, LIMIT_CALL_DEPTH),
+        (1024, 0xFFFFFFFF, LIMIT_CALL_DEPTH),
+    ] {
+        let c = config(1000)?
+        c.limits.max_value_slots = slots
+        c.limits.max_call_depth = depth
+        assert refusal_of(m, c) == .Some(.Limit { which })
+    }
+    let c = config(1000)?
+    c.limits.max_value_slots = MAX_VALUE_SLOTS
+    c.limits.max_call_depth = MAX_CALL_DEPTH
+    provide { Offline, hematome.cap.Fuel.Fixed(1000) } { assert load(m, c)?.invoke("nop", [])?.ending is .Returned { .. } }
+}
+
 test "a module that cannot run does not load" {
     let good = guest([("start", 0, BUMP)], [(8, [0])])
     assert refusal_of(good[..7], config(1)?) is .Some(.Decode { code: 1, .. })
