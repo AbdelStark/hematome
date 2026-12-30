@@ -125,8 +125,10 @@ These five are the PRD's presets. In `secret-query`, the module already contains
 
 - `scenario` matches `[a-z0-9-]{1,32}` and must be a known id.
 - `caps` is a decimal integer from 0 to 31: 1 `Net`, 2 `Fs`, 4 `Clock`, 8 `Secret`, 16 `Fuel`. The `Fuel` bit grants the `fuel_remaining` import. Metering cannot be turned off.
-- `seed` is a decimal `u64` without leading zeros. It is parsed as a BigInt and seeds the fault plan and fixture data.
+- `seed` is a decimal `u64` without leading zeros. It is parsed as a BigInt. It makes the secrets that the module does not contain. Any seed but 0 also seeds the fault plan, with faults in about 100 of 1,000 calls that get past the policy.
 - Repeated, unknown or malformed parameters show an error and load nothing.
+
+The mask takes sections out of the manifest of the scenario, and never adds one. Without `Net` there are no bearer secrets either, because each belongs to a host. Nothing is decoded or repaired before a parameter is checked.
 
 Each scenario module imports a function of every capability its attack depends on, including `Secret` for `secret-query`. With a capability switched off, a module that imports it fails to link. The page shows this as the result, because that is FR1 in action.
 
@@ -144,7 +146,7 @@ A content security policy in a `meta` element allows only `'self'`, plus `'wasm-
 
 ### Interim site
 
-Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the guests of the test corpus in a module built from `site/demo`, without scenarios, capability toggles, share links or a step inspector. It rebuilds that module instead of using a tested artifact, and it is published from `ci.yml` after the gates that exist. The design below replaces it.
+Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the guests of the test corpus in a module built from `site/demo`. The page `escape.html` has the scenarios, capability toggles and share links, and no step inspector. The site rebuilds both modules instead of using a tested artifact, and it is published from `ci.yml` after the gates that exist. The design below replaces it.
 
 ### Deployment
 

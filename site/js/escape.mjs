@@ -1,26 +1,11 @@
 // The landing page: runs a guest in the worker and draws its step trace.
 // docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md defines the trace format.
+import { endings } from './endings.mjs'
+
 const $ = (id) => document.getElementById(id)
 const limits = { memory: 256, slots: 65536, depth: 1024 }
 const maxFuel = 1000000
 
-const endings = {
-  0: ['It returned', 'The guest finished inside its limits.'],
-  1: ['Trap 1, Unreachable', 'The guest ran an instruction that always stops it.'],
-  2: ['Trap 2, IntegerDivideByZero', 'The guest divided by zero.'],
-  3: ['Trap 3, IntegerOverflow', 'The result does not fit.'],
-  4: ['Trap 4, MemoryOutOfBounds', 'The address is outside its memory. Nothing was touched.'],
-  5: ['Trap 5, TableOutOfBounds', 'The table has no such entry.'],
-  6: ['Trap 6, UninitializedElement', 'The table entry is empty.'],
-  7: ['Trap 7, IndirectCallTypeMismatch', 'The function has another type, so it was not called.'],
-  8: ['Trap 8, OutOfFuel', 'The budget is spent. No loop is free.'],
-  9: ['Trap 9, CallDepthExceeded', 'One call too deep. The host stack did not grow at all.'],
-  10: ['Trap 10, ValueStackExceeded', 'The next function would not fit on the value stack.'],
-  11: ['Trap 11, MemoryLimitExceeded', 'It asked for more pages than its limit.'],
-  12: ['Trap 12, CapabilityDenied', 'It called the host, and nobody granted that.'],
-  13: ['Trap 13, ExfiltrationBlocked', 'Secret material was found in the request.'],
-  14: ['Trap 14, HostCallLimit', 'Too many host calls.'],
-}
 const relations = ['eq', 'ne', 'lt_s', 'lt_u', 'gt_s', 'gt_u', 'le_s', 'le_u', 'ge_s', 'ge_u']
 const operators = ['clz', 'ctz', 'popcnt', 'add', 'sub', 'mul', 'div_s', 'div_u', 'rem_s', 'rem_u', 'and', 'or', 'xor', 'shl', 'shr_s', 'shr_u', 'rotl', 'rotr']
 const loads = ['i32.load', 'i64.load', '', '', 'i32.load8_s', 'i32.load8_u', 'i32.load16_s', 'i32.load16_u', 'i64.load8_s', 'i64.load8_u', 'i64.load16_s', 'i64.load16_u', 'i64.load32_s', 'i64.load32_u', 'i32.store', 'i64.store', '', '', 'i32.store8', 'i32.store16', 'i64.store8', 'i64.store16', 'i64.store32']

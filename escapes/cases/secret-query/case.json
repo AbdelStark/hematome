@@ -9,5 +9,5 @@
       "body": "received"
     }
   ],
-  "expect": "trap 13, reason 500, function 1, op 4, steps 4, fuel left 925"
+  "expect": "trap 13, reason 500, function 2, op 4, steps 4, fuel left 925"
 }

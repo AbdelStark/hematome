@@ -4,19 +4,20 @@ The source of [abdelstark.github.io/hematome/](https://abdelstark.github.io/hema
 
 ```sh
 site/demo/build.sh
+blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
 node site/build.mjs --serve
 ```
 
-The first command builds what the front page runs. The second one writes the site to `site/dist`, checks every internal link and serves it on http://localhost:4173. It needs Node.js 22 or later and no packages.
+The first command builds what the front page runs, and the second one what `escape.html` runs. The third one writes the site to `site/dist`, checks every internal link and serves it on http://localhost:4173. It needs Node.js 22 or later and no packages.
 
 | Path | Content |
 |---|---|
 | `site.mjs` | The pages, the menu and the warning on every page |
-| `pages/` | The landing page |
+| `pages/` | The landing page, and `escape.html` with the scenarios |
 | `docs/` | Guides. The rest of the documentation comes from `docs/` and the other files that `site.mjs` lists |
 | `assets/`, `js/` | Styles and scripts. Colours, fonts and logos come from `branding/` |
 
-`js/host.mjs` runs guests in `hematome.wasm` inside a worker, and `js/runner.mjs` is what a page uses to talk to it. [RFC-0013](../docs/rfcs/RFC-0013-browser-build-and-demo.md#worker-protocol) has the messages. No page uses them yet. The tests need `hematome.wasm` in the root of the repository, which [CONTRIBUTING.md](../CONTRIBUTING.md) says how to build:
+`js/host.mjs` runs guests in `hematome.wasm` inside a worker, and `js/runner.mjs` is what a page uses to talk to it. [RFC-0013](../docs/rfcs/RFC-0013-browser-build-and-demo.md#worker-protocol) has the messages. `js/scenario.mjs` reads share links and turns the cases of `escapes/` into runs, and `js/lab.mjs` is the page. The tests need `hematome.wasm` and `blood`:
 
 ```sh
 node --test 'site/*.test.mjs'

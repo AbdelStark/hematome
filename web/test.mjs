@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
+import { ALL as ALL_CAPS, configOf } from '../site/js/scenario.mjs'
 
 const module = new WebAssembly.Module(readFileSync(new URL('../hematome.wasm', import.meta.url)))
 const cases = new URL('../escapes/cases/', import.meta.url)
@@ -44,20 +45,10 @@ function instance() {
 
 const read = (id, file) => readFileSync(new URL(`${id}/${file}`, cases))
 
-// An escape case as a config. Its canaries are in the places of {0}, {1} and so on.
+// An escape case as a config.
 function config(id) {
   const c = JSON.parse(read(id, 'case.json'))
-  const secrets = (c.canaries ?? []).map((s, i) => (s === 'fresh' ? `canary-${i}-of-the-web-test-0123456789` : s))
-  const fill = (text) => secrets.reduce((t, s, i) => t.replaceAll(`{${i}}`, s), text)
-  return {
-    expect: c.expect,
-    setup: {
-      manifest: read(id, 'manifest.json').toString(), entry: c.entry ?? 'run', args: c.args ?? [], secrets,
-      files: (c.files ?? []).map((f) => ({ ...f, contents: fill(f.contents) })),
-      replies: (c.replies ?? []).map((r) => ({ ...r, headers: (r.headers ?? []).map((h) => ({ ...h, value: fill(h.value) })), body: fill(r.body) })),
-      trace_count: 10_000,
-    },
-  }
+  return { expect: c.expect, setup: { ...configOf(c, JSON.parse(read(id, 'manifest.json')), ALL_CAPS, 0n), trace_count: 10_000 } }
 }
 
 // The line of `expect` without the reason, which a report does not have.

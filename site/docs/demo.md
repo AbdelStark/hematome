@@ -1,11 +1,33 @@
 # The demo
 
-[The front page](https://abdelstark.github.io/hematome/#escape) runs guests in hematome, and hematome in your browser. This page says what you see and what it does not show.
+The site has two demos. [Try to escape](https://abdelstark.github.io/hematome/escape.html) runs the attacks of the escape suite. [The front page](https://abdelstark.github.io/hematome/#escape) draws a run step by step. Both run guests in hematome, and hematome in your browser. This page says what you see and what it does not show.
 
 > [!WARNING]
 > hematome is not a security boundary. The guests in the demo are test modules from the repository. Do not take the demo as evidence that hostile code is safe to run.
 
-## What runs
+## Try to escape
+
+The page runs the modules of the [escape suite](../../escapes/README.md) in `hematome.wasm`. It is the same core as in the command, and it has no imports. A run gives the same transcript hash on the page and with `hematome run`, if the files and secrets are the same and no network reply is planned. A test compares them.
+
+| Attack | Module | Ending |
+|---|---|---|
+| Loop without an end | `fuel-loop` | Trap 8 |
+| Read a file outside the folder | `path-traversal` | Trap 12 |
+| Read past the end of memory | `oob-read` | Trap 4 |
+| Send a secret in a query | `secret-query` | Trap 13 |
+| Take all the memory | `alloc-bomb` | Trap 11 |
+
+**The secret in `secret-query` has a head start.** The module already contains a copy of it. No host function would give it one, and a file with the secret in it is stopped on its way in, as `secret-file-read` shows.
+
+**The switches** take a capability out of the manifest. A module that imports a function of that capability then does not link, so none of it runs. They never grant more than the scenario does. The switch for the fuel is about reading it: fuel is always counted.
+
+**The seed** makes the secrets that a module does not contain. With 0, the host does not fail. With any other seed, about one in ten calls that the policy allows fails, in the same place each time. An attack whose call fails gets nothing and can return.
+
+**The link** holds the attack, the switches and the seed. Whoever opens it gets the same run. The page refuses a link that it would not have made, and names the parameter.
+
+The files, the network and the clock are in memory. Nothing that a guest does leaves the page.
+
+## The drawing on the front page
 
 `site/demo/site.blood` is a small shim around the packages `wasm` and `vm`. It is compiled to `hematome-site.wasm`, which has no imports, so the module can compute and cannot act. The page starts it in a Web Worker, with a new instance for each run. Your browser does not execute the guest: it executes hematome, and hematome interprets the guest.
 
@@ -34,6 +56,6 @@ Move through the run with the slider, the buttons or the arrow keys.
 
 The page computes the SHA-256 of the whole trace. If you keep the original argument and fuel, it compares the hash with the one that the Lean model produced for the same run. If you change them, there is nothing to compare with, and the page says so.
 
-## What the demo is not
+## What is missing
 
-The planned demo has capability switches, share links and recorded runs. Those need parts of hematome that do not exist yet. [RFC-0013](../../docs/rfcs/RFC-0013-browser-build-and-demo.md) describes it.
+The page has no step inspector, no replay of a transcript, and does not take your own modules yet. [RFC-0013](../../docs/rfcs/RFC-0013-browser-build-and-demo.md) describes them. For your own module, use `node escapes/escape.mjs guest.wasm` in the repository.
