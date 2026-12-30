@@ -209,8 +209,9 @@ def func (params locals : Nat) (code : Array Instr) : Callee :=
 
 /-- Runs function 0 of `funcs` in a module with one page of memory and at most three. -/
 def runs (funcs : Array Callee) (args : Array UInt64 := #[]) (fuel : Nat := 10000)
-    (limits : Limits := {}) (p : Program := {}) (env : Env := noHost) : Result :=
-  execute { funcs, limits, types := #[{ params := [], results := [.i32] }, { params := [.i32], results := [] }] }
+    (limits : Limits := {}) (p : Program := {}) (env : Env := noHost) (policy : Policy := {}) :
+    Result :=
+  execute { policy with funcs, limits, types := #[{ params := [], results := [.i32] }, { params := [.i32], results := [] }] }
     env { p with pageMin := 1, pageMax := 3 } 0 args fuel
 
 def ends (r : Result) (f : State → Bool) : Bool :=
@@ -293,12 +294,16 @@ def callExamples : List Example :=
 def counting : Env := fun hist _ =>
   { result := UInt64.ofNat hist.length, bytes := ⟨Array.replicate 3 (UInt8.ofNat (hist.length + 0x41))⟩ }
 
+/-- Grants every request. -/
+def grantAll : Policy := { manifest := { clock := true }, parse := fun _ => some .clock }
+
 def hostExamples : List Example :=
   -- fs_read(path = 0, 2, offset = 7, buf, cap)
   let read (buf cap : UInt64) := #[c 0, c 2, .const .w64 7, c buf, c cap, .call 1]
   let program (code : Array Instr) := #[func 0 0 (code ++ #[.ret true]), .host .fsRead, .host .fuelRemaining]
   let go (code : Array Instr) (fuel := 10000) (limits : Limits := {}) :=
     runs (program code) (fuel := fuel) (limits := limits) (p := { data := [(0, "ab".toUTF8)] }) (env := counting)
+      (policy := grantAll)
   [⟨"host call: request, reply, history and cost", ends (go (read 16 3 ++ #[.drop] ++ read 1 3)) fun s =>
      s.slots == #[1] && s.fuel == 10000 - (5 + 67) * 2 - 2 && s.calls == 2
        && (s.mem.bytes.extract 0 4).toList == [0x61, 0x42, 0x42, 0x42]
@@ -318,9 +323,61 @@ def hostExamples : List Example :=
        && trapsWith (go (read 65534 3) (limits := none)) .hostCallLimit
        && trapsWith (go (read 65534 3)) .memoryOutOfBounds⟩]
 
+def policyExamples : List Example :=
+  -- fs_read(path = 0, 2, offset = 0, buf = 16, cap = 3), twice. The path is "ab", the replies "AAA" and "BBB".
+  let read := #[c 0, c 2, .const .w64 0, c 16, c 3, .call 1]
+  let go (manifest : Manifest) (action : Option Action) (scan : ByteArray → Bool := fun _ => false) :=
+    runs #[func 0 0 (read ++ #[.drop] ++ read ++ #[.ret true]), .host .fsRead]
+      (p := { data := [(0, "ab".toUTF8)] }) (env := counting) (policy := { manifest, scan, parse := fun _ => action })
+  let clean (s : State) := s.hist.isEmpty && (s.mem.bytes.extract 16 19).toList == [0, 0, 0]
+  let has (b : UInt8) (bytes : ByteArray) := bytes.toList.contains b
+  let secrets : List SecretGrant :=
+    [{ use := .bearer ["a.com"], maxUses := 1 }, { use := .sign 8, maxUses := 9 }]
+  let rule : NetRule :=
+    { scheme := "https", host := "a.com", port := 443, methods := ["GET"], pathPrefix := ["v1"], maxRequest := 9 }
+  let policy : Policy := {
+    manifest := {
+      net := some [rule, { rule with scheme := "http", port := 80 }]
+      fs := some [{ guest := ["ro"], write := false, maxFile := 9 }, { guest := ["rw"], write := true, maxFile := 9 }]
+      secret := some secrets } }
+  let get (scheme := "https") (host := "a.com") (port := 443) (method := "GET") (path := ["v1", "x"])
+      (size := 9) (auth : Option Nat := none) := policy.permits [] (.net scheme host port method path size auth)
+  let bearer : Action := .net "https" "a.com" 443 "GET" ["v1"] 0 (some 0)
+  [⟨"denial: trap mode ends the run at the first call", trapsWith (go {} (some .clock)) .capabilityDenied fun s =>
+     clean s && s.calls == 1⟩,
+   ⟨"denial: errno mode returns DENIED, keeps no history and counts the calls",
+     ends (go { denial := .errno } (some .clock)) fun s => s.slots == #[errno 1] && clean s && s.calls == 2⟩,
+   ⟨"a malformed request is INVALID in both modes", [Denial.trap, .errno].all fun denial =>
+     ends (go { denial, clock := true } none) fun s => s.slots == #[errno 2] && clean s⟩,
+   ⟨"an unknown secret handle is INVALID", ends (go { secret := some secrets } (some (.sign 2 0))) fun s =>
+     s.slots == #[errno 2] && clean s⟩,
+   ⟨"scanner: a request ends the run in errno mode too", trapsWith
+     (go { denial := .errno, clock := true, secret := some [] } (some .clock) (has 0x61)) .exfiltrationBlocked clean⟩,
+   ⟨"scanner: a reply is not stored", trapsWith
+     (go { clock := true, secret := some [] } (some .clock) (has 0x41)) .exfiltrationBlocked clean⟩,
+   ⟨"scanner: finds nothing without the secret section",
+     ends (go { clock := true } (some .clock) (fun _ => true)) (·.hist.length == 2)⟩,
+   ⟨"scanner: a denied request is denied, not scanned",
+     trapsWith (go { secret := some [] } (some .clock) (fun _ => true)) .capabilityDenied⟩,
+   ⟨"use count: the second use is denied", trapsWith
+     (go policy.manifest (some bearer)) .capabilityDenied (·.hist.length == 1)⟩,
+   ⟨"net: scheme, host, port, method, path and size must match", get && !get (scheme := "ftp") && !get (host := "b.com")
+     && !get (port := 80) && !get (method := "POST") && !get (path := ["v10"]) && !get (path := [])
+     && !get (size := 10)⟩,
+   ⟨"net: a bearer secret needs https, its host and its use", get (auth := some 0)
+     && get (scheme := "http") (port := 80) && !get (scheme := "http") (port := 80) (auth := some 0)
+     && !get (auth := some 1)⟩,
+   ⟨"sign: needs a sign grant and a short message", policy.permits [] (.sign 1 8) && !policy.permits [] (.sign 1 9)
+     && !policy.permits [] (.sign 0 8)⟩,
+   ⟨"fs: mounts limit paths, writes and sizes", policy.permits [] (.fsRead ["ro", "x"])
+     && !policy.permits [] (.fsRead ["root"]) && !policy.permits [] (.fsWrite ["ro", "x"] 1)
+     && policy.permits [] (.fsWrite ["rw", "x"] 9) && !policy.permits [] (.fsWrite ["rw", "x"] 10)⟩,
+   ⟨"an absent section grants nothing", [Action.clock, .secretOpen, .fsRead [], .sign 0 0, bearer].all fun a =>
+     !({} : Policy).permits [] a⟩]
+
 def main : IO UInt32 := do
   let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples ++ numericExamples
-    ++ controlExamples ++ memoryInstrExamples ++ callExamples ++ hostExamples
+    ++ controlExamples ++ memoryInstrExamples ++ callExamples ++ hostExamples ++ policyExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"

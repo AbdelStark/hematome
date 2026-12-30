@@ -1,4 +1,5 @@
 import Hematome.Bytes
+import Hematome.Cap
 import Hematome.Machine
 import Hematome.Mem
 import Hematome.Numeric

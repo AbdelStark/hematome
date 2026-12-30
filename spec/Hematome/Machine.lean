@@ -1,3 +1,4 @@
+import Hematome.Cap
 import Hematome.Mem
 import Hematome.Numeric
 
@@ -62,11 +63,6 @@ deriving Inhabited
 
 /-! ## Host -/
 
-/-- The functions of the import module `hematome_v1` (RFC-0005). -/
-inductive HostFn where
-  | netSend | fsRead | fsWrite | fsStat | fsList | clockNow | secretOpen | secretSign | fuelRemaining
-deriving DecidableEq, Repr, Inhabited
-
 def HostFn.type (fn : HostFn) : FuncType where
   params := match fn with
     | .netSend => [.i32, .i32, .i32, .i32]
@@ -106,25 +102,6 @@ def HostFn.split (fn : HostFn) (a : Array UInt64) : HostArgs :=
   | .secretSign => { inputs := [range 1], scalars := [num 0], out := range 3 }
   | .clockNow | .fuelRemaining => {}
 
-/-- What the host is asked. The bytes are copies, so later writes of the guest do not change them. -/
-structure Request where
-  fn      : HostFn
-  scalars : List UInt64
-  inputs  : List ByteArray
-  cap     : Nat
-
-/-- What the host answers: the result of the call, and the bytes for the reply buffer. -/
-structure Reply where
-  result : UInt64
-  bytes  : ByteArray
-
-structure Exchange where
-  request : Request
-  reply   : Reply
-
-/-- The host. Its answer can depend on every earlier exchange, newest first. -/
-abbrev Env := List Exchange → Request → Reply
-
 /-- A function that can be called. -/
 inductive Callee where
   | guest (f : Func)
@@ -153,7 +130,7 @@ structure Limits where
   hostCalls : Nat := 10000
 
 /-- What stays fixed during a run. `funcs` is the function index space, imports first. -/
-structure Config where
+structure Config extends Policy where
   funcs  : Array Callee
   types  : Array FuncType := #[]
   limits : Limits := {}
@@ -169,7 +146,7 @@ structure State where
   /-- One entry per table element: the function index plus one, or zero if it is not initialized. -/
   tbl    : Array Nat
   glob   : Array UInt64
-  /-- Exchanges with the host, newest first. -/
+  /-- Exchanges that reached the host, newest first. -/
   hist   : List Exchange
   /-- Host calls so far, including those that did not reach the host. -/
   calls  : Nat
@@ -388,23 +365,23 @@ def HostFn.request (fn : HostFn) (a : HostArgs) (mem : Mem) : Request where
   inputs := a.inputs.map fun r => mem.bytes.extract r.addr (r.addr + r.len)
   cap := a.out.len
 
-/-- A guest error code as a slot (section 03). -/
-def errno (n : Nat) : UInt64 := 0 - UInt64.ofNat n
-
 /-- Ends a host call: `v` replaces its arguments. -/
 def State.reply (s : State) (fn : HostFn) (v : UInt64) : State :=
   { s with op := s.op + 1, slots := (s.slots.shrink (s.slots.size - fn.type.params.length)).push v }
 
-/-- Stores a reply. One that is longer than the buffer changes no memory. -/
-def settle (s : State) (req : Request) (out : Range) (h : out.addr + out.len ≤ s.mem.bytes.size)
-    (rep : Reply) : Result :=
-  if hc : rep.bytes.size ≤ out.len then
-    .next { s.reply req.fn rep.result with
-      hist := { request := req, reply := rep } :: s.hist
-      mem  := s.mem.blit out.addr rep.bytes (Nat.le_trans (Nat.add_le_add_left hc _) h) }
-  else .next { s.reply req.fn (errno 4) with hist := { request := req, reply := rep } :: s.hist }
+/-- Applies the answer to `req`. A reply that is longer than the buffer changes no memory. -/
+def settle (s : State) (req : Request) (out : Range) (h : out.addr + out.len ≤ s.mem.bytes.size) :
+    Answer → Result
+  | .trap t => .trap t s
+  | .error n => .next (s.reply req.fn (errno n))
+  | .reply rep =>
+    let hist := { request := req, reply := rep } :: s.hist
+    if hc : rep.bytes.size ≤ out.len then
+      .next { s.reply req.fn rep.result with
+        hist, mem := s.mem.blit out.addr rep.bytes (Nat.le_trans (Nat.add_le_add_left hc _) h) }
+    else .next { s.reply req.fn (errno 4) with hist }
 
-/-- Calls the host. Every range is checked before the host sees anything. -/
+/-- Calls the host. Every range is checked before the policy sees the request. -/
 def hostCall (cfg : Config) (env : Env) (fn : HostFn) (s : State) : Result :=
   let a := fn.args s.slots
   if s.calls ≥ cfg.limits.hostCalls then .trap .hostCallLimit s
@@ -414,7 +391,7 @@ def hostCall (cfg : Config) (env : Env) (fn : HostFn) (s : State) : Result :=
       if fn = .fuelRemaining then .next (counted.reply fn (UInt64.ofNat s.fuel))
       else
         let req := fn.request a s.mem
-        settle counted req a.out h (env s.hist req)
+        settle counted req a.out h (cfg.answer env s.hist req)
     else .trap .memoryOutOfBounds s
   else .trap .memoryOutOfBounds s
 
