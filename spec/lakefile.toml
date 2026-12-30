@@ -10,3 +10,7 @@ name = "Statements"
 [[lean_exe]]
 name = "hematome-spec-tests"
 root = "Tests"
+
+[[lean_exe]]
+name = "hematome-spec"
+root = "Main"

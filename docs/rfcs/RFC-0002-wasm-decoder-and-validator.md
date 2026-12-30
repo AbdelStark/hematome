@@ -66,6 +66,7 @@ The validator implements the algorithm in the Wasm 1.0 specification appendix wi
 pub struct Op { pub code: u16, pub drop: u16, pub arg: u32, pub imm: u64 }
 ```
 
+- Ops keep the WebAssembly opcode in `code`. Two ops have none: the branch at an `if` is `0x104`, and the jump at an `else` is `0x105`.
 - `block`, `loop` and non-function `end` emit nothing.
 - A branch stores the target index in `arg`, the result count in the top bit of `drop`, and the number of slots to remove below the result in the remaining bits. When that number exceeds 32,767, `imm` holds it and `drop` is `0x7FFF` plus the result bit.
 - `if` becomes a conditional branch to the else or end position. `else` becomes `jump` if the end of the then-arm is reachable.

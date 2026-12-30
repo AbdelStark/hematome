@@ -184,23 +184,26 @@ def enter (cfg : Config) (func : Nat) (args : Array UInt64) (s : State) : Result
       (paid.core.enter cfg.limits func f).result paid
   | _ => .trap .stuck s
 
-/-- Continues with the state of a call that has returned or of a step that succeeded. -/
-def Result.andThen : Result → (State → Result) → Result
-  | .next s, f | .done s, f => f s
-  | r, _ => r
+/-- Instantiates a module, runs its start function if it has one, and calls `func`. `go` runs the
+machine. It is a parameter so that a trace follows the same definition as `execute`. -/
+def executeWith {m : Type → Type} [Monad m] (go : State → m Result) (cfg : Config) (p : Program)
+    (func : Nat) (args : Array UInt64) (fuel : Nat) : m Result := do
+  let call (func : Nat) (args : Array UInt64) : Result → m Result
+    | .next s | .done s =>
+      match enter cfg func args s with
+      | .next s => go s
+      | r => pure r
+    | r => pure r
+  let ready := instantiate p fuel
+  let started ← match p.start with
+    | some f => call f #[] ready
+    | none => pure ready
+  call func args started
 
-/-- Instantiates a module, runs its start function if it has one, and calls `func`. -/
+/-- A whole invocation: instantiation, the start function and `func`. -/
 def execute (cfg : Config) (env : Env) (p : Program) (func : Nat) (args : Array UInt64)
     (fuel : Nat) : Result :=
-  let call (func : Nat) (args : Array UInt64) (s : State) : Result :=
-    match enter cfg func args s with
-    | .next s => run cfg env s
-    | r => r
-  let ready := instantiate p fuel
-  let started := match p.start with
-    | some f => ready.andThen (call f #[])
-    | none => ready
-  started.andThen (call func args)
+  Id.run (executeWith (fun s => pure (run cfg env s)) cfg p func args fuel)
 
 /-! ## Non-interference -/
 

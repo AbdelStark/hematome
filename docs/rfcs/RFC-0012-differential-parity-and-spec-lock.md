@@ -45,9 +45,23 @@ All integers are little-endian. The file starts with `"HMST"`, `u16` version 1, 
 | 56 | u32 | Write width in bytes; for kind 5, the reply length |
 | 60 | u32 | Frame depth after the step |
 
-A trapping instruction emits no step record. The file ends with a 64-byte final record: step number `0xFFFFFFFFFFFFFFFF`, function and op index of the ending, ending code as `u16`, `u16` zero, slot height, fuel, the first result or 0, page count as `u64`, and the first 16 bytes of the SHA-256 of memory.
+Fields that the table leaves open:
+
+- The opcode is the one in the module. The branch that `if` becomes is `0x104`, and the jump that `else` becomes is `0x105` ([RFC-0002](RFC-0002-wasm-decoder-and-validator.md#flat-code)).
+- A stored value is cut to the width of the store. Width is 0 for kinds 0, 2, 3 and 4, and the value is 0 for kind 4.
+- `memory.grow` has kind 4 if it succeeds, even by 0 pages, and the page count is the new one. A host call has kind 5 if it wrote at least one byte to guest memory. Otherwise both have kind 0 and zeros.
+
+Neither the trapping instruction nor the final `return` emits a step record. The steps of a start function come first, and numbering continues. The file ends with a 64-byte final record: step number `0xFFFFFFFFFFFFFFFF`, function and op index of the ending, ending code as `u16`, `u16` zero, slot height, fuel, the first result or 0, page count as `u64`, and the first 16 bytes of the SHA-256 of memory.
 
 **Why this is complete.** The initial state is a function of the module and arguments. Each flat-code instruction pushes at most one value, writes at most one local, global or memory range, and moves control to a position visible in the next record. A push is visible in the top slot. Values that a branch keeps are at most one and are visible in the same way. Values below the top were pushed by earlier recorded steps. So if two traces are equal up to step n and both implementations follow their own records, their states are equal at n, by induction. The memory hash in the final record catches the remaining case: an implementation that changes state without recording it. In fuzz mode, both sides also hash the memory and the slots every 4,096 steps and compare.
+
+The function and op index in the final record are those of the instruction that returned or trapped. If a segment does not fit, no instruction ran and both are 0. The ending is 0 for a return.
+
+### Host scripts
+
+A host script replaces the host in parity runs. It contains `"HMHS"`, `u16` version 1, a credential as `u32` length and bytes, and then one entry per reply until the end of the file: the result as `u64`, and the reply bytes as `u32` length and bytes.
+
+The n-th host call receives the n-th reply, whatever it asks for. `fuel_remaining` does not use up a reply. A call after the last reply ends the run with `CapabilityDenied`. If the credential is not empty and a request or reply contains its bytes, the run ends with `ExfiltrationBlocked`. So every trap code can appear in a golden vector without a manifest.
 
 ### Golden vectors
 

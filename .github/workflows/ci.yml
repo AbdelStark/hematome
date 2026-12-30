@@ -72,6 +72,8 @@ jobs:
       - run: node spec/gate/gate.mjs
       - run: lake --wfail exe hematome-spec-tests
         working-directory: spec
+      - run: lake --wfail build hematome-spec && node --test cli.test.mjs
+        working-directory: spec
       - run: node --test 'spec/gate/*.test.mjs'
 
   blood:

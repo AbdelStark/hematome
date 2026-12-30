@@ -650,10 +650,41 @@ def validatorExamples : List Example :=
      && invalid .unknownFunc [sec 4 [1, 0x70, 0, 0], sec 9 [1, 0, 0x41, 0, 0x0B, 1, 0]]
      && invalid .unknownMemory [sec 11 [1, 0, 0x41, 0, 0x0B, 0]]⟩]
 
+/-! ## Traces -/
+
+/-- The first byte of a numeric or memory instruction, decoded and then encoded again. -/
+def opcodeSurvives (op : UInt8) : Bool :=
+  match Read.instr.eval ⟨#[op, 0, 0, 0]⟩ with
+  | .ok (.plain i) | .ok (.memory _ i) => Trace.opcode i == op.toNat
+  | _ => true
+
+/-- The records of a run with one page of memory, from write kind to the width of the write. -/
+def writesOf (code : Array Instr) (env : Env := noHost) (limits : Limits := {}) : List (List Nat) :=
+  let cfg : Config := { grantAll with funcs := #[func 1 1 (code ++ #[.ret true]), .host .fsRead], limits }
+  let trace := ((Trace.execute (m := StateM ByteArray) (fun b => modify (· ++ b)) .empty cfg env
+    { pageMin := 1, pageMax := 3, glob := #[0] } 0 #[5] 10000).run .empty).2
+  (List.range ((trace.size - 104) / 64)).map fun n =>
+    let field (at_ width : Nat) := Trace.ofLe (trace.extract (40 + 64 * n + at_) (40 + 64 * n + at_ + width))
+    [field 18 2, field 40 8, field 48 8, field 56 4]
+
+def traceExamples : List Example :=
+  [⟨"trace: opcodes are those of the module", (List.range 256).all fun op => opcodeSurvives (UInt8.ofNat op)⟩,
+   ⟨"trace: writes to locals, globals and memory", writesOf #[c 7, .localTee 1, .localSet 0, c 9, .globalSet 0, c 8,
+       .const .w64 0x1122334455667788, .store .w64 2 1, c 0]
+     == [[0, 0, 0, 0], [2, 1, 7, 0], [2, 0, 7, 0], [0, 0, 0, 0], [3, 0, 9, 0], [0, 0, 0, 0], [0, 0, 0, 0],
+         [1, 9, 0x7788, 2], [0, 0, 0, 0]]⟩,
+   ⟨"trace: growth is recorded only if it succeeds",
+     writesOf #[c 2, .memoryGrow, .memoryGrow] == [[0, 0, 0, 0], [4, 3, 0, 0], [0, 0, 0, 0]]⟩,
+   -- The first 8 bytes of SHA-256("AAA") are cb1ad2119d8fafb6.
+   ⟨"trace: a host reply is recorded with its hash", (writesOf #[c 0, c 0, .const .w64 0, c 16, c 3, .call 1]
+       counting).getLast! == [5, 16, 0xb6af8f9d11d21acb, 3]⟩,
+   ⟨"host script: needs its magic and whole replies", Script.read.eval ⟨#[0x48, 0x4D, 0x48, 0x53, 2, 0, 0, 0, 0, 0]⟩
+     |> fun r => r.toOption.isNone⟩]
+
 def main : IO UInt32 := do
   let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples ++ numericExamples
     ++ controlExamples ++ memoryInstrExamples ++ callExamples ++ hostExamples ++ policyExamples
-    ++ decoderExamples ++ flatCodeExamples ++ validatorExamples
+    ++ decoderExamples ++ flatCodeExamples ++ validatorExamples ++ traceExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"

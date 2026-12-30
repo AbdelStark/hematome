@@ -41,7 +41,8 @@ FR7 lists three properties to prove. FR8 makes the model the reference for every
 | `Hematome/Run.lean` | T1, `run`, T2, instantiation and entry, T4 |
 | `Hematome/Safety.lean` | Accessed and written ranges, T3 |
 | `Hematome/Cap.lean` | Requests, manifest, `allows`, `answer`, environments |
-| `Hematome/Trace.lean` | Step-trace encoding |
+| `Hematome/Link.lean` | Import checks, from a module to a program |
+| `Hematome/Trace.lean` | Step traces and host scripts |
 | `Main.lean` | The `hematome-spec` executable |
 | `Statements.lean` | The four theorems and two corollaries of T4, restated in full, with concrete instances. Nothing else is claimed |
 | `Gate.lean`, `gate/` | The gates below |
@@ -140,12 +141,12 @@ The instances in `Statements.lean` meet the hypotheses of each theorem with a co
 ### Executable
 
 ```
-hematome-spec check  MODULE                      accept or reject, with error class
+hematome-spec check  MODULE...                   accept or reject, one JSON line per module
 hematome-spec run    MODULE --entry NAME ...     outcome as JSON
 hematome-spec trace  MODULE --entry NAME ... -o FILE
 ```
 
-Host replies come from a script file in the RFC-0005 encoding, so that parity covers host calls.
+Host replies come from a [host script](RFC-0012-differential-parity-and-spec-lock.md#host-scripts), so that parity covers host calls. [`spec/README.md`](../../spec/README.md#executable) lists the options.
 
 ### Gates
 

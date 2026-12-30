@@ -175,6 +175,7 @@ Hand-specified binary formats use little-endian fixed-width integers. Variable d
 |---|---|---|---|
 | Transcript | `HMTR` | `u16`, now 1 | RFC-0010 |
 | Step trace | `HMST` | `u16`, now 1 | RFC-0012 |
+| Host script | `HMHS` | `u16`, now 1 | RFC-0012 |
 
 JSON formats carry a `schema` string: `hematome.manifest/1`, `hematome.report/1`, `hematome.bench/1`.
 
