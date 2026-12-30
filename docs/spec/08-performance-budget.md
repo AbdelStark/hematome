@@ -13,7 +13,7 @@ hematome is an interpreter chosen for clarity and checkability. It will be much 
 | P3 | Metering overhead against the unmetered loop | percent | Provisional: 15 or less |
 | P4 | Peak host memory per instance, excluding guest pages | bytes | Provisional: 2 MiB or less |
 | P5 | Transcript size per 1,000 host calls, 64-byte replies | bytes | Derived from the format: at most 160,000 |
-| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: LIMIT, 110% of the baseline of BASE |
+| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: 63,324, 110% of the baseline of 57,568 |
 
 "Provisional" means the number is a design target that nobody has measured. The first complete benchmark run on the reference runner replaces it with a measured baseline, and the change is recorded in the changelog. P1 to P4 remain warnings.
 
