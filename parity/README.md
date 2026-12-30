@@ -158,7 +158,7 @@ The numbers are the vectors and modules that differ. `fuzz` stops after 10.
 | `i32.le_s` excludes equal | none | 10 or more |
 | `i64.gt_u` compares signed | 1 | 6 |
 | `i32.shr_s` shifts in zeros | 2 | 10 or more |
-| I64 shift counts are modulo 32 | 1 | 10 or more |
+| `i64` shift counts are modulo 32 | 1 | 10 or more |
 | `i32.rem_s` traps for MIN / -1 | 1 | 9 |
 | `i64.div_s` wraps for MIN / -1 | 1 | 6 |
 | `i64.extend_i32_s` does not extend the sign | 1 | 10 or more |
