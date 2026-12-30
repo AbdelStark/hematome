@@ -94,6 +94,45 @@ def run (cfg : Config) (env : Env) (s : State) : Result :=
 termination_by s.fuel
 decreasing_by exact step_fuel_lt _h
 
+/-- The run is over: the machine returned or trapped. -/
+def Halted : Result → Prop
+  | .next _ => False
+  | _ => True
+
+/-- T2: a run halts, with at most `s.fuel` successful steps before the last transition. -/
+theorem run_halts {cfg env s} :
+    ∃ n, n ≤ s.fuel ∧ ∃ r, Halted r ∧ iterate cfg env n s = r ∧ run cfg env s = r := by
+  fun_induction run cfg env s with
+  | case1 s t h ih =>
+    obtain ⟨n, hn, r, hr, hi, he⟩ := ih
+    refine ⟨n + 1, by have := step_fuel_lt h; omega, r, hr, ?_, he⟩
+    simp only [iterate, h, hi]
+  | case2 s h =>
+    refine ⟨0, Nat.zero_le _, step cfg env s, ?_, rfl, rfl⟩
+    cases hs : step cfg env s with
+    | next t => exact absurd hs (h t)
+    | _ => trivial
+
+/-- `run` agrees with every bounded iteration that reaches the end. -/
+theorem run_eq_iterate {cfg env s n} (h : Halted (iterate cfg env n s)) :
+    run cfg env s = iterate cfg env n s := by
+  induction n generalizing s with
+  | zero =>
+    unfold run
+    simp only [iterate] at h ⊢
+    split
+    · rename_i hs; rw [hs] at h; exact h.elim
+    · rfl
+  | succ n ih =>
+    unfold run
+    simp only [iterate] at h ⊢
+    split
+    · rename_i hs; simp only [hs] at h ⊢; exact ih h
+    · rename_i hs
+      split
+      · rename_i t ht; exact absurd ht (hs t)
+      · rfl
+
 /-! ## Instantiation (4.5.4) -/
 
 /-- What a validated module says about its first state. Constant expressions are already evaluated,
