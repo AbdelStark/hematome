@@ -63,7 +63,7 @@ priv fn prepare(module: [u8], config: [u8]) -> Guest fails { Refusal } {
     let settings = hematome.sandbox.Config.new(move manifest)
     let program = hematome.sandbox.load(module, settings) catch {
         hematome.sandbox.LoadError.Link { import, code } => fail refused("link", "${hematome.sandbox.LoadError.Link { import, code }.message()}: ${import_text(module, import)}")
-        e => fail refused("module", e.message())
+        e => fail refused("module", "${e.message()}${problem_name(module)}")
     }
     let args: Vec<hematome.vm.Value> = []
     for a in c.args { args.push(hematome.vm.Value.parse(a) ?? fail refused("config", "not an argument: $a")) }
@@ -88,6 +88,15 @@ priv fn prepare(module: [u8], config: [u8]) -> Guest fails { Refusal } {
         files: [hematome.cap.MemoryFile { mount: f.mount, path: std.bytes.of_str(f.path), bytes: std.bytes.of_str(f.contents) } for f in c.files]
         replies: move replies, next_reply: 0, seed, faults: c.faults, faultable: Faultable { net: 0, fs: 0 }
     }
+}
+
+/// The name of the code in a load error, or nothing if the module itself is right.
+priv fn problem_name(module: [u8]) -> str {
+    let _ = try { hematome.wasm.validate(hematome.wasm.decode(module)?)? } catch {
+        hematome.wasm.DecodeError { code, .. } => return ", ${hematome.sandbox.variant_name("$code")}"
+        hematome.wasm.ValidationError { code, .. } => return ", ${hematome.sandbox.variant_name("$code")}"
+    }
+    ""
 }
 
 /// The names of an import of a module that decodes.

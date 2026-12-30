@@ -2,12 +2,15 @@
 // everything goes into the page as text.
 import { endings } from './endings.mjs'
 import { hide, inspect } from './inspector.mjs'
+import { caseOf, manifest as ownManifest, readModule } from './own.mjs'
 import { Runner } from './runner.mjs'
 import { ALL, configOf, linkOf, parseLink, parseSeed } from './scenario.mjs'
 
 const $ = (id) => document.getElementById(id)
 const form = $('form')
-const known = [...form.elements.scenario].map((input) => input.value)
+// The choice of the visitor's own module, which has no link.
+const OWN = 'own'
+const known = [...form.elements.scenario].map((input) => input.value).filter((id) => id !== OWN)
 const number = (n) => n.toLocaleString('en')
 const text = (tag, content, className) => {
   const node = document.createElement(tag)
@@ -54,6 +57,7 @@ function fillIn({ scenario: id, caps, seed }) {
   if (form.elements.scenario.value === id && $('others').querySelector(':checked')) $('others').open = true
 }
 
+const refusals = { module: 'It does not load', link: 'It does not link', entry: 'It does not start', config: 'It does not start' }
 let runner
 let latest = 0
 function busy(on) {
@@ -64,7 +68,7 @@ function busy(on) {
 function show(answer, seed) {
   if (answer.type === 'failed') {
     facts([])
-    if (answer.kind === 'link') return say('It does not link', `Nothing ran: ${answer.message}.`)
+    if (refusals[answer.kind]) return say(refusals[answer.kind], `Nothing ran: ${answer.message}.${answer.message.endsWith('UnsupportedFloat') ? ' hematome has no floating-point numbers.' : ''}`)
     if (answer.kind === 'stopped') return say('Stopped', 'You stopped the run.')
     return say(`No result: ${answer.kind}`, answer.message)
   }
@@ -72,6 +76,7 @@ function show(answer, seed) {
   const [name, meaning] = endings[r.ending.kind === 'trapped' ? r.ending.code : 0]
   say(name, r.ending.kind !== 'trapped' && seed !== 0n ? 'The guest finished. A host call failed, as the seed planned, so it got nothing.' : meaning)
   facts([
+    ...(r.ending.values ?? []).map((v) => ['Result', `${v.type} ${v.value}`]),
     ['Steps', number(r.steps)],
     ['Fuel left', `${number(r.fuel.left)} of ${number(r.fuel.limit)}`],
     ['Memory', r.memory.pages === 1 ? '1 page' : `${r.memory.pages} pages`],
@@ -83,7 +88,11 @@ function show(answer, seed) {
 async function run() {
   const now = state()
   if (!now) return
-  const link = linkOf(now)
+  const own = now.scenario === OWN
+  $('own').hidden = $('unshared').hidden = !own
+  $('shared').hidden = own
+  $('about-title').textContent = own ? 'What it may do' : 'What it tries'
+  const link = own ? location.pathname : linkOf(now)
   history.replaceState(null, '', link)
   $('link').href = link
   $('link').textContent = $('link').href
@@ -91,13 +100,29 @@ async function run() {
   const turn = ++latest
   try {
     runner ??= WebAssembly.compileStreaming(load('hematome.wasm')).then((module) => new Runner(module))
-    const [about, manifest, guest] = await scenario(now.scenario)
-    if (turn !== latest) return
-    $('about').textContent = about.about.replaceAll('`', '')
     const r = await runner
     if (turn !== latest) return
     // A new choice ends the run that is still going.
     if (r.active) r.close()
+    busy(false)
+    const [about, manifest, read] = own ? [caseOf($('entry').value.trim(), $('args').value), ownManifest] : await scenario(now.scenario)
+    if (turn !== latest) return
+    $('about').textContent = about.about.replaceAll('`', '')
+    let guest = read
+    if (own) {
+      facts([])
+      hide()
+      say('Nothing ran', 'Choose a file.')
+      const [file] = $('file').files
+      if (!file) return
+      try {
+        guest = await readModule(file)
+      } catch (error) {
+        if (turn === latest) say('Nothing ran', error.message)
+        return
+      }
+      if (turn !== latest) return
+    }
     say('running', 'The guest has not ended yet.')
     facts([])
     hide()

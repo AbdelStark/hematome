@@ -97,9 +97,21 @@ test "a session says why nothing runs" {
         for what in [READ_REPORT, READ_TRANSCRIPT, READ_TRACE, READ_CALLS] { assert lookup(session, what).is_empty() }
         let _ = std.hot.try_box_drop<Session>(session)
     }
-    let malformed = keep(guest_work([0], setup("")))
-    assert std.text.from_utf8_slice(lookup(malformed, READ_ERROR))?.contains("\"module\",\"message\":\"the module is malformed at byte")
-    let _ = std.hot.try_box_drop<Session>(malformed)
+    let header = [0u8, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    for (rest, message) in [
+        // A type with the parameter f32.
+        ([1u8, 5, 1, 0x60, 1, 0x7D, 0].to_vec(), "the module is malformed at byte 13, code 16, UnsupportedFloat")
+        // Two memories.
+        ([5u8, 5, 2, 0, 1, 0, 1].to_vec(), "the module is invalid at byte 0, code 15, MultipleMemories")
+        // More memory than the manifest allows by default.
+        ([5u8, 4, 1, 0, 0x81, 2].to_vec(), "the module starts with more memory than the limit")
+    ] {
+        let bytes = header.to_vec()
+        bytes.push_bytes(rest)
+        let session = keep(guest_work(bytes, setup("")))
+        assert std.text.from_utf8_slice(lookup(session, READ_ERROR))? == "{\"kind\":\"module\",\"message\":\"$message\"}"
+        let _ = std.hot.try_box_drop<Session>(session)
+    }
     let (transcript, _) = finished(module, setup(""), 7)
     let wrong = [0u8, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
     for (guest, file, message) in [(wrong.to_vec(), transcript.clone(), "another module"), (module.clone(), transcript[1..].to_vec(), "malformed at byte 0")] {

@@ -133,7 +133,9 @@ The mask takes sections out of the manifest of the scenario, and never adds one.
 
 Each scenario module imports a function of every capability its attack depends on, including `Secret` for `secret-query`. With a capability switched off, a module that imports it fails to link. The page shows this as the result, because that is FR1 in action.
 
-A file chosen by the user stays in the page and is never encoded in a link. The page says so.
+A file chosen by the user stays in the page and is never encoded in a link. The page says so. The address of the page then has no parameters, and `own`, the choice for such a file, is no scenario id.
+
+The page compares the size of the file with the limit of the decoder, 8 MiB, before it reads the file. The user names the exported function and its arguments. The module runs with one fixed manifest, which grants all five capabilities on hosts and files that are made up, and the mask applies to it as to a scenario. A module that does not load is refused with the byte offset, the code and the name of the code, such as `UnsupportedFloat`.
 
 ### Inspector
 

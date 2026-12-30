@@ -27,6 +27,12 @@ The page runs the modules of the [escape suite](../../escapes/README.md) in `hem
 
 The files, the network and the clock are in memory. Nothing that a guest does leaves the page.
 
+**Your own module** is the last choice under the attacks. Choose a `.wasm` file of up to 8 MiB, the exported function to call, and its arguments, such as `i32:20, i64:5`. The file stays in the page: it is not sent or stored, and there is no link for its run.
+
+- The module can use integer WebAssembly 1.0 and the functions of the [guest ABI](../../docs/rfcs/RFC-0005-guest-abi.md). One with floating point does not load, and the page says at which byte.
+- It may read and write in `/data`, which has the file `notes.txt`, and send `GET` and `POST` requests to `https://api.example.com`. The first request gets a reply. Later ones fail as if the host were down. It may also read the clock and the fuel, and attach the secret 0 to a request.
+- It has 5,000,000 units of fuel and up to 64 pages of memory.
+
 **The inspector** is below the result. It has three parts.
 
 - *What it asked the host*: each host call, whether the policy allowed it, and why not. The guest never gets the reason.
@@ -64,4 +70,4 @@ The page computes the SHA-256 of the whole trace. If you keep the original argum
 
 ## What is missing
 
-The page has no replay of a transcript, and does not take your own modules yet. [RFC-0013](../../docs/rfcs/RFC-0013-browser-build-and-demo.md) describes them. For your own module, use `node escapes/escape.mjs guest.wasm` in the repository.
+The page has no replay of a transcript. [RFC-0013](../../docs/rfcs/RFC-0013-browser-build-and-demo.md) describes it.

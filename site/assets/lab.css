@@ -11,6 +11,8 @@
 .switches label:hover span, .switches input:checked + span { text-decoration: none; }
 .bench .inputs { grid-template-columns: repeat(3, 1fr); }
 .bench .inputs label, .bench .inputs p { grid-column: 1 / -1; }
+#own { margin: -.75rem 0 1.75rem; }
+#own input { min-width: 0; }
 .bench .inputs button { grid-column: auto; border-radius: 2rem; }
 .bench button:disabled { opacity: .45; cursor: default; color: inherit; border-color: color-mix(in srgb, var(--text) 55%, var(--ground)); }
 .verdict { border: 6px solid var(--structure); border-radius: 2.5rem; padding: 1.5rem 2rem; min-height: 9.5rem; font-size: 1.25rem; font-weight: 600; line-height: 1.35; }
