@@ -1,0 +1,199 @@
+namespace hematome.wasm
+
+/// Validates a module with these sections. Panics in the test if it is malformed.
+priv fn validated(sections: [u8]) -> Result<Validated, ValidationError> fails { DecodeError } {
+    let bytes: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    bytes.push_bytes(sections)
+    let m = decode(bytes)?
+    try validate(move m)
+}
+
+priv fn invalid_with<T>(move r: Result<T, ValidationError>, func: u32, at: u64, code: InvalidCode) -> bool {
+    match move r { .Ok(_) => false, .Err(e) => e == ValidationError { func, at, code } }
+}
+
+/// The module is refused with `code`, outside of any function or expression.
+priv fn rejects(sections: [u8], code: InvalidCode) -> bool fails { DecodeError } {
+    invalid_with(validated(sections)?, NO_FUNC, 0, code)
+}
+
+/// Function 0 with this code and result type, next to a function `[i32 i64] -> [i32]`, a table, a
+/// memory, a mutable and an immutable global.
+priv fn code_of(result: [u8], locals: [u8], code: [u8]) -> Result<Validated, ValidationError> fails { DecodeError } {
+    let m: Vec<u8> = [1, (10 + result.len()).to_u8(), 2, 0x60, 0, result.len().to_u8()]
+    m.push_bytes(result)
+    m.push_bytes([0x60, 2, 0x7F, 0x7E, 1, 0x7F])
+    m.push_bytes([3, 3, 2, 0, 1, 4, 4, 1, 0x70, 0, 1, 5, 3, 1, 0, 1])
+    m.push_bytes([6, 11, 2, 0x7F, 1, 0x41, 0, 0x0B, 0x7F, 0, 0x41, 0, 0x0B])
+    let body: Vec<u8> = []
+    body.push_bytes(locals)
+    body.push_bytes(code)
+    body.push(0x0B)
+    let contents: Vec<u8> = [2]
+    leb(mut contents, body.len())
+    contents.push_bytes(body)
+    contents.push_bytes([4, 0, 0x41, 0, 0x0B])
+    m.push(10)
+    leb(mut m, contents.len())
+    m.push_bytes(contents)
+    // Offsets become relative to the code. The body of the second function is five bytes long.
+    let start = 8 + m.len() - 5 - 1 - code.len()
+    match validated(m)? {
+        .Err(e) => .Err(ValidationError { at: e.at - start, ..e })
+        .Ok(v) => .Ok(move v)
+    }
+}
+
+/// The code is refused at `at` within it, as a function without result or locals.
+priv fn refuses_op(code: [u8], at: u64, error: InvalidCode) -> bool fails { DecodeError } {
+    invalid_with(code_of([], [0], code)?, 0, at, error)
+}
+
+test "operand types and heights" {
+    assert code_of([], [0], [])?.is_ok()
+    assert code_of([0x7F], [0], [0x41, 1, 0x41, 2, 0x6A])?.is_ok()
+    assert refuses_op([0x6A], 0, .TypeMismatch)?
+    assert refuses_op([0x41, 1, 0x42, 1, 0x6A], 4, .TypeMismatch)?
+    assert refuses_op([0x41, 1], 2, .TypeMismatch)?
+    assert invalid_with(code_of([0x7F], [0], [])?, 0, 0, .TypeMismatch)
+    // A block cannot take operands from outside.
+    assert refuses_op([0x41, 1, 2, 0x40, 0x1A, 0x0B], 4, .TypeMismatch)?
+    assert refuses_op([0x42, 0, 4, 0x40, 0x0B], 2, .TypeMismatch)?
+    assert refuses_op([0x41, 1, 0x42, 1, 0x41, 1, 0x1B], 6, .TypeMismatch)?
+    assert refuses_op([0x41, 1, 4, 0x7F, 0x41, 1, 0x0B, 0x1A], 6, .TypeMismatch)?
+    assert refuses_op([0x41, 1, 4, 0x40, 0x41, 1, 5, 0x0B], 6, .TypeMismatch)?
+    assert refuses_op([2, 0x7F, 0x41, 1, 2, 0x40, 0x41, 1, 0x0E, 1, 0, 1, 0x0B, 0x0B, 0x1A], 8, .TypeMismatch)?
+}
+
+test "calls, conversions and memory operands" {
+    assert code_of([], [0], [0x41, 1, 0x42, 2, 0x10, 1, 0x1A])?.is_ok()
+    assert code_of([], [0], [0x41, 1, 0x42, 2, 0x41, 0, 0x11, 1, 0, 0xAC, 0xA7, 0x50, 0x1A])?.is_err()
+    assert code_of([], [0], [0x41, 1, 0x42, 2, 0x41, 0, 0x11, 1, 0, 0xAC, 0x50, 0x1A])?.is_ok()
+    assert code_of([], [0], [0x41, 0, 0x42, 1, 0x37, 3, 0, 0x41, 0, 0x29, 3, 0, 0xA7, 0x40, 0, 0x1A, 0x3F, 0, 0x1A])?.is_ok()
+    assert refuses_op([0x42, 2, 0x41, 1, 0x10, 1], 4, .TypeMismatch)?
+    assert refuses_op([0x41, 0, 0x41, 1, 0x37, 3, 0], 4, .TypeMismatch)?
+}
+
+test "unreachable code is still checked" {
+    // Dead code supplies operands of any type, and `select` keeps the type that is known.
+    assert code_of([0x7F], [0], [0, 0x6A])?.is_ok()
+    assert code_of([0x7E], [0], [0, 0x42, 1, 0x41, 1, 0x1B])?.is_ok()
+    assert refuses_op([0, 0x42, 1, 0x41, 1, 0x1B, 0x45, 0x1A], 6, .TypeMismatch)?
+    assert refuses_op([0, 0x42, 1, 0x6A, 0x1A], 3, .TypeMismatch)?
+    assert refuses_op([0, 0x41, 1], 3, .TypeMismatch)?
+    // A block inside dead code starts reachable again.
+    assert refuses_op([0, 2, 0x40, 0x6A, 0x0B], 3, .TypeMismatch)?
+}
+
+test "locals are found in their group" {
+    let locals: [u8] = [3, 2, 0x7F, 0, 0x7F, 0xFE, 0x3F, 0x7E]
+    for (index, op) in [([0u8, 0u8], 0x45u8), ([1, 0], 0x45), ([2, 0], 0x50), ([0xFF, 0x3F], 0x50)] {
+        let code: Vec<u8> = [0x20, index[0]]
+        if index[0] >= 128 { code.push(index[1]) }
+        code.push_bytes([op, 0x1A])
+        assert code_of([], locals, code)?.is_ok()
+        code[code.len() - 2] = if op == 0x45 { 0x50 } else { 0x45 }
+        assert code_of([], locals, code)?.is_err()
+    }
+    assert invalid_with(code_of([], locals, [0x20, 0x80, 0x40])?, 0, 0, .UnknownLocal)
+}
+
+test "one example for each error code" {
+    assert refuses_op([0x1A], 0, .TypeMismatch)?
+    assert rejects([2, 5, 1, 0, 0, 0, 0], .UnknownType)?
+    assert refuses_op([0x10, 2], 0, .UnknownFunc)?
+    assert rejects([9, 6, 1, 0, 0x41, 0, 0x0B, 0], .UnknownTable)?
+    assert rejects([11, 6, 1, 0, 0x41, 0, 0x0B, 0], .UnknownMemory)?
+    assert refuses_op([0x23, 2], 0, .UnknownGlobal)?
+    assert refuses_op([0x20, 0], 0, .UnknownLocal)?
+    assert refuses_op([0x0C, 1], 0, .UnknownLabel)?
+    assert rejects([1, 6, 1, 0x60, 0, 2, 0x7F, 0x7F], .ResultArity)?
+    assert refuses_op([0x41, 0, 0x28, 3, 0], 2, .Alignment)?
+    assert refuses_op([0x41, 0, 0x24, 1], 2, .ImmutableGlobal)?
+    assert invalid_with(validated([6, 5, 1, 0x7F, 0, 1, 0x0B])?, NO_FUNC, 13, .ConstantRequired)
+    assert rejects([5, 3, 1, 0, 1, 7, 9, 2, 1, 0x61, 2, 0, 1, 0x61, 2, 0], .DuplicateExport)?
+    assert rejects([4, 7, 2, 0x70, 0, 0, 0x70, 0, 0], .MultipleTables)?
+    assert rejects([2, 6, 1, 0, 0, 2, 0, 0, 5, 3, 1, 0, 1], .MultipleMemories)?
+    assert rejects([5, 4, 1, 1, 2, 1], .BoundsOrder)?
+    assert rejects([5, 5, 1, 0, 0x81, 0x80, 4], .MemorySize)?
+    assert rejects([1, 5, 1, 0x60, 1, 0x7F, 0, 2, 5, 1, 0, 0, 0, 0, 8, 1, 0], .StartType)?
+}
+
+test "constant expressions see imported immutable globals only" {
+    // The imports are an immutable and a mutable global. The initializer starts at byte 26.
+    assert global_with([0x23, 0])?.is_ok()
+    assert invalid_with(global_with([0x23, 1])?, NO_FUNC, 26, .ConstantRequired)
+    assert invalid_with(global_with([0x23, 2])?, NO_FUNC, 26, .UnknownGlobal)
+    assert invalid_with(global_with([0x42, 0])?, NO_FUNC, 28, .TypeMismatch)
+    assert invalid_with(global_with([0x41, 0, 0x41, 0])?, NO_FUNC, 28, .TypeMismatch)
+    assert invalid_with(global_with([])?, NO_FUNC, 26, .TypeMismatch)
+}
+
+priv fn global_with(code: [u8]) -> Result<Validated, ValidationError> fails { DecodeError } {
+    let m: Vec<u8> = [2, 11, 2, 0, 0, 3, 0x7F, 0, 0, 0, 3, 0x7F, 1, 6, (code.len() + 4).to_u8(), 1, 0x7F, 0]
+    m.push_bytes(code)
+    m.push(0x0B)
+    validated(m)?
+}
+
+test "immediates are checked before operands" {
+    assert refuses_op([0x0D, 1], 0, .UnknownLabel)? && refuses_op([0x0E, 2, 0, 1, 0], 0, .UnknownLabel)?
+    assert refuses_op([0x24, 1], 0, .ImmutableGlobal)? && refuses_op([0x28, 3, 0], 0, .Alignment)?
+    assert refuses_op([0x28, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0], 0, .Alignment)?
+}
+
+test "1,024 nested blocks are valid and 1,025 are malformed" {
+    let nested: Vec<u8> = []
+    for _ in 0..1024u64 { nested.push_bytes([2, 0x40]) }
+    for _ in 0..1024u64 { nested.push(0x0B) }
+    assert code_of([], [0], nested)?.is_ok()
+    nested.push_bytes([2, 0x40, 0x0B])
+    assert code_of([], [0], nested)?.is_ok()
+    let deeper: Vec<u8> = [2, 0x40]
+    deeper.push_bytes(nested)
+    deeper.push(0x0B)
+    match try { code_of([], [0], deeper)? } {
+        .Ok(_) => assert false
+        .Err(e) => assert e.code == .Limit
+    }
+}
+
+// Eight seeds, so 100,000 functions made of plausible instructions.
+test "validation never traps on a decoded module" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let ops: [u8] = [
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x1A, 0x1B
+        0x20, 0x21, 0x22, 0x23, 0x24, 0x28, 0x37, 0x3F, 0x40, 0x41, 0x42, 0x45, 0x6A, 0x7C, 0xA7, 0xAC
+    ]
+    let (valid, invalid) = (0u64, 0u64)
+    for _ in 0..12500u64 {
+        let code: Vec<u8> = []
+        let depth: u64 = 0
+        for _ in 0..r.below(10) {
+            let op = ops[r.below(ops.len())]
+            if op == 0x0B && depth == 0 { continue }
+            code.push(op)
+            if op >= 0x02 && op <= 0x04 {
+                code.push([0x40u8, 0x7F, 0x7E][r.below(3)])
+                depth += 1
+            } else if op == 0x0B {
+                depth -= 1
+            } else if op == 0x0E {
+                code.push_bytes([1, r.below(3).to_u8(), r.below(3).to_u8()])
+            } else if op == 0x11 || op == 0x28 || op == 0x37 {
+                code.push_bytes([r.below(3).to_u8(), 0])
+            } else if op == 0x3F || op == 0x40 {
+                code.push(0)
+            } else if op == 0x0C || op == 0x0D || op == 0x10 || (op >= 0x20 && op <= 0x42) {
+                code.push(r.below(3).to_u8())
+            }
+        }
+        for _ in 0..depth { code.push(0x0B) }
+        match try { code_of([], [1, 2, 0x7F], code)? } {
+            .Ok(.Ok(_)) => valid += 1
+            .Ok(.Err(_)) => invalid += 1
+            .Err(_) => {}
+        }
+    }
+    assert valid > 200 && invalid > 2000
+}

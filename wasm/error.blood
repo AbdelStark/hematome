@@ -51,3 +51,60 @@ pub struct DecodeError {
     pub at: u64
     pub code: DecodeCode
 }
+
+/// Why a well-formed module is not valid.
+@derive(Copy, Eq, Show)
+pub enum InvalidCode {
+    TypeMismatch
+    UnknownType
+    UnknownFunc
+    UnknownTable
+    UnknownMemory
+    UnknownGlobal
+    UnknownLocal
+    UnknownLabel
+    ResultArity
+    Alignment
+    ImmutableGlobal
+    ConstantRequired
+    DuplicateExport
+    MultipleTables
+    MultipleMemories
+    BoundsOrder
+    MemorySize
+    StartType
+}
+
+pub fn InvalidCode.code(c: InvalidCode) -> u16 {
+    match c {
+        .TypeMismatch => 1
+        .UnknownType => 2
+        .UnknownFunc => 3
+        .UnknownTable => 4
+        .UnknownMemory => 5
+        .UnknownGlobal => 6
+        .UnknownLocal => 7
+        .UnknownLabel => 8
+        .ResultArity => 9
+        .Alignment => 10
+        .ImmutableGlobal => 11
+        .ConstantRequired => 12
+        .DuplicateExport => 13
+        .MultipleTables => 14
+        .MultipleMemories => 15
+        .BoundsOrder => 16
+        .MemorySize => 17
+        .StartType => 18
+    }
+}
+
+/// `func` is an index in the function index space, or `NO_FUNC` for an error outside function
+/// bodies. `at` is a module byte offset, or 0 when the item has none.
+@derive(Copy, Eq, Show)
+pub struct ValidationError {
+    pub func: u32
+    pub at: u64
+    pub code: InvalidCode
+}
+
+pub const NO_FUNC: u32 = 0xFFFFFFFF
