@@ -1,0 +1,125 @@
+/// One suite for each `FsStore`, so that a guest cannot tell them apart.
+namespace hematome.host
+
+/// The files that a store has at the start of `store_suite`.
+priv const START: [(u32, str, str); 6] = [
+    (0, "b", "hello"), (0, "a.txt", ""), (0, "dir/one", "1"), (0, "dir/sub/two", "22"), (0, "dir-x", "x"), (1, "b", "other"),
+]
+
+priv const KEEP: hematome.cap.WriteHow = hematome.cap.WriteHow { create: false, truncate: false }
+priv const CREATE: hematome.cap.WriteHow = hematome.cap.WriteHow { create: true, truncate: false }
+priv const TRUNCATE: hematome.cap.WriteHow = hematome.cap.WriteHow { create: false, truncate: true }
+
+priv fn cleared(text: str) -> hematome.taint.Cleared fails { hematome.taint.Leak } {
+    provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Discard } {
+        let event = hematome.taint.AuditEvent { call: 0, capability: 2, reason: 0, request_len: 0 }
+        hematome.taint.inspect(hematome.taint.Tainted.from_guest(std.bytes.of_str(text)), event)?
+    }
+}
+
+priv fn read(mount: u32, path: str, offset: u64, max: u32) -> Result<Vec<u8>, hematome.cap.CapError> needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    let at = cleared(path)?
+    defer at.finish()
+    try hematome.cap.FsStore.read(mount, at, offset, max)
+}
+
+priv fn write(path: str, offset: u64, data: str, how: hematome.cap.WriteHow) -> Result<u32, hematome.cap.CapError> needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    let at = cleared(path)?
+    defer at.finish()
+    try hematome.cap.FsStore.write(0, at, offset, cleared(data)?, how)
+}
+
+priv fn stat(path: str) -> Result<hematome.cap.FileInfo, hematome.cap.CapError> needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    let at = cleared(path)?
+    defer at.finish()
+    try hematome.cap.FsStore.stat(0, at)
+}
+
+priv fn list(path: str, start: u32, max: u32) -> Result<Vec<u8>, hematome.cap.CapError> needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    let at = cleared(path)?
+    defer at.finish()
+    try hematome.cap.FsStore.list(0, at, start, max)
+}
+
+priv fn holds(path: str, text: str) -> bool needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    read(0, path, 0, 1000)? == .Ok(std.bytes.of_str(text))
+}
+
+priv fn store_suite() needs { hematome.cap.FsStore } fails { hematome.taint.Leak } {
+    // Reads
+    assert holds("b", "hello")? && holds("a.txt", "")? && holds("dir/sub/two", "22")? && read(1, "b", 0, 9)? == .Ok(std.bytes.of_str("other"))
+    assert read(0, "b", 1, 3)? == .Ok(std.bytes.of_str("ell")) && read(0, "b", 4, 9)? == .Ok(std.bytes.of_str("o")) && read(0, "b", 0, 0)? == .Ok([])
+    assert read(0, "b", 5, 9)? == .Ok([]) && read(0, "b", 0x7FFFFFFFFFFFFFFF, 9)? == .Ok([])
+    for path in ["none", "dir/none", "none/b", "B", "di"] { assert read(0, path, 0, 9)? == .Err(.NotFound) && stat(path)? == .Err(.NotFound) && list(path, 0, 99)? == .Err(.NotFound) }
+    for path in ["", "dir", "dir/sub"] {
+        assert read(0, path, 0, 9)? == .Err(.IsDir) && stat(path)? == .Ok(hematome.cap.FileInfo { size: 0, kind: .Directory })
+        assert write(path, 0, "x", CREATE)? == .Err(.IsDir)
+    }
+    assert stat("b")? == .Ok(hematome.cap.FileInfo { size: 5, kind: .File })
+    for path in ["b/x", "dir/one/x/y"] { assert read(0, path, 0, 9)? == .Err(.NotDir) && stat(path)? == .Err(.NotDir) && write(path, 0, "x", CREATE)? == .Err(.NotDir) }
+
+    // Lists: `-` and `.` come before the separator, which is not a part of a name
+    let all = b"\x01\x05\x00a.txt\x01\x01\x00b\x02\x03\x00dir\x01\x05\x00dir-x"
+    assert list("", 0, 99)? == .Ok(all.to_vec()) && list("dir", 0, 99)? == .Ok(b"\x01\x03\x00one\x02\x03\x00sub".to_vec())
+    assert list("", 0, 26)? == .Ok(all.to_vec()) && list("", 0, 25)? == .Ok(all[..18].to_vec()) && list("", 0, 12)? == .Ok(all[..12].to_vec())
+    assert list("", 2, 99)? == .Ok(all[12..].to_vec()) && list("", 4, 99)? == .Ok([]) && list("", 0xFFFFFFFF, 99)? == .Ok([]) && list("", 4, 0)? == .Ok([])
+    assert list("", 0, 7)? == .Err(.TooLarge) && list("", 3, 0)? == .Err(.TooLarge)
+    assert list("b", 0, 99)? == .Err(.NotDir)
+
+    // Writes
+    assert write("b", 1, "EL", KEEP)? == .Ok(2) && holds("b", "hELlo")?
+    assert write("b", 4, "O!", KEEP)? == .Ok(2) && holds("b", "hELlO!")?
+    assert write("b", 8, "x", KEEP)? == .Ok(1) && holds("b", "hELlO!\0\0x")?
+    assert write("b", 100, "", KEEP)? == .Ok(0) && holds("b", "hELlO!\0\0x")?
+    assert write("b", 0, "", TRUNCATE)? == .Ok(0) && holds("b", "")?
+    assert write("dir/one", 1, "ab", TRUNCATE)? == .Ok(2) && holds("dir/one", "\0ab")?
+    assert read(1, "b", 0, 9)? == .Ok(std.bytes.of_str("other"))
+    assert write("new", 0, "x", KEEP)? == .Err(.NotFound) && write("new", 0, "x", TRUNCATE)? == .Err(.NotFound) && stat("new")? == .Err(.NotFound)
+    assert write("new", 0, "x", CREATE)? == .Ok(1) && holds("new", "x")? && write("new", 1, "y", CREATE)? == .Ok(1) && holds("new", "xy")?
+    assert write("dir/new", 0, "", CREATE)? == .Ok(0) && holds("dir/new", "")?
+    assert write("none/new", 0, "x", CREATE)? == .Err(.NotFound) && stat("none")? == .Err(.NotFound)
+    assert list("dir", 0, 99)? == .Ok(b"\x01\x03\x00new\x01\x03\x00one\x02\x03\x00sub".to_vec())
+}
+
+test "the store in memory passes the suite" {
+    let files: Vec<hematome.cap.MemoryFile> = []
+    for (mount, path, text) in START { files.push(hematome.cap.MemoryFile { mount, path: std.bytes.of_str(path), bytes: std.bytes.of_str(text) }) }
+    let held = std.sync.Mutex.new(move files)
+    defer { let _ = std.sync.Mutex.into_inner(move held) }
+    provide { hematome.cap.FsStore.Memory(held) } { store_suite()? }
+    assert held.with { mut all => all.len() } == 8
+}
+
+test "a buffer at a time gives each entry of a list once" {
+    let files: Vec<hematome.cap.MemoryFile> = []
+    for i in 0u64..1000 { files.push(hematome.cap.MemoryFile { mount: 0, path: std.bytes.of_str("f${i * 7919 % 1000}"), bytes: [] }) }
+    let held = std.sync.Mutex.new(move files)
+    defer { let _ = std.sync.Mutex.into_inner(move held) }
+    provide { hematome.cap.FsStore.Memory(held) } {
+        let whole = list("", 0, 100000)?.ok() ?? []
+        let parts: Vec<u8> = []
+        let start = 0u32
+        loop {
+            let part = list("", start, 50)?.ok() ?? []
+            if part.is_empty() { break }
+            let at = 0u64
+            while at < part.len() {
+                at += 3 + part[at + 1].to_u64()
+                start += 1
+            }
+            parts.push_bytes(part)
+        }
+        assert start == 1000 && parts == whole
+    }
+}
+
+test "a write cannot fill the memory of the host" {
+    let held: std.sync.Mutex<Vec<hematome.cap.MemoryFile>> = std.sync.Mutex.new([])
+    defer { let _ = std.sync.Mutex.into_inner(move held) }
+    let limit = hematome.cap.MEMORY_STORE_BYTES
+    provide { hematome.cap.FsStore.Memory(held) } {
+        assert write("a", limit, "x", CREATE)? == .Err(.Io) && write("a", 0xFFFFFFFFFFFFFFFF, "x", CREATE)? == .Err(.Io) && stat("a")? == .Err(.NotFound)
+        assert write("a", limit - 2, "x", CREATE)? == .Ok(1) && write("b", 0, "xy", CREATE)? == .Err(.Io) && write("b", 0, "x", CREATE)? == .Ok(1)
+        assert write("a", 0, "x", TRUNCATE)? == .Ok(1) && write("b", 0, "xy", CREATE)? == .Ok(2)
+    }
+}

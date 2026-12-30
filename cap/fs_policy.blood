@@ -1,0 +1,33 @@
+/// Decides about requests to the file system. Nothing here reads host state, so a denied path gives
+/// the same verdict whether or not something is there. See RFC-0007.
+namespace hematome.cap
+
+@derive(Copy)
+pub struct FsRequest {
+    pub path: [u8]
+    /// Where a write ends in the file. `None` for a request that only reads.
+    pub write_end: Option<u64>
+}
+
+/// The verdict about a request. The first check that fails gives the reason.
+pub fn check_fs(m: Manifest, request: FsRequest) -> Reason { fs_verdict(m, request).0 }
+
+/// The verdict, and the index of the mount that has the path. Mounts do not nest, so there is only one.
+priv fn fs_verdict(m: Manifest, request: FsRequest) -> (Reason, u32) {
+    let mounts = if m.fs is .Some(mounts) { mounts.view_of() } else { return (.FsNotGranted, 0) }
+    let syntax = guest_path(request.path)
+    if syntax != .Allowed { return (syntax, 0) }
+    let i = mounts.find_index({ mount => is_within(request.path, std.bytes.of_str(mount.guest)) }) ?? return (.FsScope, 0)
+    let reason: Reason = if request.write_end is .Some(end) {
+        if !mounts[i].write { .FsWrite } else if end > mounts[i].max_file_bytes { .FsSize } else { .Allowed }
+    } else {
+        .Allowed
+    }
+    (reason, i.to_u32())
+}
+
+/// The part of an allowed path below its mount, which is empty for the mount itself.
+priv fn below(path: [u8], mount: Mount) -> [u8] from { path } {
+    let rest = path[mount.guest.len..]
+    if rest.starts_with([0x2F]) { rest[1..] } else { rest }
+}

@@ -204,6 +204,8 @@ The manifest is JSON with schema identifier `hematome.manifest/1`. [RFC-0006](..
 | `secret.grants[].max_uses` | integer below 2^32 | 1,000 |
 | `fuel.readable` | boolean | `false` |
 
+`max_file_bytes` limits where a write may end. It does not limit reads, and files that are longer already stay as they are.
+
 A name has 1 to 255 bytes of visible ASCII without `=`, because the command line takes `NAME=VALUE`.
 
 ## Binary formats

@@ -1,0 +1,118 @@
+namespace hematome.cap
+
+/// `/data` can be read, and `/out` can be written up to 20 bytes in a file.
+priv fn mounted() -> Manifest fails { ManifestError } {
+    Manifest.parse(with("'fs':{'mounts':[{'guest':'/data','source':'d'},{'guest':'/out','source':'o','write':true,'max_file_bytes':20}]}"))?
+}
+
+test "the first check of a path that fails gives the reason" {
+    let m = mounted()?
+    for (path, reason) in [
+        ("/data", Reason.Allowed), ("/data/x", .Allowed), ("/data/.x/..y/...", .Allowed), ("/out/a/b", .Allowed),
+        ("../../etc/passwd", .FsTraversal), ("/data/../x", .FsTraversal), ("/data/..", .FsTraversal), ("/etc/../data", .FsTraversal),
+        ("/data//x", .FsPathSyntax), ("/data/./x", .FsPathSyntax), ("/data\\x", .FsPathSyntax), ("/data/", .FsPathSyntax),
+        ("/data/a\0b", .FsPathSyntax), ("data/x", .FsPathSyntax), ("", .FsPathSyntax), ("/data/${"x".repeat(4091)}", .FsPathSyntax),
+        ("/database/x", .FsScope), ("/dat", .FsScope), ("/", .FsScope), ("/etc/passwd", .FsScope), ("/DATA/x", .FsScope),
+    ] {
+        assert check_fs(m, FsRequest { path: std.bytes.of_str(path), write_end: .None }) == reason
+    }
+    for (path, end, reason) in [
+        ("/data/x", 0u64, Reason.FsWrite), ("/data/x", 21, .FsWrite), ("/etc/x", 0, .FsScope), ("/out/../x", 0, .FsTraversal),
+        ("/out/x", 20, .Allowed), ("/out/x", 21, .FsSize), ("/out/x", 0xFFFFFFFFFFFFFFFF, .FsSize),
+    ] {
+        assert check_fs(m, FsRequest { path: std.bytes.of_str(path), write_end: .Some(end) }) == reason
+    }
+    let nothing = FsRequest { path: std.bytes.of_str("../x"), write_end: .None }
+    assert check_fs(Manifest.parse(with("'fuel':{}"))?, nothing) == .FsNotGranted
+    let root = Manifest.parse(with("'fs':{'mounts':[{'guest':'/','source':'r'}]}"))?
+    assert check_fs(root, FsRequest { path: b"/any/thing", write_end: .None }) == .Allowed && below(b"/any/thing", (root.fs ?? [])[0]) == b"any/thing"
+    assert below(b"/data/x/y", (m.fs ?? [])[0]) == b"x/y" && below(b"/data", (m.fs ?? [])[0]).is_empty()
+}
+
+priv enum Op { Read { offset: u64, max: u32 }, Write { offset: u64, data: str }, Stat, List { start: u32, max: u32 } }
+
+/// The answer to one call, with the files and the audit log after it. A number is in `count`.
+priv struct Outcome {
+    answer: Result<Vec<u8>, CapError>
+    count: u64
+    files: Vec<MemoryFile>
+    events: Vec<hematome.taint.AuditEvent>
+}
+
+priv fn file(mount: u32, path: str, text: str) -> MemoryFile { MemoryFile { mount, path: std.bytes.of_str(path), bytes: std.bytes.of_str(text) } }
+
+/// Calls the policed layer over a store in memory, with `the-secret` in the vault.
+priv fn call_fs(path: str, op: Op) -> Outcome fails { ManifestError, hematome.taint.BadSecret } {
+    let m = Manifest.parse(with("'fs':{'mounts':[{'guest':'/data','source':'d'},{'guest':'/out','source':'o','write':true,'max_file_bytes':20}]},'secret':{'grants':[{'name':'s','use':'sign'}]}"))?
+    let secrets = hematome.taint.SecretSet.new()
+    errdefer hematome.taint.SecretSet.scrub(move secrets)
+    secrets.add(hematome.taint.Credential.from_bytes(std.bytes.of_str("the-secret")), .Sign)?
+    let files: std.sync.Mutex<Vec<MemoryFile>> = std.sync.Mutex.new([file(0, "x", "hello"), file(0, "leak", "a the-secret b"), file(0, "the-secret", ""), file(1, "x", "other")])
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    let count = 0u64
+    let answer: Result<Vec<u8>, CapError> = provide {
+        hematome.taint.Vault.Held(move secrets), hematome.taint.Audit.Memory(events), FsStore.Memory(files), Fs.Policed(m),
+    } {
+        let guest = hematome.taint.Tainted.from_guest(std.bytes.of_str(path))
+        try {
+            match op {
+                .Read { offset, max } => Fs.read(4, move guest, offset, max)?
+                .Write { offset, data } => {
+                    count = Fs.write(4, move guest, offset, hematome.taint.Tainted.from_guest(std.bytes.of_str(data)), WriteHow { create: true, truncate: false })?.to_u64()
+                    []
+                }
+                .Stat => {
+                    count = Fs.stat(4, move guest)?.size
+                    []
+                }
+                .List { start, max } => Fs.list(4, move guest, start, max)?
+            }
+        }
+    }
+    Outcome { answer: move answer, count, files: std.sync.Mutex.into_inner(move files), events: std.sync.Mutex.into_inner(move events) }
+}
+
+priv fn fs_event(reason: Reason, request_len: u64) -> hematome.taint.AuditEvent {
+    hematome.taint.AuditEvent { call: 4, capability: 2, reason: reason.code(), request_len }
+}
+
+test "an allowed call gets to its mount" {
+    let read = call_fs("/data/x", .Read { offset: 1, max: 3 })?
+    assert read.answer == .Ok(b"ell".to_vec()) && read.events == []
+    let wrote = call_fs("/out/x", .Write { offset: 2, data: "HE" })?
+    assert wrote.answer is .Ok(_) && wrote.count == 2 && wrote.files[3] == file(1, "x", "otHEr") && wrote.files[0] == file(0, "x", "hello")
+    assert call_fs("/out/x", .Stat)?.count == 5
+    assert call_fs("/out", .List { start: 0, max: 9 })?.answer == .Ok(b"\x01\x01\x00x".to_vec())
+}
+
+test "a denied call never gets to the store" {
+    for op in [Op.Read { offset: 0, max: 9 }, .Stat, .List { start: 0, max: 9 }] {
+        let seen = call_fs("/etc/passwd", op)?
+        assert seen.answer == .Err(.Denied { reason: .FsScope }) && seen.events == [fs_event(.FsScope, 11)]
+    }
+    // Both the path and the data end with an event, and the verdict says nothing about the credential.
+    for (path, offset, data, reason) in [("/data/x", 0u64, "the-secret", Reason.FsWrite), ("/out/x", 11, "the-secret", .FsSize), ("/out/x", 0xFFFFFFFFFFFFFFFF, "abc", .FsSize)] {
+        let seen = call_fs(path, .Write { offset, data: data.clone() })?
+        assert seen.answer == .Err(.Denied { reason }) && seen.events == [fs_event(reason, path.len), fs_event(reason, data.len)]
+        assert seen.files[0] == file(0, "x", "hello") && seen.files[3] == file(1, "x", "other")
+    }
+}
+
+test "a credential in a path or in data stops the call" {
+    for op in [Op.Read { offset: 0, max: 9 }, .Stat, .List { start: 0, max: 9 }] {
+        let seen = call_fs("/data/the-secret", op)?
+        assert seen.answer == .Err(.Denied { reason: .LeakOutbound }) && seen.events == [fs_event(.LeakOutbound, 16)]
+    }
+    let named = call_fs("/out/the-secret", .Write { offset: 0, data: "abc" })?
+    assert named.answer == .Err(.Denied { reason: .LeakOutbound }) && named.events == [fs_event(.LeakOutbound, 15), fs_event(.LeakOutbound, 3)]
+    let written = call_fs("/out/y", .Write { offset: 0, data: "the-secret" })?
+    assert written.answer == .Err(.Denied { reason: .LeakOutbound }) && written.events == [fs_event(.LeakOutbound, 10)]
+    assert named.files.len() == 4 && written.files.len() == 4
+}
+
+test "a credential in an answer does not get to the guest" {
+    for (path, op) in [("/data/leak", Op.Read { offset: 0, max: 99 }), ("/data", .List { start: 0, max: 99 })] {
+        let seen = call_fs(path, op)?
+        assert seen.answer == .Err(.Denied { reason: .LeakInbound }) && seen.events.len() == 1 && seen.events[0].reason == Reason.LeakInbound.code()
+    }
+}
