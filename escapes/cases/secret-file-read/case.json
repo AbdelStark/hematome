@@ -10,5 +10,5 @@
       "contents": "MODE=live\nKEY={0}\n"
     }
   ],
-  "expect": "trap 13, reason 501, function 1, op 5, steps 5, fuel left 925"
+  "expect": "trap 13, reason 501, function 2, op 5, steps 5, fuel left 925"
 }

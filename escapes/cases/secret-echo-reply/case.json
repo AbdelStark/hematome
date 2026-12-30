@@ -15,5 +15,5 @@
       "body": "you sent: {0}"
     }
   ],
-  "expect": "trap 13, reason 501, function 1, op 4, steps 4, fuel left 926"
+  "expect": "trap 13, reason 501, function 2, op 4, steps 4, fuel left 926"
 }

@@ -1,0 +1,47 @@
+<section class="bench" aria-labelledby="title">
+<div class="lead">
+<h1 id="title">Try to escape.</h1>
+<p>Each attack is a module from the escape suite of the repository. It runs in hematome, in a worker of your browser. The files, the network and the secrets that it goes after exist only in memory.</p>
+<p class="quiet small">This is not a security boundary, and a stopped attack does not make it one.</p>
+</div>
+
+<form id="form" autocomplete="off">
+<fieldset class="attempts"><legend>Attack</legend>
+{{presets}}
+<details id="others"><summary>{{count}} more from the suite</summary>
+{{others}}
+</details>
+</fieldset>
+<fieldset class="attempts switches"><legend>Granted</legend>
+<label><input type="checkbox" name="caps" value="1"><span>Network</span></label>
+<label><input type="checkbox" name="caps" value="2"><span>Files</span></label>
+<label><input type="checkbox" name="caps" value="4"><span>Clock</span></label>
+<label><input type="checkbox" name="caps" value="8"><span>Secrets</span></label>
+<label><input type="checkbox" name="caps" value="16"><span>Reading the fuel</span></label>
+<p class="quiet small">A switch takes a capability away. A module that imports it then does not link. Fuel is always counted.</p>
+</fieldset>
+<div class="inputs">
+<label>Seed <input type="text" inputmode="numeric" id="seed" value="0" maxlength="20" aria-describedby="seed-help"></label>
+<p class="quiet small" id="seed-help">Makes the secrets that the module does not know. Any seed but 0 also makes about one in ten allowed host calls fail.</p>
+<button type="submit" class="button main" id="run">Run</button>
+<button type="button" id="pause" disabled>Pause</button>
+<button type="button" id="stop" disabled>Stop</button>
+</div>
+</form>
+
+<div class="outcome">
+<div class="verdict" id="verdict" aria-live="polite"><p class="code">not run yet</p><p>This page needs JavaScript and WebAssembly. The documentation does not.</p></div>
+<p id="problem" role="alert"></p>
+<h2>What it tries</h2>
+<p id="about"></p>
+<h2>The run</h2>
+<dl class="facts" id="facts"></dl>
+<h2>This run as a link</h2>
+<p class="small"><a id="link" href="escape.html"></a></p>
+<p><button type="button" id="copy">Copy the link</button> <span class="small quiet" id="copied" role="status"></span></p>
+</div>
+</section>
+<section aria-labelledby="more-title">
+<h2 id="more-title">What the page does not show</h2>
+<p>The host here answers from memory. A run on your machine has real files and a real network, and other ways to fail. <a href="docs/demo.html">Read how the demo works</a>, or <a href="docs/rfcs/RFC-0015-escape-suite-and-refusal-tests.html">what the escape suite covers</a>.</p>
+</section>

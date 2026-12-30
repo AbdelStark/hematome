@@ -290,7 +290,9 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends clang-18 lld-18
-      - run: site/demo/build.sh
+      - run: |
+          site/demo/build.sh
+          blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
         env:
           BLOOD_CC: /usr/bin/clang-18
           BLOOD_WASM_LD: /usr/bin/wasm-ld-18
