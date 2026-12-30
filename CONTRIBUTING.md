@@ -81,6 +81,7 @@ On Ubuntu 24.04, install `clang-18` and `lld-18`, and set the variables to `/usr
 ```sh
 blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
 node tools/wasm-imports.mjs hematome.wasm
+node tools/wasm-size.mjs hematome.wasm
 node --test web/probe.test.mjs
 ```
 
