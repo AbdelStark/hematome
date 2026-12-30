@@ -1,4 +1,5 @@
-# Compares the machine with the Lean model. Part of ci.yml, and with more modules every night.
+# Compares the machine with the Lean model. Part of ci.yml, and with more modules every night. The
+# nightly run also gives the scanner a million random buffers.
 name: parity
 
 on:
@@ -42,6 +43,8 @@ jobs:
           if [ "$NIGHTLY" = true ]; then seed="${GITHUB_RUN_ID}00000" count=50000; else seed=0 count=2000; fi
           blood run --release parity -- fuzz --mode all --seed "$seed" --count "$count" --coverage
         timeout-minutes: 180
+      - if: env.NIGHTLY == 'true'
+        run: SCAN_SEED="$GITHUB_RUN_ID" blood test --release 'hematome.taint.random data gives no match'
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

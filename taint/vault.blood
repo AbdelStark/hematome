@@ -16,7 +16,7 @@ pub struct BadSecret { pub index: u32 }
 
 priv const MAX_SECRETS: u64 = 16
 
-priv linear struct Held { use_for: CredentialUse, credential: Credential }
+priv linear struct Held { use_for: CredentialUse, credential: Credential, needles: Vec<Needle> }
 
 /// The credentials that a manifest binds, in the order of its grants.
 pub linear struct SecretSet { priv held: Vec<Held> }
@@ -34,15 +34,20 @@ pub fn SecretSet.add(mut set: SecretSet, move credential: Credential, use_for: C
         credential.scrub()
         fail BadSecret { index: index.to_u32() }
     }
-    set.held.push_linear(Held { use_for, credential: move credential })
+    let needles = needles_of(credential.bytes)
+    set.held.push_linear(Held { use_for, credential: move credential, needles: move needles })
 }
 
 /// Overwrites and releases all credentials.
 pub fn SecretSet.scrub(move set: SecretSet) {
     let SecretSet { held } = move set
     held.drain_with { move h =>
-        let Held { use_for: _, credential } = move h
+        let Held { use_for: _, credential, needles } = move h
         credential.scrub()
+        needles.drain_with { move needle =>
+            let Needle { view: _, bytes } = move needle
+            bytes.scrub()
+        }
     }
 }
 
@@ -55,7 +60,7 @@ priv fn find(set: SecretSet, index: u32, use_for: CredentialUse) -> Option<[u8]>
 /// Uses credentials without handing them out. An operation returns `false` if there is no credential
 /// for it at `index`.
 pub service Vault {
-    /// Whether a credential occurs in `data`.
+    /// Whether a credential is in `data`, as it is or in one of the encodings that the scanner knows.
     fn leaks(data: [u8]) -> bool
     /// Appends `authorization: Bearer <credential>`. This is the only operation that copies a
     /// credential out. Only `host` may call it, which `tools/core-purity.mjs` checks. The caller
@@ -75,12 +80,7 @@ pub layer Vault.Empty: Vault {
 /// Owns `secrets` until the run ends, on success or failure, and overwrites them then.
 pub layer Vault.Held(move secrets: SecretSet): Vault {
     defer SecretSet.scrub(move secrets)
-    fn leaks(data: [u8]) -> bool {
-        for i in 0..secrets.held.len() {
-            if std.bytes.rfind(data, secrets.held[i].credential.bytes) is .Some(_) { return true }
-        }
-        false
-    }
+    fn leaks(data: [u8]) -> bool { scan(secrets, data) }
     fn attach(index: u32, mut out: Vec<u8>) -> bool { bearer(secrets, index, mut out) }
     fn hmac_sha256(index: u32, message: [u8], mut tag: [u8]) -> bool {
         if find(secrets, index, .Sign) is .Some(key) {

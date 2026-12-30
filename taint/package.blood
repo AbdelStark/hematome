@@ -1,4 +1,5 @@
 Package {
     name: "hematome.taint"
     caps: []
+    test_caps: [.Env]
 }
