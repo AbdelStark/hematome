@@ -45,66 +45,27 @@ priv fn leaks(s: HostScript, bytes: [u8]) -> bool {
     false
 }
 
-/// The functions of `hematome_v1` that `module` imports, by function index (RFC-0005). None if there
-/// is an import that is not one of them.
-pub fn host_functions(module: hematome.wasm.Module) -> Option<Vec<str>> {
-    let names: Vec<str> = []
-    for i in module.imports {
-        let .Func { type } = i.kind else { return .None }
-        let .Some(want) = parameters(i.field) else { return .None }
-        if i.module != "hematome_v1" || module.types[type] != (hematome.wasm.FuncType { params: want, results: [.I64] }) { return .None }
-        names.push(i.field.clone())
-    }
-    .Some(names)
-}
-
-priv fn parameters(name: str) -> Option<Vec<hematome.wasm.ValType>> {
-    match name {
-        "net_send" => .Some([.I32, .I32, .I32, .I32])
-        "fs_read" => .Some([.I32, .I32, .I64, .I32, .I32])
-        "fs_write" => .Some([.I32, .I32, .I64, .I32, .I32, .I32])
-        "fs_stat" => .Some([.I32, .I32, .I32])
-        "fs_list" => .Some([.I32, .I32, .I32, .I32, .I32])
-        "secret_open" => .Some([.I32, .I32])
-        "secret_sign" => .Some([.I32, .I32, .I32, .I32, .I32])
-        "clock_now" | "fuel_remaining" => .Some([])
-        _ => .None
-    }
-}
-
-/// The range in the arguments `at` and `at + 1`.
-priv fn range(args: [u64], at: u64) -> hematome.vm.Range {
-    hematome.vm.Range { addr: args[at].to_u32(), len: args[at + 1].to_u32() }
-}
-
-priv fn buffers_of(name: str, args: [u64]) -> hematome.vm.Buffers {
-    let none = hematome.vm.Range { addr: 0, len: 0 }
-    match name {
-        "net_send" => hematome.vm.Buffers { inputs: [range(args, 0), none], output: range(args, 2) }
-        "fs_read" | "fs_list" => hematome.vm.Buffers { inputs: [range(args, 0), none], output: range(args, 3) }
-        "fs_write" => hematome.vm.Buffers { inputs: [range(args, 0), range(args, 3)] }
-        "fs_stat" => hematome.vm.Buffers {
-            inputs: [range(args, 0), none], output: hematome.vm.Range { addr: args[2].to_u32(), len: 16 }
-        }
-        "secret_open" => hematome.vm.Buffers { inputs: [range(args, 0), none] }
-        "secret_sign" => hematome.vm.Buffers { inputs: [range(args, 1), none], output: range(args, 3) }
-        _ => hematome.vm.Buffers {}
-    }
+/// The functions of `hematome_v1` that `module` imports, by function index. None if there is an import
+/// that is not one of them.
+pub fn host_functions(module: hematome.wasm.Module) -> Option<Vec<hematome.sandbox.HostFn>> {
+    let functions: Vec<hematome.sandbox.HostFn> = []
+    for i in module.imports { functions.push(hematome.sandbox.host_function(i, module.types).ok() ?? return .None) }
+    .Some(functions)
 }
 
 /// The result of a call whose reply is longer than its buffer.
 const TOO_LONG: u64 = 0xFFFFFFFFFFFFFFFC
 
 /// `functions` are those of `host_functions`.
-layer HostBus.Scripted(functions: view [str], script: view HostScript): hematome.vm.HostBus {
+layer HostBus.Scripted(functions: view [hematome.sandbox.HostFn], script: view HostScript): hematome.vm.HostBus {
     let used: std.cell.Cell<u64> = std.cell.Cell.new(0)
 
-    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { buffers_of(functions[import], args) }
+    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { functions[import].buffers(args) }
     fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult {
-        if functions[import] == "fuel_remaining" { return .Value { bits: fuel, written: 0 } }
+        if functions[import] == .FuelRemaining { return .Value { bits: fuel, written: 0 } }
         let n = used.get()
         if n >= script.replies.len() { return .Trap { code: .CapabilityDenied } }
-        let b = buffers_of(functions[import], args)
+        let b = functions[import].buffers(args)
         // The machine has checked the ranges.
         for r in b.inputs {
             let .Some(bytes) = memory.slice(r.addr, r.len) else { assert false }

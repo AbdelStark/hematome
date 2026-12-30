@@ -59,8 +59,8 @@ The diagram and the list describe the same sequence.
 
 A host import runs these stages in order:
 
-1. The machine charges fuel for the call, using sizes known before the call ([RFC-0004](../rfcs/RFC-0004-fuel-metering.md)).
-2. `sandbox` bounds-checks each guest pointer range and copies the request into a `Tainted` value.
+1. The machine charges fuel for the call, using sizes known before the call ([RFC-0004](../rfcs/RFC-0004-fuel-metering.md)). Then it counts the call and bounds-checks each guest pointer range.
+2. `sandbox` copies the request into a `Tainted` value and calls the capability service.
 3. The `Recorded` layer opens a transcript record.
 4. The `Policed` layer evaluates the manifest policy. If the policy allows the request, the layer inspects it for credential material. The verdict about a denied request thus does not depend on the credentials.
 5. On approval, the base layer performs the effect using a `Cleared` value.

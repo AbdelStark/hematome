@@ -1,0 +1,311 @@
+namespace hematome.sandbox
+
+priv fn leb(mut out: Vec<u8>, n: u64) {
+    let left = n
+    while left > 0x7F {
+        out.push((left & 0x7F).to_u8() | 0x80)
+        left = left >> 7
+    }
+    out.push(left.to_u8())
+}
+
+priv fn section(mut out: Vec<u8>, id: u8, contents: [u8]) {
+    out.push(id)
+    leb(mut out, contents.len())
+    out.push_bytes(contents)
+}
+
+/// A module with one page of memory that starts with `data`. It imports each function of `TABLE`, and
+/// its function `9 + i` passes its parameters to the import `i`.
+priv fn forwarder(data: [u8]) -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    let (types, imports, funcs, bodies): (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) = ([9], [9], [9], [9])
+    for i in 0..TABLE.len() {
+        let (name, params, _) = TABLE[i]
+        let count = params.len().to_u8()
+        types.push_bytes([0x60, count])
+        for b in std.bytes.of_str(params) { types.push(if b == 0x69 { 0x7F } else { 0x7E }) }
+        types.push_bytes([1, 0x7E])
+        imports.push(11)
+        imports.push_bytes(std.bytes.of_str("hematome_v1"))
+        imports.push(name.len().to_u8())
+        imports.push_bytes(std.bytes.of_str(name))
+        imports.push_bytes([0, i.to_u8()])
+        funcs.push(i.to_u8())
+        bodies.push_bytes([2 * count + 4, 0])
+        for p in 0..count { bodies.push_bytes([0x20, p]) }
+        bodies.push_bytes([0x10, i.to_u8(), 0x0B])
+    }
+    let segment: Vec<u8> = [1, 0, 0x41, 0, 0x0B]
+    leb(mut segment, data.len())
+    segment.push_bytes(data)
+    let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    for (id, contents) in [(1u8, types), (2, imports), (3, funcs), (5, [1, 1, 1, 1]), (10, bodies), (11, segment)] { section(mut m, id, contents) }
+    hematome.wasm.validate(hematome.wasm.decode(m)?)?
+}
+
+/// Writes each call to `log`. It answers with `reply`, 7 or 70, or fails with `error`.
+priv layer Stub(log: view std.sync.Mutex<Vec<str>>, reply: view [u8], error: Option<hematome.cap.CapError>): hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret {
+    fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        note(log, error, "$call send ${text(move request)} $max_reply")?
+        reply.to_vec()
+    }
+    fn read(call: u64, move path: hematome.taint.Tainted, offset: u64, max: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        note(log, error, "$call read ${text(move path)} $offset $max")?
+        reply.to_vec()
+    }
+    fn write(call: u64, move path: hematome.taint.Tainted, offset: u64, move data: hematome.taint.Tainted, how: hematome.cap.WriteHow) -> u32 fails { hematome.cap.CapError } {
+        note(log, error, "$call write ${text(move path)} $offset ${text(move data)} ${how.create} ${how.truncate}")?
+        7
+    }
+    fn stat(call: u64, move path: hematome.taint.Tainted) -> hematome.cap.FileInfo fails { hematome.cap.CapError } {
+        note(log, error, "$call stat ${text(move path)}")?
+        hematome.cap.FileInfo { size: 0x0102030405, kind: if reply.is_empty() { .Directory } else { .File } }
+    }
+    fn list(call: u64, move path: hematome.taint.Tainted, start: u32, max: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        note(log, error, "$call list ${text(move path)} $start $max")?
+        reply.to_vec()
+    }
+    fn now(call: u64) -> u64 fails { hematome.cap.CapError } {
+        note(log, error, "$call now")?
+        70
+    }
+    fn open(call: u64, move name: hematome.taint.Tainted) -> u32 fails { hematome.cap.CapError } {
+        note(log, error, "$call open ${text(move name)}")?
+        7
+    }
+    fn sign(call: u64, handle: u32, move message: hematome.taint.Tainted, max_signature: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        note(log, error, "$call sign $handle ${text(move message)} $max_signature")?
+        reply.to_vec()
+    }
+}
+
+priv fn note(log: std.sync.Mutex<Vec<str>>, error: Option<hematome.cap.CapError>, move line: str) fails { hematome.cap.CapError } {
+    log.with { mut all => all.push(move line) }
+    if error is .Some(e) { fail e }
+}
+
+priv fn text(move t: hematome.taint.Tainted) -> str {
+    provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Discard } {
+        let event = hematome.taint.AuditEvent { call: 0, capability: 0, reason: 0, request_len: 0 }
+        let cleared = try { hematome.taint.inspect(move t, event)? } catch { hematome.taint.Leak {} => return "leak" }
+        let out = std.text.from_utf8(cleared.view().to_vec()) ?? "?"
+        cleared.finish()
+        move out
+    }
+}
+
+/// What the stub does.
+priv struct Plan {
+    reply: str = "REPLY"
+    error: Option<hematome.cap.CapError> = .None
+    on_denied: hematome.cap.Denial = .Trap
+}
+
+/// The end of the last call, its result, the first 64 bytes of memory, the calls that got to the stub,
+/// the remaining fuel and the number of host calls.
+priv struct Ran {
+    stop: hematome.vm.Stop
+    result: u64
+    memory: Vec<u8>
+    log: Vec<str>
+    fuel: u64
+    host_calls: u32
+}
+
+/// Runs calls of one guest whose memory starts with `data`, until one of them traps.
+priv fn run(data: str, calls: [(HostFn, Vec<u64>)], plan: Plan) -> Ran
+fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, hematome.vm.MemoryTooLarge, hematome.cap.ManifestError, LoadError } {
+    let v = forwarder(std.bytes.of_str(data))?
+    let functions = link(v.module(), all_granted()?)?
+    let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel: 1000000 }, [])?
+    let log: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    let stop = hematome.vm.Stop.Finished
+    let reply = std.bytes.of_str(plan.reply)
+    provide { Stub(log, reply.view_of(), plan.error), HostBus.Guest(functions.view_of(), plan.on_denied) } {
+        stop = m.initialize(v)
+        for (f, args) in calls { if stop == .Finished { stop = m.invoke(v, 9 + index_of(functions, f), args) } }
+    }
+    Ran {
+        stop, result: if stop == .Finished && !m.stack().is_empty() { m.stack()[0] } else { 0 }, memory: (m.memory().slice(0, 64) ?? []).to_vec(),
+        log: std.sync.Mutex.into_inner(move log), fuel: m.fuel(), host_calls: m.host_calls(),
+    }
+}
+
+priv fn index_of(functions: [HostFn], f: HostFn) -> u32 { (functions.find_index({ g => g == f }) ?? 0).to_u32() }
+
+priv fn trapped(code: hematome.vm.Trap) -> hematome.vm.Stop { .Trapped { code } }
+
+test "each function passes its arguments on, and its reply goes to its buffer" {
+    // `path` is at 0 and `content` at 4.
+    for (f, args, line, result, at, written) in [
+        (HostFn.NetSend, [0u64, 4, 20, 9].to_vec(), "0 send path 9", 5u64, 20u64, "REPLY"),
+        (.FsRead, [0, 4, 0x7FFFFFFFFFFFFFFF, 20, 9], "0 read path 9223372036854775807 9", 5, 20, "REPLY"),
+        (.FsWrite, [0, 4, 3, 4, 7, 0], "0 write path 3 content false false", 7, 20, ""),
+        (.FsWrite, [0, 4, 3, 4, 7, 1], "0 write path 3 content true false", 7, 20, ""),
+        (.FsWrite, [0, 4, 3, 4, 7, 2], "0 write path 3 content false true", 7, 20, ""),
+        (.FsWrite, [0, 4, 3, 4, 7, 3], "0 write path 3 content true true", 7, 20, ""),
+        (.FsStat, [0, 4, 20], "0 stat path", 0, 20, "\x05\x04\x03\x02\x01\0\0\0\x01\0\0\0\0\0\0\0"),
+        (.FsList, [0, 4, 0xFFFFFFFF, 20, 9], "0 list path 4294967295 9", 5, 20, "REPLY"),
+        (.ClockNow, [], "0 now", 70, 20, ""),
+        (.SecretOpen, [0, 4], "0 open path", 7, 20, ""),
+        (.SecretSign, [6, 0, 4, 20, 5], "0 sign 6 path 5", 5, 20, "REPLY"),
+    ] {
+        let ran = run("pathcontent", [(f, args.clone())], Plan {})?
+        assert ran.stop == .Finished && ran.result == result && ran.log == [line.clone()] && ran.host_calls == 1
+        let memory = std.bytes.of_str("pathcontent")
+        memory.resize_u8(64, 0)
+        memory.copy_from_slice(at, std.bytes.of_str(written), 0, written.len())
+        assert ran.memory == memory
+    }
+    let directory = run("path", [(.FsStat, [0, 4, 20])], Plan { reply: "" })?
+    assert directory.memory[28..36] == [2u8, 0, 0, 0, 0, 0, 0, 0]
+}
+
+test "calls are numbered from 0, and the remaining fuel is one of them" {
+    let ran = run("x", [(.ClockNow, []), (.FuelRemaining, []), (.SecretOpen, [0, 1]), (.FuelRemaining, [])], Plan {})?
+    assert ran.log == ["0 now", "2 open x"] && ran.host_calls == 4
+    // Only the return of the guest comes after the call.
+    assert ran.result > 0 && ran.result - ran.fuel <= 1
+}
+
+test "a range at the end of memory is good, and one byte more is a trap" {
+    // The arguments, and the places of a pointer and its length. The buffer of `fs_stat` has 16 bytes.
+    for (f, args, pointer, length) in [
+        (HostFn.NetSend, [0u64, 1, 0, 9].to_vec(), 0u64, Option.Some(1u64)), (.NetSend, [0, 1, 0, 9], 2, .Some(3)),
+        (.FsRead, [0, 1, 0, 0, 9], 0, .Some(1)), (.FsRead, [0, 1, 0, 0, 9], 3, .Some(4)),
+        (.FsWrite, [0, 1, 0, 0, 1, 0], 0, .Some(1)), (.FsWrite, [0, 1, 0, 0, 1, 0], 3, .Some(4)),
+        (.FsStat, [0, 1, 0], 0, .Some(1)), (.FsStat, [0, 1, 0], 2, .None),
+        (.FsList, [0, 1, 0, 0, 9], 0, .Some(1)), (.FsList, [0, 1, 0, 0, 9], 3, .Some(4)),
+        (.SecretOpen, [0, 1], 0, .Some(1)), (.SecretSign, [0, 0, 1, 0, 9], 1, .Some(2)), (.SecretSign, [0, 0, 1, 0, 9], 3, .Some(4)),
+    ] {
+        let sized = [(65527u64, 9u64, true), (65528, 9, false), (65536, 0, true), (65537, 0, false), (0xFFFFFFFF, 9, false), (0, 65536, true), (1, 65536, false)]
+        let fixed = [(65520u64, 16u64, true), (65521, 16, false), (0xFFFFFFFF, 16, false)]
+        for (at, size, good) in if length is .Some(_) { sized[..] } else { fixed[..] } {
+            let changed = args.clone()
+            changed[pointer] = at
+            if length is .Some(l) { changed[l] = size }
+            // The reply is empty, so that it fits into each buffer.
+            let ran = run("", [(f, move changed)], Plan { reply: "" })?
+            assert ran.stop == (if good { .Finished } else { trapped(.MemoryOutOfBounds) }) && ran.log.len() == (if good { 1 } else { 0 })
+        }
+    }
+}
+
+test "a buffer can overlap its request" {
+    let ran = run("request", [(.NetSend, [0, 7, 2, 5])], Plan {})?
+    assert ran.log == ["0 send request 5"] && ran.memory[..8] == b"reREPLY\0"
+}
+
+test "a reply that does not fit and a failure leave memory as it is" {
+    for plan in [Plan { reply: "123456" }, Plan { error: .Some(.TooLarge) }] {
+        for (f, args) in [(HostFn.NetSend, [0u64, 4, 0, 5].to_vec()), (.FsRead, [0, 4, 0, 0, 5]), (.FsList, [0, 4, 0, 0, 5]), (.SecretSign, [0, 0, 4, 0, 5])] {
+            let ran = run("path", [(f, args.clone())], plan)?
+            assert ran.stop == .Finished && ran.result == 0xFFFFFFFFFFFFFFFC && ran.memory[..8] == b"path\0\0\0\0"
+        }
+    }
+}
+
+test "a failure is an error code, a denial follows the manifest, and a leak always ends the run" {
+    for (error, code) in [
+        (hematome.cap.CapError.Invalid, 2u64), (.NotFound, 3), (.TooLarge, 4), (.Timeout, 5), (.Unreachable, 6), (.Io, 7), (.Exists, 8), (.NotDir, 9), (.IsDir, 10),
+    ] {
+        for on_denied in [hematome.cap.Denial.Trap, .Errno] {
+            let ran = run("", [(.ClockNow, [])], Plan { error: .Some(error), on_denied })?
+            assert ran.stop == .Finished && ran.result == 0xFFFFFFFFFFFFFFFF - code + 1
+        }
+    }
+    let refused = Plan { error: .Some(.Denied { reason: .FsScope }) }
+    assert run("", [(.FsStat, [0, 0, 0])], refused)?.stop == trapped(.CapabilityDenied)
+    let quiet = run("", [(.FsStat, [0, 0, 0])], Plan { error: .Some(.Denied { reason: .FsScope }), on_denied: .Errno })?
+    assert quiet.stop == .Finished && quiet.result == 0xFFFFFFFFFFFFFFFF
+    for reason in [hematome.cap.Reason.LeakOutbound, .LeakInbound] {
+        for on_denied in [hematome.cap.Denial.Trap, .Errno] {
+            assert run("", [(.NetSend, [0, 0, 0, 0])], Plan { error: .Some(.Denied { reason }), on_denied })?.stop == trapped(.ExfiltrationBlocked)
+        }
+    }
+}
+
+test "a negative offset or an unknown flag gets to no service" {
+    for (f, args) in [
+        (HostFn.FsRead, [0u64, 4, 0x8000000000000000, 0, 5].to_vec()), (.FsRead, [0, 4, 0xFFFFFFFFFFFFFFFF, 0, 5]), (.FsWrite, [0, 4, 0x8000000000000000, 0, 4, 0]),
+        (.FsWrite, [0, 4, 0, 0, 4, 4]), (.FsWrite, [0, 4, 0, 0, 4, 0x80000001]),
+    ] {
+        let ran = run("path", [(f, args.clone())], Plan {})?
+        assert ran.stop == .Finished && ran.result == 0xFFFFFFFFFFFFFFFE && ran.log.is_empty() && ran.host_calls == 1
+    }
+}
+
+test "a guest pays for its request and for the size of its buffer" {
+    let base = run("", [(.NetSend, [0, 0, 0, 5])], Plan {})?.fuel
+    assert run("", [(.NetSend, [0, 1, 0, 64])], Plan {})?.fuel == base - 1
+    assert run("", [(.NetSend, [0, 65, 0, 65])], Plan {})?.fuel == base - 3
+}
+
+test "a list with a small buffer has each of 1,000 entries once" {
+    let v = forwarder(b"/d")?
+    let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel: 10000000 }, [])?
+    let manifest = granting(",'net':{},'fs':{'mounts':[{'guest':'/d','source':'d'}]},'clock':{},'secret':{},'fuel':{'readable':true}")?
+    let functions = link(v.module(), manifest)?
+    let files: Vec<hematome.cap.MemoryFile> = []
+    for i in 0..1000 { files.push(hematome.cap.MemoryFile { mount: 0, path: std.bytes.of_str("${i * 7919 % 1000}"), bytes: [] }) }
+    let held = std.sync.Mutex.new(move files)
+    defer { let _ = std.sync.Mutex.into_inner(move held) }
+    let names: Vec<Vec<u8>> = []
+    provide {
+        hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, hematome.cap.FsStore.Memory(held), hematome.cap.Fs.Policed(manifest),
+        hematome.cap.Net.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, HostBus.Guest(functions.view_of(), .Trap)
+    } {
+        assert m.initialize(v) == .Finished
+        loop {
+            assert m.invoke(v, 9 + index_of(functions, .FsList), [0, 2, names.len(), 100, 50]) == .Finished
+            let entries = m.memory().slice(100, m.stack()[0].to_u32()) ?? []
+            if entries.is_empty() { break }
+            let at = 0u64
+            while at < entries.len() {
+                let end = at + 3 + entries[at + 1].to_u64()
+                names.push(entries[at + 3..end].to_vec())
+                at = end
+            }
+        }
+    }
+    assert names.len() == 1000
+    for i in 1..names.len() { assert names[i - 1].cmp(names[i]) == .Less }
+}
+
+test "a step trace gets the number of bytes that the host wrote" {
+    let log: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    defer { let _ = std.sync.Mutex.into_inner(move log) }
+    let memory = hematome.vm.Memory.new(1, 1)
+    let functions: Vec<HostFn> = [.NetSend, .FsStat]
+    let reply = std.bytes.of_str("REPLY")
+    provide { Stub(log, reply.view_of(), .None), HostBus.Guest(functions.view_of(), .Trap) } {
+        assert hematome.vm.HostBus.call(0, [0, 0, 0, 9], mut memory, 0) == .Value { bits: 5, written: 5 }
+        assert hematome.vm.HostBus.call(0, [0, 0, 0, 4], mut memory, 0) == .Value { bits: 0xFFFFFFFFFFFFFFFC, written: 0 }
+        assert hematome.vm.HostBus.call(1, [0, 0, 0], mut memory, 0) == .Value { bits: 0, written: 16 }
+    }
+}
+
+test "arbitrary arguments end in a result or in a trap of the guest" {
+    let v = forwarder(b"/d/x")?
+    let functions = link(v.module(), all_granted()?)?
+    let log: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
+    defer { let _ = std.sync.Mutex.into_inner(move log) }
+    let rng = std.rand.seeded(58)
+    let reply = std.bytes.of_str("REPLY")
+    let finished = 0u64
+    provide { Stub(log, reply.view_of(), .None), HostBus.Guest(functions.view_of(), .Trap) } {
+        for _ in 0..2000 {
+            let i = rng.below(TABLE.len())
+            let args: Vec<u64> = []
+            for b in std.bytes.of_str(TABLE[i].1) {
+                let any = [0u64, 1, 5, 4096, 65535, 65536, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF][rng.below(9)]
+                args.push(if b == 0x69 { any } else { any * 0x100000001 })
+            }
+            let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel: 1000000000 }, [])?
+            let stop = m.invoke(v, 9 + i.to_u32(), args)
+            assert stop == .Finished || stop == trapped(.MemoryOutOfBounds)
+            if stop == .Finished { finished += 1 }
+        }
+    }
+    assert finished > 200 && finished < 1800
+}

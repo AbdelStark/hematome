@@ -43,3 +43,22 @@ pub fn HostFn.granted(f: HostFn, m: hematome.cap.Manifest) -> bool {
         .FuelRemaining => m.fuel_readable
     }
 }
+
+/// The guest memory that a call uses, from its arguments.
+pub fn HostFn.buffers(f: HostFn, args: [u64]) -> hematome.vm.Buffers {
+    let none = hematome.vm.Range { addr: 0, len: 0 }
+    match f {
+        .NetSend => hematome.vm.Buffers { inputs: [range(args, 0), none], output: range(args, 2) }
+        .FsRead | .FsList => hematome.vm.Buffers { inputs: [range(args, 0), none], output: range(args, 3) }
+        .FsWrite => hematome.vm.Buffers { inputs: [range(args, 0), range(args, 3)] }
+        .FsStat => hematome.vm.Buffers { inputs: [range(args, 0), none], output: hematome.vm.Range { addr: args[2].to_u32(), len: 16 } }
+        .SecretOpen => hematome.vm.Buffers { inputs: [range(args, 0), none] }
+        .SecretSign => hematome.vm.Buffers { inputs: [range(args, 1), none], output: range(args, 3) }
+        .ClockNow | .FuelRemaining => hematome.vm.Buffers {}
+    }
+}
+
+/// The pointer in the argument `at` and the length after it.
+priv fn range(args: [u64], at: u64) -> hematome.vm.Range {
+    hematome.vm.Range { addr: args[at].to_u32(), len: args[at + 1].to_u32() }
+}
