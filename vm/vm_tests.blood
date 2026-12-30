@@ -1,0 +1,5 @@
+namespace hematome.vm
+
+test "a member resolves a sibling package by its dotted name" {
+    assert hematome.wasm.PAGE_BYTES == 65536
+}

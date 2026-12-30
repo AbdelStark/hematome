@@ -1,0 +1,2 @@
+/// Live adapters for the filesystem, HTTP and the clock. See RFC-0001.
+namespace hematome.host

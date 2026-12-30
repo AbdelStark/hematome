@@ -1,0 +1,2 @@
+/// Conformance runner, module generator and trace comparison. See RFC-0012.
+namespace hematome.parity

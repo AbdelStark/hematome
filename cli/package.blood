@@ -1,0 +1,8 @@
+Package {
+    name: "hematome.cli"
+    deps: [
+        Dep { name: "hematome.sandbox" }
+        Dep { name: "hematome.host", caps: [.Fs, .Net, .Clock, .Random], allow_ffi: true }
+    ]
+    caps: [.Fs, .Net, .Clock, .Random, .Stdio]
+}

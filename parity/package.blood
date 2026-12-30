@@ -1,0 +1,6 @@
+Package {
+    name: "hematome.parity"
+    deps: [Dep { name: "hematome.vm" }]
+    test_deps: [Dep { name: "hematome.sandbox" }]
+    caps: [.Fs, .Stdio]
+}

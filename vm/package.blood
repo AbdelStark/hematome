@@ -1,0 +1,5 @@
+Package {
+    name: "hematome.vm"
+    deps: [Dep { name: "hematome.wasm" }]
+    caps: []
+}

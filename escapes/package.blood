@@ -1,0 +1,5 @@
+Package {
+    name: "hematome.escapes"
+    test_deps: [Dep { name: "hematome.sandbox" }]
+    caps: []
+}

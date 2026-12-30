@@ -1,0 +1,2 @@
+/// Linear types for sensitive bytes, the scanner, the vault and the audit sink. See RFC-0009.
+namespace hematome.taint

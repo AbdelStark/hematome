@@ -1,0 +1,2 @@
+/// The hematome command. See RFC-0014.
+namespace hematome.cli

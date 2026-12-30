@@ -24,6 +24,8 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 
 `wasm`, `vm`, `taint`, `cap`, `trace` and `sandbox` form the **core**. The core declares `caps: []` and no `ffi` field, so the compiler refuses `std.Unsafe`, foreign symbols and every host service inside it.
 
+The `http` dependency of `host` arrives with the live transport. Its 0.0.27 manifest requires `.Process` and `.Scheduler`, which the `host` row does not grant, so the transport change must settle that difference.
+
 `host`, `web` and `bridge` are not in the PRD layout. They exist because `@export` functions and `std.os.Libc` calls require an `ffi` manifest entry, and giving that entry to a core package would void G6.
 
 ### Dependency rules

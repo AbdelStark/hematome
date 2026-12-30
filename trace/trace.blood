@@ -1,0 +1,2 @@
+/// Transcript codec, recorder, replayer and fault layers. See RFC-0010.
+namespace hematome.trace
