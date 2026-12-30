@@ -5,7 +5,7 @@ hematome emits four artifacts. Each has one purpose.
 | Artifact | Purpose | Produced by | Sensitivity |
 |---|---|---|---|
 | Transcript | Replay and audit of host calls | `Program.invoke_recorded` | High: contains host replies verbatim |
-| Step trace | Parity with the Lean model | `vm` trace hook, `spec/` | Test modules only |
+| Step trace | Parity with the Lean model, and the inspector of the demo page | `vm` trace hook, `spec/` | Test modules and demo runs only |
 | Run report | Summary for people and scripts | CLI, `web` | Low: redacted |
 | Audit log | Policy decisions during a run | Audit sink | Low: redacted |
 

@@ -37,7 +37,7 @@ priv fn execute(o: RunOptions) -> Finished needs {
 } fails { Failure } {
     let text = read_file(o.manifest)?
     let manifest = hematome.cap.Manifest.parse(text) catch {
-        hematome.cap.ManifestError { at, problem } => fail Failure { exit: 3, message: "the manifest is wrong at ${shown(at)}: ${variant("$problem")}" }
+        hematome.cap.ManifestError { at, problem } => fail Failure { exit: 3, message: "the manifest is wrong at ${shown(at)}: ${hematome.sandbox.variant_name("$problem")}" }
     }
     let config = hematome.sandbox.Config.new(move manifest)
     if o.fuel is .Some(fuel) {
@@ -45,7 +45,7 @@ priv fn execute(o: RunOptions) -> Finished needs {
         config.limits.fuel = fuel
     }
     let module = read_file(o.module)?
-    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: refusal(e) } }
+    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: e.message() } }
     let secrets = read_secrets(config.manifest, o.secrets)?
     let dirs = match try open_mounts(config.manifest, o.mounts) {
         .Ok(dirs) => move dirs
@@ -73,8 +73,11 @@ priv fn execute(o: RunOptions) -> Finished needs {
 /// Prints how a run ended and returns the exit code. `stored` is whether there is a file with the transcript.
 priv fn tell(f: Finished, json: bool, stored: bool) -> u8 needs { std.sys.Stdio } fails { Failure } {
     if json {
-        let transcript: Option<str> = if stored && f.transcript is .Some(t) { .Some(hash(t)) } else { .None }
-        print(report(f, transcript))?
+        let transcript: Option<[u8; 32]> = if stored && f.transcript is .Some(t) { .Some(std.crypto.sha256(t)) } else { .None }
+        let r = hematome.sandbox.Report {
+            module_sha256: std.crypto.sha256(f.module), manifest: f.manifest.clone(), fuel: f.fuel, outcome: f.outcome.clone(), denied: f.denied, transcript_sha256: transcript
+        }
+        print(r.json())?
     }
     match f.outcome.ending {
         .Returned { values } => {
@@ -85,19 +88,19 @@ priv fn tell(f: Finished, json: bool, stored: bool) -> u8 needs { std.sys.Stdio 
             std.sys.Stdio.eprintln(trap_line(code, site))
             if code != .CapabilityDenied && code != .ExfiltrationBlocked { return 4 }
             if f.last is .Some((call, reason)) && hematome.cap.Reason.from_code(reason) is .Some(reason) {
-                std.sys.Stdio.eprintln("host call $call was denied: ${variant("$reason")}")
+                std.sys.Stdio.eprintln("host call $call was denied: ${hematome.sandbox.variant_name("$reason")}")
             }
             5
         }
         .Diverged { record, field } => {
-            std.sys.Stdio.eprintln("the replay diverged at record $record: ${variant("$field")}")
+            std.sys.Stdio.eprintln("the replay diverged at record $record: ${hematome.sandbox.variant_name("$field")}")
             6
         }
     }
 }
 
 priv fn trap_line(code: hematome.vm.Trap, site: hematome.vm.Site) -> str {
-    "trap ${code.code()} ${variant("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}"
+    "trap ${code.code()} ${hematome.sandbox.variant_name("$code")} in function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}"
 }
 
 priv fn invoke(
@@ -126,37 +129,6 @@ needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secr
     if o.record is .None { return (program.invoke(o.entry, o.args)?, .None) }
     let (outcome, transcript) = program.invoke_recorded(o.entry, o.args)?
     (move outcome, .Some(move transcript))
-}
-
-/// Why a module does not load. `hematome inspect` shows the imports.
-priv fn refusal(e: hematome.sandbox.LoadError) -> str {
-    match e {
-        .Decode { at, code } => "the module is malformed at byte $at, code $code"
-        .Invalid { at, code, .. } => "the module is invalid at byte $at, code $code"
-        .Link { import, code } => if code == hematome.sandbox.LinkCode.NotGranted.code() {
-            "the manifest does not grant the import $import of the module"
-        } else {
-            "the import $import of the module is no function that a guest can use, code $code"
-        }
-        .Limit { which } => match which {
-            hematome.sandbox.LIMIT_VALUE_SLOTS => "limits.max_value_slots is above ${hematome.sandbox.MAX_VALUE_SLOTS}"
-            hematome.sandbox.LIMIT_CALL_DEPTH => "limits.max_call_depth is above ${hematome.sandbox.MAX_CALL_DEPTH}"
-            _ => "the module starts with more memory than the limit"
-        }
-    }
-}
-
-/// The name of an enum variant without the one of its type and without fields.
-priv fn variant(name: str) -> str {
-    let (start, end) = (0u64, name.len)
-    for i in 0..name.len {
-        if name.byte(i) == 0x20 {
-            end = i
-            break
-        }
-        if name.byte(i) == 0x2E { start = i + 1 }
-    }
-    name[start..end].clone()
 }
 
 /// What the operator should know before a run with a network.

@@ -115,6 +115,7 @@ fails { hematome.sandbox.InvokeError, hematome.taint.BadSecret } {
         replies.push(hematome.cap.encode_reply(r.status, move headers, std.bytes.of_str(fill(r.body, canaries))) ?? [])
     }
     let secrets = hold(config.manifest, canaries)?
+    let next: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let files = std.sync.Mutex.new([
         hematome.cap.MemoryFile { mount: f.mount, path: std.bytes.of_str(f.path), bytes: std.bytes.of_str(fill(f.contents, canaries)) } for f in c.files
     ])
@@ -126,13 +127,14 @@ fails { hematome.sandbox.InvokeError, hematome.taint.BadSecret } {
         hematome.cap.ClockSource.Virtual(0, 1), hematome.cap.Clock.Policed(config.manifest),
         hematome.cap.Signer.HmacSha256, hematome.cap.Secret.Policed(config.manifest),
     } {
-        provide { Canned(move replies) } {
+        provide { hematome.cap.NetTransport.Canned(replies, next) } {
             provide { hematome.cap.NetTransport.Logged(requests) } {
                 provide { hematome.cap.Net.Policed(config.manifest), Skewed(skew) } { try p.invoke_machine(c.entry, args) }
             }
         }
     }
     let _ = std.sync.Mutex.into_inner(move files)
+    let _ = std.sync.Mutex.into_inner(move next)
     let audit = std.sync.Mutex.into_inner(move events)
     let sent = std.sync.Mutex.into_inner(move requests)
     let (outcome, machine, transcript) = (move result)?
@@ -148,19 +150,6 @@ priv fn evidence(o: hematome.sandbox.Outcome, m: hematome.vm.Machine, audit: [he
 /// A clock that is wrong by `skew`.
 priv layer Skewed(skew: u64): hematome.cap.Clock needs { hematome.cap.Clock } {
     fn now(call: u64) -> u64 fails { hematome.cap.CapError } { hematome.cap.Clock.now(call)?.saturating_add(skew) }
-}
-
-/// Gives the next of `replies` for each request.
-priv layer Canned(move replies: Vec<Vec<u8>>): hematome.cap.NetTransport {
-    let next: std.cell.Cell<u64> = std.cell.Cell.new(0)
-    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
-        request.finish()
-        let i = next.get()
-        if i >= replies.len() { fail hematome.cap.CapError.Unreachable }
-        next.set(i + 1)
-        if replies[i].len() > max_reply.to_u64() { fail hematome.cap.CapError.TooLarge }
-        replies[i].clone()
-    }
 }
 
 /// `text` with the canaries in the places of `{0}`, `{1}` and so on.

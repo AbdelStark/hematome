@@ -1,0 +1,111 @@
+/// The run report for people who write programs around a run. RFC-0014 has the design, and
+/// `cli/report.schema.json` describes the format.
+namespace hematome.sandbox
+
+/// What a report says about a run besides its outcome.
+pub struct Report {
+    pub module_sha256: [u8; 32]
+    pub manifest: hematome.cap.Manifest
+    pub fuel: u64
+    pub outcome: Outcome
+    /// How many host calls the policy or the scanner refused.
+    pub denied: u64
+    /// The hash of the file with the transcript, if there is one.
+    pub transcript_sha256: Option<[u8; 32]>
+}
+
+/// The report as `hematome.report/1`. It has no text from the module or the manifest.
+pub fn Report.json(r: Report) -> str {
+    let o: view Outcome = r.outcome
+    let parts: Vec<str> = [
+        "\"schema\":\"hematome.report/1\""
+        "\"module_sha256\":\"${std.text.to_hex(r.module_sha256.to_vec())}\""
+        "\"manifest_sha256\":\"${std.text.to_hex(std.crypto.sha256(r.manifest.canonical()).to_vec())}\""
+        "\"ending\":${o.ending.json()}"
+        "\"steps\":${json_u64(o.steps)}"
+        "\"fuel\":{\"limit\":${json_u64(r.fuel)},\"left\":${json_u64(o.fuel_left)}}"
+        "\"memory\":{\"pages\":${o.memory_pages},\"sha256\":\"${std.text.to_hex(o.memory_sha256.to_vec())}\"}"
+        "\"host_calls\":{\"total\":${o.host_calls},\"allowed\":${o.host_calls - r.denied},\"denied\":${r.denied}}"
+        "\"transcript_sha256\":${if r.transcript_sha256 is .Some(t) { "\"${std.text.to_hex(t.to_vec())}\"" } else { "null" }}"
+    ]
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// The `ending` of a report.
+pub fn Ending.json(e: Ending) -> str {
+    match e {
+        .Returned { values } => "{\"kind\":\"returned\",\"values\":[${std.text.join([json_value(v) for v in values], ",")}]}"
+        .Diverged { record, field } => "{\"kind\":\"diverged\",\"record\":${json_u64(record)},\"field\":\"${variant_name("$field")}\"}"
+        .Trapped { code, site } => {
+            let place = "{\"func\":${site.func},\"op\":${site.op},\"byte_offset\":${site.byte_offset}}"
+            "{\"kind\":\"trapped\",\"code\":${code.code()},\"name\":\"${variant_name("$code")}\",\"site\":$place}"
+        }
+    }
+}
+
+pub fn json_value(v: hematome.vm.Value) -> str {
+    match v {
+        .I32 { bits } => "{\"type\":\"i32\",\"value\":${bits.to_i32()}}"
+        .I64 { bits } => "{\"type\":\"i64\",\"value\":${json_i64(bits.to_i64())}}"
+    }
+}
+
+/// The largest integer that each JSON reader keeps, 2^53 - 1.
+priv const MAX_EXACT: u64 = 9007199254740991
+
+/// A number, or a string if a reader could round it.
+pub fn json_u64(n: u64) -> str { if n > MAX_EXACT { "\"$n\"" } else { "$n" } }
+
+pub fn json_i64(n: i64) -> str { if n < -MAX_EXACT.to_i64() || n > MAX_EXACT.to_i64() { "\"$n\"" } else { "$n" } }
+
+/// The name of an enum variant without the one of its type and without fields.
+pub fn variant_name(name: str) -> str {
+    let (start, end) = (0u64, name.len)
+    for i in 0..name.len {
+        if name.byte(i) == 0x20 {
+            end = i
+            break
+        }
+        if name.byte(i) == 0x2E { start = i + 1 }
+    }
+    name[start..end].clone()
+}
+
+/// How many calls of a recorded run the policy or the scanner refused. After a difference in a replay,
+/// only the calls before it count.
+pub fn denied_calls(t: hematome.trace.Transcript, o: Outcome) -> u64 {
+    let matched = if o.ending is .Diverged { record, .. } { record } else { t.records.len() }
+    let denied = 0u64
+    for r in t.records[..matched] { if r.reason != .Allowed { denied += 1 } }
+    denied
+}
+
+/// Why a module does not load. `hematome inspect` shows the imports.
+pub fn LoadError.message(e: LoadError) -> str {
+    match e {
+        .Decode { at, code } => "the module is malformed at byte $at, code $code"
+        .Invalid { at, code, .. } => "the module is invalid at byte $at, code $code"
+        .Link { import, code } => if code == LinkCode.NotGranted.code() {
+            "the manifest does not grant the import $import of the module"
+        } else {
+            "the import $import of the module is no function that a guest can use, code $code"
+        }
+        .Limit { which } => match which {
+            LIMIT_VALUE_SLOTS => "limits.max_value_slots is above ${MAX_VALUE_SLOTS}"
+            LIMIT_CALL_DEPTH => "limits.max_call_depth is above ${MAX_CALL_DEPTH}"
+            _ => "the module starts with more memory than the limit"
+        }
+    }
+}
+
+pub fn ReplayError.message(e: ReplayError) -> str {
+    match e {
+        .Transcript { error } => transcript_message(error)
+        .ModuleMismatch => "the transcript is of another module"
+        .CostTable { version } => "the transcript has version $version of the fuel costs, and this build has ${hematome.vm.COST_TABLE_VERSION}"
+        .Load { error } => error.message()
+        .Invoke { .. } => "the module has no function with the entry and the arguments of the transcript"
+    }
+}
+
+pub fn transcript_message(e: hematome.trace.TranscriptError) -> str { "the transcript is malformed at byte ${e.at}: ${variant_name("${e.problem}")}" }

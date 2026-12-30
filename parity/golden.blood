@@ -8,9 +8,10 @@ priv struct Vector { name: str, module: str, args: Vec<str>, fuel: u64, host: bo
 /// Why a vector could not run. This is an error in its files, not a difference.
 priv struct BadVector { what: str }
 
-/// The trace of the exported function `entry`, called on a new instance.
+/// The trace of the exported function `entry`, called on a new instance. With a `slice`, the machine
+/// pauses each time it has used that much fuel. That never changes the trace.
 pub fn trace_run(
-    module: [u8], entry: str, args: [u64], fuel: u64, script: HostScript, state_hashes: bool
+    module: [u8], entry: str, args: [u64], fuel: u64, script: HostScript, state_hashes: bool, slice: u64
 ) -> Vec<u8> fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, hematome.vm.MemoryTooLarge, BadVector } {
     let v = hematome.wasm.validate(hematome.wasm.decode(module)?)?
     let .Some(functions) = host_functions(v.module()) else { fail BadVector { what: "imports something other than host functions" } }
@@ -20,10 +21,23 @@ pub fn trace_run(
     let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel }, [])?
     let trace = hematome.vm.Trace.new(module, state_hashes)
     provide { HostBus.Scripted(functions.view_of(), script) } {
-        let stop = m.initialize_traced(v, mut trace)
-        if stop == .Finished { stop = m.invoke_traced(v, func, args, mut trace) }
+        if slice > 0 { m.hold() }
+        let stop = to_the_end(mut m, v, m.initialize_traced(v, mut trace), mut trace, slice)
+        if stop == .Finished { stop = to_the_end(mut m, v, m.invoke_traced(v, func, args, mut trace), mut trace, slice) }
         trace.finish(m, v, stop)
     }
+}
+
+/// Goes on after each pause.
+priv fn to_the_end(
+    mut m: hematome.vm.Machine, v: hematome.wasm.Validated, first: hematome.vm.Stop, mut trace: hematome.vm.Trace, slice: u64
+) -> hematome.vm.Stop needs { hematome.vm.HostBus } {
+    let stop = first
+    while m.is_paused(stop) {
+        m.release(slice)
+        stop = m.resume_traced(v, mut trace)
+    }
+    stop
 }
 
 /// The value in `i32:7` or `i64:7`, which is unsigned.
@@ -34,12 +48,12 @@ priv fn argument(text: str) -> u64 fails { BadVector } {
 
 /// The trace of the machine for a vector, or why the module was refused. `script` is empty if the vector
 /// has no host script.
-priv fn run_vector(v: Vector, module: [u8], script: [u8]) -> Result<Vec<u8>, str> fails { std.Malformed } {
+priv fn run_vector(v: Vector, module: [u8], script: [u8], slice: u64) -> Result<Vec<u8>, str> fails { std.Malformed } {
     let host = if v.host { HostScript.read(script)? } else { HostScript {} }
     try {
         let args: Vec<u64> = []
         for a in v.args { args.push(argument(a)?) }
-        .Ok(trace_run(module, "run", args, v.fuel, host, false)?)
+        .Ok(trace_run(module, "run", args, v.fuel, host, false, slice)?)
     } catch {
         hematome.wasm.DecodeError { code, at } => .Err("$code at $at")
         hematome.wasm.ValidationError { code, at } => .Err("$code at $at")
@@ -49,14 +63,14 @@ priv fn run_vector(v: Vector, module: [u8], script: [u8]) -> Result<Vec<u8>, str
 }
 
 /// Runs the vectors in `dir` and returns their number and a report for each that differs.
-pub fn golden(dir: str) -> (u64, Vec<str>)
+pub fn golden(dir: str, slice: u64) -> (u64, Vec<str>)
 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadTrace } {
     let vectors = std.json.decode<Vec<Vector>>(std.sys.Fs.read_text("$dir/index.json")?)?
     let different: Vec<str> = []
     for v in vectors {
         let module = std.sys.Fs.read("$dir/${v.module}.wasm")?
         let script: Vec<u8> = if v.host { std.sys.Fs.read("$dir/${v.name}.hmhs")? } else { [] }
-        let run = run_vector(v, module, script)?
+        let run = run_vector(v, module, script, slice)?
         let got = match move run {
             .Ok(trace) => trace
             .Err(why) => {

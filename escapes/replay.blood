@@ -67,15 +67,17 @@ priv fn record_faults(module: [u8], seed: u64) -> (hematome.sandbox.Outcome, hem
     let files: std.sync.Mutex<Vec<hematome.cap.MemoryFile>> = std.sync.Mutex.new([
         hematome.cap.MemoryFile { mount: 0, path: std.bytes.of_str("f"), bytes: Vec.filled(64, 0x66u8) }
     ])
-    let reply = hematome.cap.encode_reply(200, [], std.bytes.of_str("reply")) ?? []
+    let replies = Vec.filled(4, hematome.cap.encode_reply(200, [], std.bytes.of_str("reply")) ?? [])
+    let next: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
     let result = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel), hematome.trace.FaultPlan.Seeded(seed, 300) } {
-        provide { Canned(Vec.filled(4, reply)), hematome.cap.FsStore.Memory(files) } {
+        provide { hematome.cap.NetTransport.Canned(replies, next), hematome.cap.FsStore.Memory(files) } {
             provide { hematome.trace.NetTransport.Faulted, hematome.trace.FsStore.Faulted } {
                 provide { hematome.cap.Net.Policed(config.manifest), hematome.cap.Fs.Policed(config.manifest) } { try plugin.invoke_recorded("run", []) }
             }
         }
     }
     let _ = std.sync.Mutex.into_inner(move files)
+    let _ = std.sync.Mutex.into_inner(move next)
     match result {
         .Ok((outcome, transcript)) => (outcome.clone(), transcript.clone())
         .Err(e) => fail broken("$e")

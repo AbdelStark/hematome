@@ -127,6 +127,7 @@ The `check_*` functions have no `needs` row, so the compiler guarantees they rea
 | `Net.DenyAll` | Denies every call |
 | `Net.Policed` | Checks policy, inspects, forwards to `NetTransport`, inspects the reply |
 | `NetTransport.Mock` | Answers from a fixed list of request and reply pairs; an unlisted request gives `UNREACHABLE` |
+| `NetTransport.Canned(replies, next)` | Answers with a list of replies in their order, whatever the requests are. The caller keeps the position |
 | `NetTransport.Logged` | Adds each request that gets this far to a log, and forwards it |
 | `host.HttpTransport(manifest)` | Live HTTP/1.1 through the first-party `http` package; sends only what a rule allows, with the limits of that rule |
 | `Secret.Policed(manifest)` | Gives handles, checks and counts the uses of keys, forwards to `Signer`, inspects the signature |

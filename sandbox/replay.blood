@@ -22,26 +22,8 @@ pub enum ReplayError {
 /// The transcript has its own manifest and limits, so whoever wrote it decides how much memory and time
 /// the replay takes.
 pub fn replay(module: [u8], transcript: [u8], check_policy: bool) -> Outcome fails { ReplayError } {
-    let t = hematome.trace.Transcript.decode(transcript) catch { e => fail ReplayError.Transcript { error: e } }
-    if std.crypto.sha256(module) != t.module_sha256 { fail ReplayError.ModuleMismatch }
-    if t.cost_table.to_u32() != hematome.vm.COST_TABLE_VERSION { fail ReplayError.CostTable { version: t.cost_table } }
-    let p = load(module, Config { limits: t.limits, manifest: t.manifest.clone() }) catch { e => fail ReplayError.Load { error: e } }
-    let func = entry_index(p, t.entry, t.args) catch { e => fail ReplayError.Invoke { error: e } }
-
-    let now = unsealed(p, t.entry, t.args, t.limits)
-    let state: std.sync.Mutex<Replay> = std.sync.Mutex.new(Replay { next: 0, used: 0, difference: .None })
-    let (outcome, _) = provide { HostBus.Replayed(p.functions.view_of(), t, record_room(now), check_policy, state) } { run_program(p, func, t.args, t.limits) }
-    let Replay { next, difference, .. } = std.sync.Mutex.into_inner(move state)
-    seal(mut now, outcome)
-    let field: Option<hematome.trace.Field> = if difference is .Some(_) {
-        difference
-    } else if next < t.records.len() {
-        .Some(.RecordCount)
-    } else {
-        t.footer_difference(now)
-    }
-    if field is .Some(field) { outcome.ending = .Diverged { record: next, field } }
-    move outcome
+    let r = start_replay(module, transcript, check_policy)?
+    r.step(0xFFFFFFFFFFFFFFFF) ?? assert false
 }
 
 /// The next record, the bytes of those before it, and what was different.

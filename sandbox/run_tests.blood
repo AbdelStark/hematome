@@ -1,0 +1,96 @@
+namespace hematome.sandbox
+
+/// Everything that a run or a replay in slices leaves behind.
+@derive(Eq, Show)
+priv struct Left { outcome: Outcome, transcript: Vec<u8>, trace: Vec<u8>, calls: Vec<u64> }
+
+/// Runs `REPORTER`, whose policy denies the host unless it is `a.example`. The clock has no ticks, so no
+/// layer here has a count that a slice loses.
+priv fn sliced(module: [u8], host: str, more: str, slice: u64) -> Left fails { hematome.cap.ManifestError, LoadError, InvokeError } {
+    let c = Config.new(reporter_manifest(host, more)?)
+    c.manifest.clock = .Some(.Virtual { start_ns: 5, tick_ns: 0 })
+    let p = load(module, c)?
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    let done = provide { Offline, hematome.cap.Fuel.Fixed(c.limits.fuel) } {
+        provide { Echo, hematome.taint.Audit.Memory(events), hematome.cap.ClockSource.Virtual(0, 0) } {
+            provide { hematome.cap.Net.Policed(c.manifest), hematome.cap.Clock.Policed(c.manifest) } { try run_sliced(p, module, slice) }
+        }
+    }
+    let calls = [e.call for e in std.sync.Mutex.into_inner(move events)]
+    let (outcome, transcript, trace) = done?
+    Left { outcome: outcome.clone(), transcript: transcript.clone(), trace: trace.clone(), calls: move calls }
+}
+
+priv fn run_sliced(p: Program, module: [u8], slice: u64) -> (Outcome, Vec<u8>, Vec<u8>)
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
+    let r = p.start("run", [])?
+    r.observe(hematome.vm.Trace.new(module, false))
+    loop {
+        let before = r.activity.machine.steps()
+        let ended = r.step(p, slice)
+        assert r.activity.machine.steps() - before <= slice
+        if ended is .Some(o) { return (o.clone(), r.transcript().encode(), r.trace()) }
+    }
+}
+
+test "a slice changes nothing in a run or its replay" {
+    let module = std.text.from_hex(REPORTER)?
+    for (host, more) in [("a.example", ""), ("b.example", ""), ("b.example", ",'on_denied':'errno'")] {
+        let whole = sliced(module, host, more, 0xFFFFFFFFFFFFFFFF)?
+        assert whole.trace.len() > 40 + 64 * 4 && whole.calls.len() == (if host == "a.example" { 0 } else if more == "" { 1 } else { 2 })
+        for slice in [1u64, 7, 10000] {
+            assert sliced(module, host, more, slice)? == whole
+            let r = start_replay(module, whole.transcript, true)?
+            r.activity.trace = .Some(hematome.vm.Trace.new(module, false))
+            let ended = r.step(slice)
+            while ended.is_none() { ended = r.step(slice) }
+            assert ended == .Some(whole.outcome.clone()) && (r.activity.trace is .Some(t) && t.bytes() == whole.trace)
+        }
+    }
+}
+
+test "the room for records is that of the whole run" {
+    let module = std.text.from_hex(REPORTER)?
+    let c = Config.new(reporter_manifest("a.example", "")?)
+    c.limits.max_transcript_bytes = 0
+    let empty = recorded(module, move c)?.1.encode().len()
+    for (room, count) in [(59u64, 0u64), (60, 1), (183, 1), (184, 2), (308, 3), (309, 4)] {
+        let c = Config.new(reporter_manifest("a.example", "")?)
+        c.limits.max_transcript_bytes = empty + room
+        let p = load(module, c)?
+        provide { Offline, hematome.cap.Fuel.Fixed(1000) } {
+            provide { Echo, hematome.cap.Net.Policed(c.manifest), hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(c.manifest) } {
+                let r = p.start("run", [])?
+                let ended = r.step(p, 1)
+                while ended.is_none() { ended = r.step(p, 1) }
+                assert r.transcript().records.len() == count && (ended is .Some(Outcome { ending: .Returned { .. }, .. })) == (count == 4)
+            }
+        }
+    }
+}
+
+/// The start function counts a global up to 5, and `run` adds 1 and returns it:
+///
+///     (func $start (loop $l (global.set $g (i32.add (global.get $g) (i32.const 1)))
+///       (br_if $l (i32.lt_u (global.get $g) (i32.const 5)))))
+///     (func (export "run") (result i32)
+///       (global.set $g (i32.add (global.get $g) (i32.const 1))) (global.get $g))
+const STARTER: str = "0061736d010000000108026000006000017f03030200010606017f0141000b0707010372756e00010801000a210213000340230041016a240023004105490d000b0b0b00230041016a240023000b"
+
+test "the start function and the call each run once" {
+    let module = std.text.from_hex(STARTER)?
+    let p = load(module, Config.new(granting(",'limits':{'fuel':100}")?))?
+    provide { Offline, hematome.cap.Fuel.Fixed(100) } {
+        let whole = p.invoke("run", [])?
+        assert whole.ending == .Returned { values: [.I32 { bits: 6 }] }
+        for traced in [false, true] {
+            for slice in [1u64, 7, 10000] {
+                let r = p.start("run", [])?
+                if traced { r.observe(hematome.vm.Trace.new(module, false)) }
+                let ended = r.step(p, slice)
+                while ended.is_none() { ended = r.step(p, slice) }
+                assert ended == .Some(whole.clone())
+            }
+        }
+    }
+}

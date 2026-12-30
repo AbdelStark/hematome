@@ -81,7 +81,7 @@ test "a replay that is refused or diverges has its own exit code" {
                 (["DIR/denied.wasm", "DIR/verdict"], 0, "trap 12 CapabilityDenied in function 8, instruction 4, byte 298\n"),
                 (["DIR/denied.wasm", "DIR/verdict", "--check-policy"], 6, "the replay diverged at record 0: Verdict\n"),
                 (["DIR/denied.wasm", "DIR/t"], 3, "hematome: the transcript is of another module\n"),
-                (["DIR/p.wasm", "DIR/costs"], 3, "hematome: the transcript has version 9 of the fuel costs, and this command has 1\n"),
+                (["DIR/p.wasm", "DIR/costs"], 3, "hematome: the transcript has version 9 of the fuel costs, and this build has 1\n"),
                 (["DIR/p.wasm", "DIR/entry"], 3, "hematome: the module has no function with the entry and the arguments of the transcript\n"),
                 (["DIR/p.wasm", "DIR/depth"], 3, "hematome: limits.max_call_depth is above 1048576\n"),
             ] {

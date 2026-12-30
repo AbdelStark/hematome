@@ -38,6 +38,8 @@ pub struct Machine {
     priv func: u32
     priv op: u64
     priv fuel: u64
+    /// Fuel that the loop does not have yet. See `Machine.hold`.
+    priv held: u64
     priv steps: u64
     priv host_calls: u32
     /// Whether a function was entered, or at least tried.
@@ -70,7 +72,7 @@ pub fn Machine.new(
         memory: move memory, table: Vec.filled(elements.to_u64(), EMPTY), globals: move globals
         slots: Vec.filled(limits.max_value_slots.to_u64(), 0), top: 0
         frames: Vec.with_capacity(limits.max_call_depth.to_u64())
-        func: 0, op: 0, fuel: limits.fuel, steps: 0, host_calls: 0, started: false, limits
+        func: 0, op: 0, fuel: limits.fuel, held: 0, steps: 0, host_calls: 0, started: false, limits
     }
 }
 
@@ -124,7 +126,36 @@ priv fn Machine.initialize_with<T: Tracer>(
     }
 }
 
-pub fn Machine.fuel(m: Machine) -> u64 { m.fuel }
+pub fn Machine.fuel(m: Machine) -> u64 { m.fuel + m.held }
+
+/// Takes the fuel away, so that the machine runs only with what `release` gives back. A run can thus be
+/// done in slices, which do not change how it ends: an instruction that cannot be paid for changes
+/// nothing, so it can be tried again.
+pub fn Machine.hold(mut m: Machine) {
+    m.held += m.fuel
+    m.fuel = 0
+}
+
+/// Gives back up to `fuel`. A step costs at least 1, so no more than `fuel` steps complete before the
+/// next pause.
+pub fn Machine.release(mut m: Machine, fuel: u64) {
+    let n = std.num.min(fuel, m.held)
+    m.held -= n
+    m.fuel += n
+}
+
+/// Whether the run stopped only because fuel is held. `resume` goes on after a `release`.
+pub fn Machine.is_paused(m: Machine, stop: Stop) -> bool { stop == .Trapped { code: .OutOfFuel } && m.held > 0 }
+
+/// Goes on with a run that is paused.
+pub fn Machine.resume(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus } {
+    let none = Untraced {}
+    m.resume_with(code, mut none)
+}
+
+/// `resume`, with its steps added to `trace`.
+pub fn Machine.resume_traced(mut m: Machine, code: hematome.wasm.Validated, mut trace: Trace) -> Stop needs { HostBus } { m.resume_with(code, mut trace) }
+
 /// Completed steps. The instruction that ended a run is not one of them.
 pub fn Machine.steps(m: Machine) -> u64 { m.steps }
 /// Host calls that ran, including those that the host denied.
@@ -170,13 +201,16 @@ priv fn Machine.invoke_with<T: Tracer>(
     m.top = args.len()
     m.func = func
     m.started = true
-    let f = code.funcs()[func - code.imported()]
-    m.op = f.entry.to_u64()
+    m.op = code.funcs()[func - code.imported()].entry.to_u64()
+    m.resume_with(code, mut trace)
+}
+
+priv fn Machine.resume_with<T: Tracer>(mut m: Machine, code: hematome.wasm.Validated, mut trace: T) -> Stop needs { HostBus } {
     // The loop borrows the slots once instead of looking them up in the machine at each step.
     let slots = std.mem.take(mut m.slots)
     let r = try {
-        // Nothing reads the caller in the first frame.
-        m.enter(mut slots, func, f, 0)?
+        // Nothing reads the caller in the first frame, which is missing at the start.
+        if m.frames.is_empty() { m.enter(mut slots, m.func, code.funcs()[m.func - code.imported()], 0)? }
         execute(mut m, mut slots, code, mut trace)?
     }
     m.slots = move slots
@@ -230,7 +264,7 @@ priv fn call_host(
         if m.memory.slice(r.addr, r.len).is_none() { fail Trap.MemoryOutOfBounds }
     }
     m.host_calls += 1
-    match HostBus.call(func, args, mut m.memory, fuel) {
+    match HostBus.call(func, args, mut m.memory, fuel + m.held) {
         .Value { bits, written } => (bits, Range { addr: used.output.addr, len: written })
         .Trap { code } => fail code
     }
@@ -385,7 +419,13 @@ priv fn execute<T: Tracer>(
                 sp += 1
             }
             0x40 => {
-                slots[sp - 1] = grow(mut m.memory, slots[sp - 1].to_u32(), m.limits.max_memory_pages, mut fuel)?
+                slots[sp - 1] = grow(mut m.memory, slots[sp - 1].to_u32(), m.limits.max_memory_pages, mut fuel) catch {
+                    t => {
+                        // The step stays paid if the run ends here, but not if it goes on and pays again.
+                        if t == .OutOfFuel && m.held > 0 { fuel += STEP_COST }
+                        fail t
+                    }
+                }
             }
             0x41 | 0x42 => {
                 slots[sp] = i.imm

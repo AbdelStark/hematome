@@ -5,29 +5,15 @@ namespace hematome.cli
 priv fn replay(o: ReplayOptions) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let module = read_file(o.module)?
     let file = read_file(o.transcript)?
-    let outcome = hematome.sandbox.replay(module, file, o.check_policy) catch { e => fail Failure { exit: 3, message: replay_refusal(e) } }
+    let outcome = hematome.sandbox.replay(module, file, o.check_policy) catch { e => fail Failure { exit: 3, message: e.message() } }
     let t = decoded(file)?
-    let matched = if outcome.ending is .Diverged { record, .. } { record } else { t.records.len() }
-    let denied = 0u64
-    for r in t.records[..matched] { if r.reason != .Allowed { denied += 1 } }
+    let denied = hematome.sandbox.denied_calls(t, outcome)
     let exit = tell(Finished { module: move module, manifest: t.manifest.clone(), fuel: t.limits.fuel, outcome: move outcome, denied, last: .None, transcript: .Some(move file) }, o.json, true)?
     if exit == 6 { 6 } else { 0 }
 }
 
 priv fn decoded(file: [u8]) -> hematome.trace.Transcript fails { Failure } {
-    hematome.trace.Transcript.decode(file) catch { e => fail Failure { exit: 3, message: transcript_problem(e) } }
-}
-
-priv fn transcript_problem(e: hematome.trace.TranscriptError) -> str { "the transcript is malformed at byte ${e.at}: ${variant("${e.problem}")}" }
-
-priv fn replay_refusal(e: hematome.sandbox.ReplayError) -> str {
-    match e {
-        .Transcript { error } => transcript_problem(error)
-        .ModuleMismatch => "the transcript is of another module"
-        .CostTable { version } => "the transcript has version $version of the fuel costs, and this command has ${hematome.vm.COST_TABLE_VERSION}"
-        .Load { error } => refusal(error)
-        .Invoke { .. } => "the module has no function with the entry and the arguments of the transcript"
-    }
+    hematome.trace.Transcript.decode(file) catch { e => fail Failure { exit: 3, message: hematome.sandbox.transcript_message(e) } }
 }
 
 /// Prints a transcript, except the replies, which can be secret.
@@ -44,7 +30,7 @@ priv fn inspect_transcript(file: [u8], show_replies: bool) needs { std.sys.Stdio
         let r = t.records[i].clone()
         let digest = if r.reason == .LeakOutbound { "" } else { " SHA-256 ${std.text.to_hex(r.request_sha256.to_vec())}" }
         let contents = if show_replies { " contents ${std.text.to_hex(r.reply)}" } else { "" }
-        print("record $i ${hematome.sandbox.import_name(r.import)} ${variant("${r.reason}")}, fuel ${r.fuel_before}, request ${r.request_len} bytes$digest, result ${r.result}, reply ${r.reply.len()} bytes SHA-256 ${hash(r.reply)}$contents")?
+        print("record $i ${hematome.sandbox.import_name(r.import)} ${hematome.sandbox.variant_name("${r.reason}")}, fuel ${r.fuel_before}, request ${r.request_len} bytes$digest, result ${r.result}, reply ${r.reply.len()} bytes SHA-256 ${hash(r.reply)}$contents")?
     }
     match t.ending {
         .Returned { values } => print("returned (${std.text.join([line_of(v) for v in values], ", ")})")?
@@ -61,7 +47,7 @@ priv fn transcript_json(file: [u8], show_replies: bool) -> str fails { Failure }
     for r in t.records {
         let digest = if r.reason == .LeakOutbound { "null" } else { "\"${std.text.to_hex(r.request_sha256.to_vec())}\"" }
         let contents = if show_replies { ",\"hex\":\"${std.text.to_hex(r.reply)}\"" } else { "" }
-        records.push("{\"import\":\"${hematome.sandbox.import_name(r.import)}\",\"reason\":${r.reason.code()},\"fuel_before\":${number(r.fuel_before)},\"request\":{\"bytes\":${r.request_len},\"sha256\":$digest},\"result\":${signed(r.result)},\"reply\":{\"bytes\":${r.reply.len()},\"sha256\":\"${hash(r.reply)}\"$contents}}")
+        records.push("{\"import\":\"${hematome.sandbox.import_name(r.import)}\",\"reason\":${r.reason.code()},\"fuel_before\":${hematome.sandbox.json_u64(r.fuel_before)},\"request\":{\"bytes\":${r.request_len},\"sha256\":$digest},\"result\":${hematome.sandbox.json_i64(r.result)},\"reply\":{\"bytes\":${r.reply.len()},\"sha256\":\"${hash(r.reply)}\"$contents}}")
     }
     let l = t.limits
     let ending: hematome.sandbox.Ending = match t.ending {
@@ -74,11 +60,11 @@ priv fn transcript_json(file: [u8], show_replies: bool) -> str fails { Failure }
         "\"module_sha256\":\"${std.text.to_hex(t.module_sha256.to_vec())}\""
         "\"manifest_sha256\":\"${hash(t.manifest.canonical())}\""
         "\"cost_table\":${t.cost_table}"
-        "\"limits\":{\"fuel\":${number(l.fuel)},\"max_memory_pages\":${l.max_memory_pages},\"max_call_depth\":${l.max_call_depth},\"max_value_slots\":${l.max_value_slots},\"max_host_calls\":${l.max_host_calls},\"max_transcript_bytes\":${number(l.max_transcript_bytes)}}"
-        "\"entry\":${shown(t.entry)},\"args\":[${std.text.join([value_json(v) for v in t.args], ",")}]"
+        "\"limits\":{\"fuel\":${hematome.sandbox.json_u64(l.fuel)},\"max_memory_pages\":${l.max_memory_pages},\"max_call_depth\":${l.max_call_depth},\"max_value_slots\":${l.max_value_slots},\"max_host_calls\":${l.max_host_calls},\"max_transcript_bytes\":${hematome.sandbox.json_u64(l.max_transcript_bytes)}}"
+        "\"entry\":${shown(t.entry)},\"args\":[${std.text.join([hematome.sandbox.json_value(v) for v in t.args], ",")}]"
         "\"records\":[${std.text.join(records, ",")}]"
-        "\"ending\":${ending_json(ending)}"
-        "\"steps\":${number(t.steps)},\"fuel_left\":${number(t.fuel_left)}"
+        "\"ending\":${ending.json()}"
+        "\"steps\":${hematome.sandbox.json_u64(t.steps)},\"fuel_left\":${hematome.sandbox.json_u64(t.fuel_left)}"
         "\"memory\":{\"pages\":${t.memory_pages},\"sha256\":\"${std.text.to_hex(t.memory_sha256.to_vec())}\"}"
     ]
     "{${std.text.join(parts, ",")}}"

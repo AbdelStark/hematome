@@ -265,7 +265,7 @@ jobs:
           BLOOD_WASM_LD: /usr/bin/wasm-ld-18
       - run: node tools/wasm-imports.mjs hematome.wasm
       - run: node tools/wasm-size.mjs hematome.wasm
-      - run: node --test web/probe.test.mjs
+      - run: node web/test.mjs
 
   # Builds the site on pull requests too, and checks its links.
   site:
