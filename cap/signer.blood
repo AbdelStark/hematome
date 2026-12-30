@@ -1,0 +1,19 @@
+namespace hematome.cap
+
+/// Signs with HMAC-SHA-256 (RFC 2104) and the keys of the vault. A signature has 32 bytes.
+pub layer Signer.HmacSha256: Signer needs { hematome.taint.Vault } {
+    fn sign(key: u32, message: [u8], max_signature: u32) -> Vec<u8> fails { CapError } {
+        let tag = Vec.zeroed_u8(32)
+        if !hematome.taint.Vault.hmac_sha256(key, message, mut tag) { fail CapError.Invalid }
+        if max_signature < 32 { fail CapError.TooLarge }
+        move tag
+    }
+}
+
+/// For a run without keys.
+pub layer Signer.None: Signer {
+    fn sign(key: u32, message: [u8], max_signature: u32) -> Vec<u8> fails { CapError } {
+        let _ = (key, message.len(), max_signature)
+        fail CapError.Invalid
+    }
+}
