@@ -20,6 +20,9 @@ A sandbox makes two promises. Before a run, it can tell you everything that the 
 |---|---|
 | Watch guests hit their limits | [The demo](demo.md) |
 | Build it and run the tests | [Build from source](start.md) |
+| Write a module that runs in it | [Write a guest](guest.md) |
+| Say what a module may use | [The manifest](manifest.md) |
+| Look up an option or an exit code | [The command](command.md) |
 | Understand fuel, traps and traces | [How a run works](how-a-run-works.md) |
 | Know which claims are proven, and which are not | [What is proven](what-is-proven.md) |
 | See what is missing | [Status](status.md) |
