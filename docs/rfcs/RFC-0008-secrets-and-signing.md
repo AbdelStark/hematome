@@ -102,6 +102,10 @@ pub service Signer {
 
 The service takes an index, not key material. An external signer maps the index to its own key. This keeps the contract independent of sanguine's types, which do not exist yet. Stateful signature schemes keep their own counter and choose their own fallback; hematome treats every signature as opaque bytes.
 
+The doc comment of `Signer` is the contract for the author of a signer: an index without a key is `INVALID`, a signature that does not fit is `TOO_LARGE` and may still advance the state, and any other failure is `IO`. `signer_suite` in `cap/signer_tests.blood` checks it for each signer in this repository.
+
+The scanner knows only the keys of the vault. If an external signer puts its own key into a signature, nothing here notices.
+
 Signatures are recorded in the transcript as replies, so replay needs neither the key nor the signer.
 
 ### Failure modes

@@ -23,7 +23,17 @@ pub service ClockSource {
 }
 
 /// Signs with the key of a grant. The key can be outside of this program, so the service gets only
-/// its index (RFC-0008).
+/// its index (RFC-0008). To add a signer, implement this service as a layer:
+///
+/// - `key` is the index of the grant in the manifest, and the layer maps it to a key of its own. An
+///   index that has no key is `Invalid`.
+/// - `message` is inspected, and the policy allows it. It can be empty.
+/// - The signature is bytes that nobody here interprets. It can be different for each call, so a
+///   scheme with state keeps its own counter. One that has more than `max_signature` bytes is
+///   `TooLarge`. The call still counts as a use, so the state may advance.
+/// - Any other failure is `Io`. The guest sees only that code.
+/// - The scanner knows only the keys of the vault. Nothing else notices if a signature has key
+///   material of the signer in it.
 pub service Signer {
     fn sign(key: u32, message: [u8], max_signature: u32) -> Vec<u8> fails { CapError }
 }
