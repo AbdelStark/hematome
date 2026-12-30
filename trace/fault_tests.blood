@@ -1,0 +1,73 @@
+namespace hematome.trace
+
+/// The first faults of a plan with the seed 70.
+priv fn planned(per_mille: u32, import: u8, count: u64) -> Vec<Fault> {
+    provide { FaultPlan.Seeded(70, per_mille) } { [FaultPlan.next(i, import) for i in 0..count] }
+}
+
+/// Another program computed these faults.
+test "a seed always gives the same faults" {
+    assert planned(1000, 0, 6) == [.Unreachable, .Io, .Timeout, .Unreachable, .Timeout, .Io]
+    assert planned(1000, 1, 6) == [.Truncate { keep: 16 }, .Io, .Truncate { keep: 34 }, .Io, .Truncate { keep: 54 }, .Truncate { keep: 12 }]
+    for import in [2u8, 3, 4] { assert planned(1000, import, 3) == [.Io, .Io, .Io] }
+    assert planned(300, 0, 6) == [.None, .None, .None, .Unreachable, .None, .Io]
+    // The remainder for this call is 0, so it is the first to get a fault.
+    for (per_mille, fault) in [(0u32, Fault.None), (1, .Io)] { provide { FaultPlan.Seeded(70, per_mille) } { assert FaultPlan.next(285, 0) == fault } }
+    provide { FaultPlan.Seeded(0xFFFFFFFFFFFFFFFF, 1000) } { assert FaultPlan.next(0xFFFFFFFFFFFFFFFF, 1) == .Io }
+}
+
+/// The same fault for each call, and the calls that it was asked about.
+priv layer Always(fault: Fault, asked: view std.sync.Mutex<Vec<(u64, u8)>>): FaultPlan {
+    fn next(call: u64, import: u8) -> Fault {
+        asked.with { mut all => all.push((call, import)) }
+        fault
+    }
+}
+
+priv layer Greeting(sent: view std.sync.Mutex<u64>): hematome.cap.NetTransport {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        let _ = max_reply
+        sent.with { mut n => n += 1 }
+        request.finish()
+        std.bytes.of_str("reply")
+    }
+}
+
+priv fn cleared(text: str) -> hematome.taint.Cleared {
+    let event = hematome.taint.AuditEvent { call: 0, capability: 2, reason: 0, request_len: 0 }
+    provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Discard } {
+        hematome.taint.inspect(hematome.taint.Tainted.from_guest(std.bytes.of_str(text)), event) catch { _ => assert false }
+    }
+}
+
+test "a fault takes the place of the answer, and only a read is cut" {
+    // The error of the network, and how much of the file a read gives. Without that, each file call is `Io`.
+    let none: Option<hematome.cap.CapError> = .None
+    for (fault, net, kept) in [
+        (Fault.None, none, Option.Some(8u64)), (.Truncate { keep: 3 }, none, .Some(3)), (.Truncate { keep: 99 }, none, .Some(8)), (.Truncate { keep: 0 }, none, .Some(0)),
+        (.Timeout, .Some(.Timeout), .None), (.Unreachable, .Some(.Unreachable), .None), (.Io, .Some(.Io), .None),
+    ] {
+        let works = kept is .Some(_)
+        let asked: std.sync.Mutex<Vec<(u64, u8)>> = std.sync.Mutex.new([])
+        let sent = std.sync.Mutex.new(0u64)
+        let files: std.sync.Mutex<Vec<hematome.cap.MemoryFile>> = std.sync.Mutex.new([hematome.cap.MemoryFile { mount: 0, path: std.bytes.of_str("f"), bytes: std.bytes.of_str("contents") }])
+        let path = cleared("f")
+        let root = cleared("")
+        let how = hematome.cap.WriteHow { create: true, truncate: true }
+        provide { Always(fault, asked), Greeting(sent), hematome.cap.FsStore.Memory(files) } {
+            provide { NetTransport.Faulted, FsStore.Faulted } {
+                assert (try hematome.cap.NetTransport.send(cleared("q"), 9)) == (if net is .Some(e) { .Err(e) } else { .Ok(std.bytes.of_str("reply")) })
+                assert (try hematome.cap.FsStore.read(0, path, 0, 99)) == (if kept is .Some(n) { .Ok(b"contents"[..n].to_vec()) } else { .Err(.Io) })
+                let (info, entries, written) = (try hematome.cap.FsStore.stat(0, path), try hematome.cap.FsStore.list(0, root, 0, 99), try hematome.cap.FsStore.write(0, path, 0, cleared("new"), how))
+                if works { assert info is .Ok(_) && entries is .Ok(_) && written is .Ok(3) } else { assert info is .Err(.Io) && entries is .Err(.Io) && written is .Err(.Io) }
+                let _ = try hematome.cap.FsStore.stat(0, path)
+            }
+        }
+        path.finish()
+        root.finish()
+        // The transport and the store see no call that fails.
+        assert std.sync.Mutex.into_inner(move sent) == (if works { 1 } else { 0 })
+        assert std.sync.Mutex.into_inner(move files)[0].bytes == std.bytes.of_str(if works { "new" } else { "contents" })
+        assert std.sync.Mutex.into_inner(move asked) == [(0, 0), (0, 1), (1, 3), (2, 4), (3, 2), (4, 3)]
+    }
+}

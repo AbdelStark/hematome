@@ -46,6 +46,18 @@ provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) 
 
 An embedder writes a custom handler as a layer for a host-facing service such as `NetTransport`. Implementing a guest-facing service directly bypasses the policy, and the documentation warns about it.
 
+To see how a plugin handles a host that fails, put the fault layers below the policy. This gives a fault to about 100 of 1,000 requests, and the same ones for the same seed:
+
+```blood
+provide { hematome.trace.FaultPlan.Seeded(7, 100), hematome.cap.NetTransport.Mock(move fixtures) } {
+    provide { hematome.trace.NetTransport.Faulted } {
+        provide { hematome.cap.Net.Policed(config.manifest) } { program.invoke_recorded("run", [])? }
+    }
+}
+```
+
+`hematome.trace.FsStore.Faulted` does this for files. An own plan is a layer for `FaultPlan`. [RFC-0010](RFC-0010-transcript-and-replay.md#fault-injection) has the rules. The transcript replays without the plan.
+
 ### Commands
 
 ```

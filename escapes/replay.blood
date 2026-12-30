@@ -41,3 +41,48 @@ priv fn replayed(module: [u8], transcript: [u8]) -> str {
         .Err(e) => "$e"
     }
 }
+
+/// Reads 64 bytes of `/d/f` and sends a request, four times. It keeps the replies in memory and returns
+/// a number that depends on all results:
+///
+///     (data (i32.const 0) "/d/f")
+///     (data (i32.const 16) "\01\ff\ff\ff\ff\12\00\00\00https://a.example/\00\00\00\00\00\00")
+///     (func (export "run") (result i64) (local $i i32) (local $sum i64)
+///       (loop $again
+///         (local.set $sum (i64.add (i64.mul (local.get $sum) (i64.const 31))
+///           (call $fs_read (i32.const 0) (i32.const 4) (i64.const 0) (i32.add (i32.const 64) (i32.mul (local.get $i) (i32.const 128))) (i32.const 64))))
+///         (local.set $sum (i64.add (i64.mul (local.get $sum) (i64.const 31))
+///           (call $net_send (i32.const 16) (i32.const 33) (i32.add (i32.const 128) (i32.mul (local.get $i) (i32.const 128))) (i32.const 64))))
+///         (br_if $again (i32.lt_u (local.tee $i (i32.add (local.get $i) (i32.const 1))) (i32.const 4))))
+///       (local.get $sum))
+const READER: str = "0061736d0100000001160360057f7f7e7f7f017e60047f7f7f7f017e6000017e022e020b68656d61746f6d655f76310766735f7265616400000b68656d61746f6d655f7631086e65745f73656e640001030201020503010001071002066d656d6f727902000372756e00020a51014f02017f017e03402001421f7e41004104420041c00020004180016c6a41c00010007c21012001421f7e4110412141800120004180016c6a41c00010017c2101200041016a22004104490d000b20010b0b30020041000b042f642f660041100b2101ffffffff1200000068747470733a2f2f612e6578616d706c652f000000000000"
+
+const READER_MANIFEST: str = "{\"schema\":\"hematome.manifest/1\",\"limits\":{\"fuel\":2000},\"net\":{\"allow\":[{\"scheme\":\"https\",\"host\":\"a.example\",\"methods\":[\"GET\"],\"path_prefix\":\"/\"}]},\"fs\":{\"mounts\":[{\"guest\":\"/d\",\"source\":\"data\"}]}}"
+
+/// The run of `READER` with the faults of a seed, or what is wrong with it.
+priv fn record_faults(module: [u8], seed: u64) -> (hematome.sandbox.Outcome, hematome.trace.Transcript) fails { CaseResult } {
+    let policy = hematome.cap.Manifest.parse(std.bytes.of_str(READER_MANIFEST)) catch { e => fail broken("$e") }
+    let config = hematome.sandbox.Config.new(move policy)
+    let plugin = hematome.sandbox.load(module, config) catch { e => fail broken("$e") }
+    let files: std.sync.Mutex<Vec<hematome.cap.MemoryFile>> = std.sync.Mutex.new([
+        hematome.cap.MemoryFile { mount: 0, path: std.bytes.of_str("f"), bytes: Vec.filled(64, 0x66u8) }
+    ])
+    let reply = hematome.cap.encode_reply(200, [], std.bytes.of_str("reply")) ?? []
+    let result = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel), hematome.trace.FaultPlan.Seeded(seed, 300) } {
+        provide { Canned(Vec.filled(4, reply)), hematome.cap.FsStore.Memory(files) } {
+            provide { hematome.trace.NetTransport.Faulted, hematome.trace.FsStore.Faulted } {
+                provide { hematome.cap.Net.Policed(config.manifest), hematome.cap.Fs.Policed(config.manifest) } { try plugin.invoke_recorded("run", []) }
+            }
+        }
+    }
+    let _ = std.sync.Mutex.into_inner(move files)
+    match result {
+        .Ok((outcome, transcript)) => (outcome.clone(), transcript.clone())
+        .Err(e) => fail broken("$e")
+    }
+}
+
+priv fn faulted_transcript(module: [u8], seed: u64) -> Vec<u8> {
+    let (_, transcript) = record_faults(module, seed) catch { r => return std.bytes.of_str(report("faults", r)) }
+    transcript.encode()
+}
