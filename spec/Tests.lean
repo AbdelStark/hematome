@@ -375,9 +375,155 @@ def policyExamples : List Example :=
    ⟨"an absent section grants nothing", [Action.clock, .secretOpen, .fsRead [], .sign 0 0, bearer].all fun a =>
      !({} : Policy).permits [] a⟩]
 
+/-! ## Decoder -/
+
+def header : List UInt8 := [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+
+/-- A section with less than 128 bytes of contents. -/
+def sec (id : UInt8) (contents : List UInt8) : List UInt8 := id :: UInt8.ofNat contents.length :: contents
+
+def binary (sections : List (List UInt8)) : ByteArray := ⟨(header ++ sections.flatten).toArray⟩
+
+/-- Every section, written by hand. -/
+def everySection : ByteArray := binary [
+  sec 0 [1, 0x78, 0xFF],
+  sec 1 [2, 0x60, 0, 0, 0x60, 2, 0x7F, 0x7E, 1, 0x7F],
+  sec 2 [4, 1, 0x6D, 1, 0x66, 0, 1, 1, 0x6D, 1, 0x74, 1, 0x70, 0, 1, 1, 0x6D, 1, 0x6D, 2, 1, 1, 2,
+    1, 0x6D, 2, 0xC3, 0xA9, 3, 0x7E, 0],
+  sec 3 [1, 0],
+  sec 4 [1, 0x70, 1, 1, 0x80, 1],
+  sec 5 [1, 0, 3],
+  sec 6 [1, 0x7F, 1, 0x41, 0x7F, 0x0B],
+  sec 7 [4, 1, 0x61, 0, 1, 1, 0x62, 1, 0, 1, 0x63, 2, 0, 0, 3, 0],
+  sec 8 [1],
+  sec 9 [1, 0, 0x41, 0, 0x0B, 2, 0, 1],
+  sec 10 [1, 9, 2, 1, 0x7F, 2, 0x7E, 0x20, 0, 0x1A, 0x0B],
+  sec 11 [1, 0, 0x23, 0, 0x0B, 2, 0xAA, 0xBB],
+  sec 0 [0]]
+
+def everySectionDecoded : Module where
+  types := #[{ params := [], results := [] }, { params := [.i32, .i64], results := [.i32] }]
+  imports := #[{ module := "m", name := "f", kind := .func 1 },
+    { module := "m", name := "t", kind := .table { min := 1, max := none } },
+    { module := "m", name := "m", kind := .memory { min := 1, max := some 2 } },
+    { module := "m", name := "é", kind := .global { value := .i64, mutable := false } }]
+  funcs := #[0]
+  tables := #[{ min := 1, max := some 128 }]
+  memories := #[{ min := 3, max := none }]
+  globals := #[{ type := { value := .i32, mutable := true }
+                 init := #[(80, .plain (.const .w32 0xFFFFFFFF)), (82, .end)] }]
+  exports := #[{ name := "a", kind := .func, index := 1 }, { name := "b", kind := .table, index := 0 },
+    { name := "c", kind := .memory, index := 0 }, { name := "", kind := .global, index := 0 }]
+  start := some 1
+  elements := #[{ table := 0, offset := #[(108, .plain (.const .w32 0)), (110, .end)], funcs := #[0, 1] }]
+  bodies := #[{ locals := #[.i32, .i64, .i64]
+                code := #[(123, .plain (.localGet 0)), (125, .plain .drop), (126, .end)] }]
+  data := #[{ memory := 0, offset := #[(131, .plain (.globalGet 0)), (133, .end)], bytes := ⟨#[0xAA, 0xBB]⟩ }]
+
+def malformed (bytes : ByteArray) (pos : Nat) (code : DecodeCode) : Bool :=
+  match decode bytes with
+  | .error e => e == { pos, code }
+  | .ok _ => false
+
+/-- The section `id` with these contents, right after the header, fails at `pos` within them. -/
+def badSection (id : UInt8) (contents : List UInt8) (pos : Nat) (code : DecodeCode) : Bool :=
+  malformed (binary [sec id contents]) (10 + pos) code
+
+/-- An expression with the final `end`, or its error. -/
+def expression (code : List UInt8) : Except DecodeError (List Op) :=
+  (·.toList.map (·.2)) <$> Read.expr.eval ⟨(code ++ [0x0B]).toArray⟩
+
+def badCode (code : List UInt8) (pos : Nat) (error : DecodeCode) : Bool :=
+  match expression code with
+  | .error e => e == { pos, code := error }
+  | .ok _ => false
+
+def isOk {ε α : Type} [BEq α] (r : Except ε α) (a : α) : Bool :=
+  match r with
+  | .ok b => a == b
+  | .error _ => false
+
+/-- A custom section of 4,099 bytes: a name of `n` bytes and then `rest`. -/
+def longName (n : Nat) (rest : List UInt8) : ByteArray :=
+  binary [[0, 0x83, 0x20, UInt8.ofNat (n % 128 + 128), UInt8.ofNat (n / 128)] ++ .replicate n 0x61 ++ rest]
+
+/-- The number of opcodes that are refused with `code`. -/
+def refusedOpcodes (code : DecodeCode) : Nat :=
+  (List.range 256).countP fun op => badCode [UInt8.ofNat op, 0, 0, 0, 0, 0, 0, 0, 0] 0 code
+
+def decoderExamples : List Example :=
+  [⟨"decoder: every section", (decode everySection).toOption == some everySectionDecoded⟩,
+   ⟨"decoder: an empty module", (decode (binary [])).toOption == some {}⟩,
+   -- Between the function section and the code section, the bodies are missing.
+   ⟨"decoder: a prefix is a module only if it ends with a section", (List.range everySection.size).filter
+     (fun n => (decode (everySection.extract 0 n)).toOption.isSome) == [8, 13, 25, 58, 127, 137]⟩,
+   ⟨"header", malformed ⟨#[0, 0x61, 0x73]⟩ 0 .unexpectedEnd && malformed ⟨#[1, 0x61, 0x73, 0x6D]⟩ 0 .badMagic
+     && malformed ⟨#[0, 0x61, 0x73, 0x6D, 1]⟩ 4 .unexpectedEnd
+     && malformed ⟨#[0, 0x61, 0x73, 0x6D, 2, 0, 0, 0]⟩ 4 .badVersion⟩,
+   ⟨"module size limit", malformed ⟨.replicate (Max.moduleBytes + 1) 0⟩ 0 .limit
+     && malformed ⟨.replicate Max.moduleBytes 0⟩ 0 .badMagic⟩,
+   ⟨"sections: order, repetition, unknown id and size", malformed (binary [sec 3 [0], sec 1 [0]]) 11 .sectionOrder
+     && malformed (binary [sec 1 [0], sec 1 [0]]) 11 .sectionOrder && malformed (binary [[12, 0]]) 8 .unknownSection
+     && malformed (binary [[12, 1]]) 10 .lengthOutOfBounds && badSection 1 [0, 0] 1 .sectionSize
+     && malformed (binary [[1]]) 9 .unexpectedEnd⟩,
+   ⟨"custom section: name", badSection 0 [] 0 .unexpectedEnd && badSection 0 [2, 0x61] 1 .lengthOutOfBounds
+     && badSection 0 [2, 0xC0, 0x80] 1 .malformedUtf8 && badSection 0 [3, 0xED, 0xA0, 0x80] 1 .malformedUtf8⟩,
+   ⟨"name length limit",
+     (decode (longName 4096 [0])).toOption == some {} && malformed (longName 4097 []) 11 .limit⟩,
+   ⟨"counts: remaining bytes first, then the limit", malformed (binary [[1, 5, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F]]) 15
+       .lengthOutOfBounds
+     && malformed (binary [[2, 0x83, 0x08, 0x81, 0x08] ++ .replicate 1025 0]) 11 .limit⟩,
+   ⟨"type section", badSection 1 [1, 0x61, 0, 0] 1 .badType && badSection 1 [1, 0x60, 1, 0x40, 0] 3 .badType
+     && badSection 1 [1, 0x60, 0, 1, 0x7D] 4 .unsupportedFloat && badSection 1 [1, 0x60, 1, 0x70, 0] 3 .badType⟩,
+   ⟨"import section", badSection 2 [1, 0, 0, 4, 0] 3 .badFlag && badSection 2 [1, 0, 0, 1, 0x6F, 0, 0] 4 .badType
+     && badSection 2 [1, 0, 0, 3, 0x7F, 2] 5 .badFlag && badSection 2 [1, 0, 0, 0] 4 .unexpectedEnd⟩,
+   ⟨"function section", badSection 3 [1, 0x80, 0x80, 0x80, 0x80, 0x10] 5 .integerTooLarge
+     && malformed (binary [sec 3 [1, 0]]) 12 .codeCount⟩,
+   ⟨"table section", badSection 4 [1, 0x70, 2, 0] 2 .badFlag && badSection 4 [1, 0x70, 0, 0x81, 0x80, 4] 1 .limit⟩,
+   ⟨"memory section", badSection 5 [1, 1, 0] 3 .unexpectedEnd && badSection 5 [1, 2, 0] 1 .badFlag⟩,
+   ⟨"global section", badSection 6 [1, 0x7C, 0, 0x0B] 1 .unsupportedFloat
+     && badSection 6 [1, 0x7F, 0, 0x41, 0] 5 .unexpectedEnd⟩,
+   ⟨"export section", badSection 7 [1, 0, 4, 0] 2 .badFlag⟩,
+   ⟨"start section", badSection 8 [] 0 .unexpectedEnd && badSection 8 [0, 0] 1 .sectionSize⟩,
+   ⟨"element section", badSection 9 [1, 0, 0x0B, 1] 4 .lengthOutOfBounds⟩,
+   ⟨"code section", let code (body : List UInt8) := binary [sec 3 [1, 0], sec 10 body]
+     malformed (code [0]) 14 .codeCount && malformed (code [1, 2, 0]) 16 .lengthOutOfBounds
+       && malformed (code [1, 3, 0, 0x0B, 0x0B]) 18 .badBody && malformed (code [1, 2, 0, 1]) 18 .unexpectedEnd
+       && malformed (binary [sec 10 [1, 2, 0, 0x0B]]) 10 .codeCount⟩,
+   ⟨"locals limit", let code (n : UInt8) := binary [sec 1 [1, 0x60, 0, 0], sec 3 [1, 0], sec 10
+       [1, 7, 2, n, 0x7F, 0x80, 0x40, 0x7E, 0x0B]]
+     malformed (code 1) 25 .limit && (decode (code 0)).toOption.any (·.bodies.any (·.locals.size == 8192))⟩,
+   ⟨"data section", badSection 11 [1, 0, 0x0B, 2, 0] 4 .lengthOutOfBounds⟩,
+   ⟨"code: control", isOk (expression [2, 0x40, 3, 0x7F, 4, 0x7E, 5, 0x0C, 1, 0x0B, 0x0D, 0, 0x0B, 0x0B,
+       0x0E, 2, 1, 2, 3, 0x0F, 0x10, 4, 0x11, 5, 0])
+     [.block none, .loop (some .i32), .if (some .i64), .else, .br 1, .end, .brIf 0, .end, .end,
+      .brTable #[1, 2] 3, .return, .plain (.call 4), .plain (.callIndirect 5), .end]⟩,
+   ⟨"code: `else` belongs to one open `if`", badCode [5] 0 .badBody && badCode [2, 0x40, 5] 2 .badBody
+     && badCode [4, 0x40, 5, 5] 3 .badBody && badCode [4, 0x40, 2, 0x40, 5] 4 .badBody⟩,
+   ⟨"code: reserved bytes and block types", badCode [0x11, 0, 1] 2 .badFlag && badCode [0x3F, 1] 1 .badFlag
+     && badCode [0x40, 1] 1 .badFlag && badCode [2, 0x7D] 1 .unsupportedFloat && badCode [2, 0] 1 .badType⟩,
+   ⟨"code: nesting limit", let nested (n : Nat) := (List.replicate n [2, 0x40]).flatten;
+     (expression (nested 1024 ++ .replicate 1024 0x0B)).toOption.isSome && badCode (nested 1025) 2048 .limit⟩,
+   ⟨"code: memory", isOk (expression [0x28, 2, 7, 0x35, 1, 0x80, 1, 0x3C, 0, 0, 0x3F, 0, 0x40, 0])
+     [.memory 2 (.load .w32 4 false 7), .memory 1 (.load .w64 4 false 128), .memory 0 (.store .w64 1 0),
+      .plain .memorySize, .plain .memoryGrow, .end]⟩,
+   ⟨"code: constants keep their bits", isOk (expression [0x41, 0x80, 0x80, 0x80, 0x80, 0x78, 0x42, 0x7F])
+     [.plain (.const .w32 0x80000000), .plain (.const .w64 0xFFFFFFFFFFFFFFFF), .end]⟩,
+   ⟨"code: first and last numeric opcode of each group", isOk (expression
+       [0x45, 0x46, 0x4F, 0x50, 0x51, 0x5A, 0x67, 0x69, 0x6A, 0x78, 0x79, 0x7B, 0x7C, 0x8A, 0xA7, 0xAC, 0xAD])
+     ([.unary (.eqz .w32), .rel .w32 .eq, .rel .w32 .geU, .unary (.eqz .w64), .rel .w64 .eq, .rel .w64 .geU,
+      .unary (.count .w32 .clz), .unary (.count .w32 .popcnt), .bin .w32 .add, .bin .w32 .rotr,
+      .unary (.count .w64 .clz), .unary (.count .w64 .popcnt), .bin .w64 .add, .bin .w64 .rotr,
+      .unary .wrap, .unary .extendS, .unary .extendU].map Op.plain ++ [.end])⟩,
+   -- 172 opcodes in 1.0: 0x00-0x05, 0x0B-0x11, 0x1A-0x1B, 0x20-0x24 and 0x28-0xBF. 68 of them use floats:
+   -- 6 with immediates, 0x5B-0x66, 0x8B-0xA6, 0xA8-0xAB and 0xAE-0xBF.
+   ⟨"code: all 256 opcodes are integer, float or unknown",
+     refusedOpcodes .unsupportedFloat == 68 && refusedOpcodes .unknownOpcode == 256 - 172⟩]
+
 def main : IO UInt32 := do
   let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples ++ numericExamples
     ++ controlExamples ++ memoryInstrExamples ++ callExamples ++ hostExamples ++ policyExamples
+    ++ decoderExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"

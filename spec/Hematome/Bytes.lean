@@ -90,6 +90,34 @@ termination_by left
 
 def u32 : Read Nat := unsigned 32
 
+/-- Fails with `code` at the current position unless `ok`. -/
+def guard (ok : Bool) (code : DecodeCode) : Read Unit := do
+  unless ok do fail (← pos) code
+
+/-- The length of a vector. Every element takes at least one byte, so the remaining bytes bound the
+length before anything is allocated. -/
+def count (limit : Nat) : Read Nat := do
+  let start ← pos
+  let n ← u32
+  guard (n ≤ (← remaining)) .lengthOutOfBounds
+  if n ≤ limit then return n else fail start .limit
+
+/-- A vector of at most `limit` elements (5.1.3). -/
+def vector {α : Type} (limit : Nat) (item : Read α) : Read (Array α) := do
+  let mut out := #[]
+  for _ in [0:← count limit] do out := out.push (← item)
+  return out
+
+/-- Runs `r` on the next `size` bytes. It must use all of them, or decoding fails with `rest`. -/
+def within {α : Type} (size : Nat) (rest : DecodeCode) (r : Read α) : Read α := do
+  let outer ← get
+  guard (size ≤ (← remaining)) .lengthOutOfBounds
+  set { outer with stop := outer.pos + size }
+  let a ← r
+  guard ((← remaining) == 0) rest
+  modify ({ · with stop := outer.stop })
+  return a
+
 /-- Runs a reader over a whole byte string and returns only its result. -/
 def eval {α : Type} (r : Read α) (bytes : ByteArray) : Except DecodeError α :=
   StateT.run' r (Cursor.ofBytes bytes)
