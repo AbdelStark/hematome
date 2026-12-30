@@ -1,0 +1,4 @@
+{
+  "about": "The guest loops without an end and calls no host function. Each branch costs fuel, so the run ends when the fuel is used up.",
+  "expect": "trap 8, function 0, op 0, steps 1000, fuel left 0"
+}

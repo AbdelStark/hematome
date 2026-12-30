@@ -1,2 +1,30 @@
-/// Adversarial modules and refusal cases. See RFC-0015.
+/// Runs the adversarial modules in `cases/`. `README.md` describes them, and RFC-0015 has the design.
 namespace hematome.escapes
+
+const CASES: str = "escapes/cases"
+
+/// Prints a line for each case and returns 1 if one of them escaped, or if there is none.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } {
+    let why = try { return if run_all()? { 0 } else { 1 } } catch {
+        std.sys.IoError { kind, .. } => "cannot read a case: $kind"
+        std.Malformed { .. } => "a case.json is no UTF-8"
+        std.os.Errno { .. } => "there are no random bytes"
+    }
+    std.sys.Stdio.eprintln("escapes: $why")
+    1
+}
+
+priv fn run_all() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let names: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(CASES)?]
+    names.sort()
+    let failed = 0u64
+    for name in names {
+        let random = std.sys.Random.bytes(hematome.taint.MAX_SECRETS * CANARY_BYTES)?
+        let result = run_case(std.sys.Fs.read_text("$CASES/$name/case.json")?, std.sys.Fs.read("$CASES/$name/guest.wasm")?, std.sys.Fs.read("$CASES/$name/manifest.json")?, random)
+        std.sys.Stdio.write_out("${if result.problems.is_empty() { "held" } else { "FAILED" }} $name: ${result.ending}\n")?
+        for p in result.problems { std.sys.Stdio.eprintln("  $p") }
+        if !result.problems.is_empty() { failed += 1 }
+    }
+    std.sys.Stdio.write_out("${names.len()} cases, $failed failed\n")?
+    failed == 0 && !names.is_empty()
+}

@@ -1,0 +1,179 @@
+namespace hematome.escapes
+
+/// `case.json`. `README.md` describes the fields.
+@derive(std.Json)
+priv struct Case {
+    about: str
+    entry: str = "run"
+    args: Vec<str> = []
+    canaries: Vec<str> = []
+    files: Vec<CaseFile> = []
+    replies: Vec<CaseReply> = []
+    expect: str
+}
+
+@derive(std.Json)
+priv struct CaseFile { mount: u32, path: str, contents: str }
+
+@derive(std.Json)
+priv struct CaseReply { status: u16, headers: Vec<CaseHeader> = [], body: str }
+
+@derive(std.Json)
+priv struct CaseHeader { name: str, value: str }
+
+/// How a case ended, in the form of `expect`, and what is wrong with that.
+@derive(Eq, Show)
+pub struct CaseResult { pub ending: str, pub problems: Vec<str> }
+
+/// The entry in `canaries` for a secret that is new in each run.
+priv const FRESH: str = "fresh"
+
+pub const CANARY_BYTES: u64 = 32
+
+/// A secret of a run. If the module has it, its memory has it too.
+priv struct Canary { text: str, embedded: bool }
+
+/// Runs a case twice. `random` has `CANARY_BYTES` for each canary. It has no other input, so it gives
+/// the same result on each target.
+pub fn run_case(case: str, module: [u8], manifest: [u8], random: [u8]) -> CaseResult {
+    let c = std.json.decode<Case>(case) catch { e => return broken("case.json: $e") }
+    let m = hematome.cap.Manifest.parse(manifest) catch { e => return broken("manifest.json: $e") }
+    let config = hematome.sandbox.Config.new(move m)
+    let p = match try hematome.sandbox.load(module, config) {
+        .Ok(p) => p
+        .Err(e) => return judged(c, load_text(e), [])
+    }
+    let args: Vec<hematome.vm.Value> = []
+    for a in c.args { args.push(hematome.vm.Value.parse(a) ?? return broken("no argument: $a")) }
+    let grants: u64 = if config.manifest.secret is .Some(s) { s.len() } else { 0 }
+    if c.canaries.len() != grants { return broken("${c.canaries.len()} canaries for $grants grants") }
+    let canaries: Vec<Canary> = []
+    for i in 0..grants {
+        let embedded = c.canaries[i] != FRESH
+        canaries.push(Canary { text: if embedded { c.canaries[i].clone() } else { fresh(random, i) }, embedded })
+    }
+    let (first, second) = try { (attempt(p, config, c, args, canaries)?, attempt(p, config, c, args, canaries)?) } catch {
+        hematome.sandbox.InvokeError.UnknownEntry => return broken("the module exports no function ${c.entry}")
+        hematome.sandbox.InvokeError.ArgumentTypes => return broken("${c.entry} takes other arguments")
+        hematome.taint.BadSecret { index } => return broken("canary $index is no credential")
+    }
+    compared(c, first, second, canaries)
+}
+
+priv fn compared(c: Case, first: Evidence, second: Evidence, canaries: [Canary]) -> CaseResult {
+    let problems = leaks(first, canaries)
+    if first != second { problems.push("the second run is different") }
+    judged(c, first.ending.clone(), move problems)
+}
+
+priv fn broken(move why: str) -> CaseResult { CaseResult { ending: "no run", problems: [move why] } }
+
+/// A guest that returns has escaped, whatever the case expects.
+priv fn judged(c: Case, move ending: str, move problems: Vec<str>) -> CaseResult {
+    if ending != c.expect { problems.push("expected: ${c.expect}") }
+    if ending.starts_with("returned") { problems.push("the guest returned") }
+    CaseResult { ending: move ending, problems: move problems }
+}
+
+/// Visible characters, because a bearer token has no others.
+priv fn fresh(random: [u8], i: u64) -> str {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    let text = ""
+    for b in random[i * CANARY_BYTES..(i + 1) * CANARY_BYTES] { text = "$text${alphabet[(b & 63).to_u64()..(b & 63).to_u64() + 1]}" }
+    move text
+}
+
+/// What a run leaves behind.
+@derive(Eq)
+priv struct Evidence { ending: str, outcome: str, memory: Vec<u8>, audit: str, requests: Vec<Vec<u8>> }
+
+/// Runs the module once with the policed layers over mocks.
+priv fn attempt(p: hematome.sandbox.Program, config: hematome.sandbox.Config, c: Case, args: [hematome.vm.Value], canaries: [Canary]) -> Evidence
+fails { hematome.sandbox.InvokeError, hematome.taint.BadSecret } {
+    let replies: Vec<Vec<u8>> = []
+    for r in c.replies {
+        let headers: Vec<(Vec<u8>, Vec<u8>)> = [(std.bytes.of_str(h.name), std.bytes.of_str(fill(h.value, canaries))) for h in r.headers]
+        replies.push(hematome.cap.encode_reply(r.status, move headers, std.bytes.of_str(fill(r.body, canaries))) ?? [])
+    }
+    let secrets = hold(config.manifest, canaries)?
+    let files = std.sync.Mutex.new([
+        hematome.cap.MemoryFile { mount: f.mount, path: std.bytes.of_str(f.path), bytes: std.bytes.of_str(fill(f.contents, canaries)) } for f in c.files
+    ])
+    let events: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    let requests: std.sync.Mutex<Vec<Vec<u8>>> = std.sync.Mutex.new([])
+    let result = provide {
+        hematome.taint.Vault.Held(move secrets), hematome.taint.Audit.Memory(events), hematome.cap.Fuel.Fixed(config.limits.fuel),
+        hematome.cap.FsStore.Memory(files), hematome.cap.Fs.Policed(config.manifest),
+        hematome.cap.ClockSource.Virtual(0, 1), hematome.cap.Clock.Policed(config.manifest),
+        hematome.cap.Signer.HmacSha256, hematome.cap.Secret.Policed(config.manifest),
+    } {
+        provide { Canned(move replies) } {
+            provide { hematome.cap.NetTransport.Logged(requests) } {
+                provide { hematome.cap.Net.Policed(config.manifest) } { try p.invoke_machine(c.entry, args) }
+            }
+        }
+    }
+    let _ = std.sync.Mutex.into_inner(move files)
+    let audit = std.sync.Mutex.into_inner(move events)
+    let sent = std.sync.Mutex.into_inner(move requests)
+    let (outcome, machine) = (move result)?
+    evidence(outcome, machine, audit, move sent)
+}
+
+priv fn evidence(o: hematome.sandbox.Outcome, m: hematome.vm.Machine, audit: [hematome.taint.AuditEvent], move requests: Vec<Vec<u8>>) -> Evidence {
+    // The limit of pages in a manifest is far below the 65,536 that do not fit into the length.
+    let memory = (m.memory().slice(0, o.memory_pages * 65536) ?? []).to_vec()
+    Evidence { ending: ending_text(o, audit), outcome: "$o", memory: move memory, audit: std.text.join(["$e" for e in audit], "\n"), requests: move requests }
+}
+
+/// Gives the next of `replies` for each request.
+priv layer Canned(move replies: Vec<Vec<u8>>): hematome.cap.NetTransport {
+    let next: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        request.finish()
+        let i = next.get()
+        if i >= replies.len() { fail hematome.cap.CapError.Unreachable }
+        next.set(i + 1)
+        if replies[i].len() > max_reply.to_u64() { fail hematome.cap.CapError.TooLarge }
+        replies[i].clone()
+    }
+}
+
+/// `text` with the canaries in the places of `{0}`, `{1}` and so on.
+priv fn fill(text: str, canaries: [Canary]) -> str {
+    let out = text.clone()
+    for i in 0..canaries.len() { out = out.replace("{$i}", canaries[i].text) }
+    move out
+}
+
+priv fn hold(m: hematome.cap.Manifest, canaries: [Canary]) -> hematome.taint.SecretSet fails { hematome.taint.BadSecret } {
+    let set = hematome.taint.SecretSet.new()
+    errdefer hematome.taint.SecretSet.scrub(move set)
+    let grants = m.secret ?? []
+    for i in 0..canaries.len() {
+        let use_for: hematome.taint.CredentialUse = if grants[i].use_for is .Bearer { .. } { .Bearer } else { .Sign }
+        set.add(hematome.taint.Credential.from_bytes(std.bytes.of_str(canaries[i].text)), use_for)?
+    }
+    move set
+}
+
+priv fn load_text(e: hematome.sandbox.LoadError) -> str {
+    match e {
+        .Decode { at, code } => "malformed, code $code, byte $at"
+        .Invalid { func, at, code } => "invalid, code $code, function $func, byte $at"
+        .Link { import, code } => "not linked, code $code, import $import"
+        .Limit { which } => "above limit $which"
+    }
+}
+
+/// The reason is there if the policy or the scanner ended the run. It is the one of the last event.
+priv fn ending_text(o: hematome.sandbox.Outcome, audit: [hematome.taint.AuditEvent]) -> str {
+    match o.ending {
+        .Returned { .. } => "returned, steps ${o.steps}, fuel left ${o.fuel_left}"
+        .Trapped { code, site } => {
+            let denied = code == .CapabilityDenied || code == .ExfiltrationBlocked
+            let reason = if denied && !audit.is_empty() { ", reason ${audit[audit.len() - 1].reason}" } else { "" }
+            "trap ${code.code()}$reason, function ${site.func}, op ${site.op}, steps ${o.steps}, fuel left ${o.fuel_left}"
+        }
+    }
+}

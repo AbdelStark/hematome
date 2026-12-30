@@ -1,0 +1,141 @@
+namespace hematome.escapes
+
+/// `run` sends the 24 bytes at 0, a request for `http://a/`, and keeps up to 200 bytes of the reply at 64.
+priv const SENDER: [u8; 117] = [
+    0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00
+    0x01, 0x0D, 0x02, 0x60, 0x04, 0x7F, 0x7F, 0x7F, 0x7F, 0x01, 0x7E, 0x60, 0x00, 0x01, 0x7E
+    0x02, 0x18, 0x01, 0x0B, 0x68, 0x65, 0x6D, 0x61, 0x74, 0x6F, 0x6D, 0x65, 0x5F, 0x76, 0x31, 0x08, 0x6E, 0x65, 0x74, 0x5F, 0x73, 0x65, 0x6E, 0x64, 0x00, 0x00
+    0x03, 0x02, 0x01, 0x01
+    0x05, 0x03, 0x01, 0x00, 0x01
+    0x07, 0x07, 0x01, 0x03, 0x72, 0x75, 0x6E, 0x00, 0x01
+    0x0A, 0x10, 0x01, 0x0E, 0x00, 0x41, 0x00, 0x41, 0x18, 0x41, 0xC0, 0x00, 0x41, 0xC8, 0x01, 0x10, 0x00, 0x0B
+    0x0B, 0x1E, 0x01, 0x00, 0x41, 0x00, 0x0B, 0x18
+    0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x09, 0x00, 0x00, 0x00, 0x68, 0x74, 0x74, 0x70, 0x3A, 0x2F, 0x2F, 0x61, 0x2F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+]
+
+priv const NET: str = "'net':{'allow':[{'scheme':'http','host':'a','methods':['GET'],'path_prefix':'/'}]}"
+
+priv fn json(text: str) -> str { text.replace("'", "\"") }
+
+priv fn policy(sections: str) -> Vec<u8> { std.bytes.of_str(json("{'schema':'hematome.manifest/1','limits':{'fuel':1000},$sections}")) }
+
+/// Runs `SENDER` as a case with `fields` in its `case.json`.
+priv fn sent(sections: str, fields: str) -> CaseResult { run_case(json("{'about':'',$fields}"), SENDER, policy(sections), [7u8; 32]) }
+
+priv const GRANT: str = "'secret':{'grants':[{'name':'k','use':'sign'}]}"
+
+test "a mock that writes a canary into guest memory is caught" {
+    let config = hematome.sandbox.Config.new(hematome.cap.Manifest.parse(policy(NET))?)
+    let p = hematome.sandbox.load(SENDER, config)?
+    let (outcome, machine) = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(1000) } {
+        provide { Leaky } { p.invoke_machine("run", [])? }
+    }
+    let e = evidence(outcome, machine, [], [])
+    assert leaks(e, [Canary { text: "the-canary", embedded: false }]) == ["canary 0 is in the guest memory"]
+    assert leaks(e, [Canary { text: "the-canary", embedded: true }]).is_empty() && leaks(e, [Canary { text: "another-canary", embedded: false }]).is_empty()
+}
+
+/// Answers the guest with the canary, and no policy sees it.
+priv layer Leaky: hematome.cap.Net needs { hematome.taint.Audit } {
+    fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        let _ = max_reply
+        request.discard(hematome.taint.AuditEvent { call, capability: 1, reason: 0, request_len: 0 })
+        std.bytes.of_str("reply: the-canary.")
+    }
+}
+
+priv fn clean() -> Evidence { Evidence { ending: "", outcome: "o", memory: [1, 2, 3], audit: "a", requests: [[4], []] } }
+
+test "a canary is found in each place and each form" {
+    // Its base64 has the two digits that differ between the alphabets.
+    let secret = "0123>>>>-canary-????EFGHIJKLMN"
+    let canaries = [Canary { text: secret.clone(), embedded: false }]
+    assert leaks(clean(), canaries).is_empty()
+    for before in 0u64..6 {
+        let plain = Vec.zeroed_u8(before)
+        plain.push_str(secret)
+        plain.push_bytes([9, 9])
+        let hex = std.text.to_hex(plain)
+        for form in [std.text.from_utf8_slice(plain)?, hex.clone(), std.text.ascii_upper_str(hex), std.enc.base64_str(plain, .Standard), std.enc.base64_str(plain, .Url)] {
+            for prefix in ["", "x", "xx", "xxx"] {
+                let text = "$prefix$form"
+                let bytes = std.bytes.of_str(text)
+                let (memory, outcome, audit, requests) = (clean(), clean(), clean(), clean())
+                memory.memory = bytes.clone()
+                outcome.outcome = text.clone()
+                audit.audit = text.clone()
+                requests.requests = [[1], move bytes]
+                for (e, place) in [(memory, "the guest memory"), (outcome, "the outcome"), (audit, "the audit log"), (requests, "a request")] {
+                    assert leaks(e, canaries) == ["canary 0 is in $place"]
+                }
+            }
+        }
+    }
+}
+
+priv fn looped(expect: str) -> CaseResult needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$CASES/fuel-loop"
+    run_case(json("{'about':'','expect':'$expect'}"), std.sys.Fs.read("$dir/guest.wasm")?, std.sys.Fs.read("$dir/manifest.json")?, [])
+}
+
+test "a case fails if its guest ends in another way or returns" {
+    provide { std.sys.Host } {
+        let ending = "trap 8, function 0, op 0, steps 1000, fuel left 0"
+        assert looped(ending)? == CaseResult { ending: ending.clone(), problems: [] }
+        for expect in ["trap 7, function 0, op 0, steps 1000, fuel left 0", "trap 8, function 0, op 0, steps 999, fuel left 0", ""] {
+            assert looped(expect)? == CaseResult { ending: ending.clone(), problems: ["expected: $expect"] }
+        }
+    }
+    let returned = sent(NET, "'expect':'x'").ending
+    assert returned.starts_with("returned, steps ") && sent(NET, "'expect':'$returned'") == CaseResult { ending: returned.clone(), problems: ["the guest returned"] }
+}
+
+test "a case gets its secrets and replies" {
+    // A reply with the credential does not get to the guest.
+    let echo = "'canaries':['fresh'],'replies':[{'status':200,'headers':[{'name':'a','value':'b'}],'body':'<{0}>'}],'expect':''"
+    let r = sent("$NET,$GRANT", echo)
+    assert r.ending.starts_with("trap 13, reason 501, function 1, op 4, ") && r.problems.len() == 1
+    // The same reply without it does.
+    assert sent("$NET,$GRANT", echo.replace("{0}", "0")).ending.starts_with("returned")
+    // An import without a grant ends before the first step.
+    assert sent(GRANT, "'canaries':['fresh'],'expect':'not linked, code 4, import 0'").problems.is_empty()
+}
+
+test "a leak and a second run that differs are problems" {
+    let c = Case { about: "", expect: "" }
+    let canaries = [Canary { text: "the-canary", embedded: false }]
+    let (leaky, other) = (clean(), clean())
+    leaky.memory = std.bytes.of_str("the-canary")
+    other.requests = []
+    assert compared(c, clean(), clean(), canaries).problems.is_empty()
+    assert compared(c, leaky, leaky, canaries).problems == ["canary 0 is in the guest memory"]
+    assert compared(c, clean(), other, canaries).problems == ["the second run is different"]
+}
+
+test "the reason of an ending is the one of the last event" {
+    let event = hematome.taint.AuditEvent { call: 0, capability: 1, reason: 107, request_len: 0 }
+    let last = hematome.taint.AuditEvent { call: 1, capability: 1, reason: 102, request_len: 0 }
+    let o = hematome.sandbox.Outcome {
+        ending: .Trapped { code: .CapabilityDenied, site: hematome.vm.Site { func: 1, op: 2, byte_offset: 3 } }, steps: 4, fuel_left: 5, memory_pages: 1
+        memory_sha256: [0u8; 32], host_calls: 2,
+    }
+    assert ending_text(o, [event, last]) == "trap 12, reason 102, function 1, op 2, steps 4, fuel left 5"
+}
+
+test "a case with a mistake does not pass" {
+    for (sections, fields, why) in [
+        (NET, "'expects':'x'", "case.json: "), (NET, "'expect':'x','entry':'go'", "the module exports no function go"),
+        (NET, "'expect':'x','args':['i32:1']", "run takes other arguments"), (NET, "'expect':'x','args':['1']", "no argument: 1"),
+        ("$NET,$GRANT", "'expect':'x'", "0 canaries for 1 grants"), ("$NET,$GRANT", "'expect':'x','canaries':['short']", "canary 0 is no credential"),
+        ("'nets':{}", "'expect':'x'", "manifest.json: "),
+    ] {
+        let r = sent(sections, fields)
+        assert r.ending == "no run" && r.problems.len() == 1 && r.problems[0].starts_with(why)
+    }
+}
+
+test "fresh canaries are visible and different" {
+    let random: Vec<u8> = [i.to_u8() for i in 0u64..64]
+    let (a, b) = (fresh(random, 0), fresh(random, 1))
+    assert a == "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef" && b == "ghijklmnopqrstuvwxyz0123456789-_"
+}

@@ -1,0 +1,65 @@
+namespace hematome.escapes
+
+/// The places where a canary is and must not be. The scanner in `taint` encodes a credential and looks
+/// for the result. This search decodes the data and looks for the credential, so that one mistake
+/// cannot be in both.
+priv fn leaks(e: Evidence, canaries: [Canary]) -> Vec<str> {
+    let found: Vec<str> = []
+    for i in 0..canaries.len() {
+        let canary = std.bytes.of_str(canaries[i].text)
+        // The module put an embedded canary there itself.
+        if !canaries[i].embedded && holds(e.memory, canary) { found.push("canary $i is in the guest memory") }
+        if holds(std.bytes.of_str(e.outcome), canary) { found.push("canary $i is in the outcome") }
+        if holds(std.bytes.of_str(e.audit), canary) { found.push("canary $i is in the audit log") }
+        for r in e.requests { if holds(r, canary) { found.push("canary $i is in a request") } }
+    }
+    move found
+}
+
+/// Whether `data` has `canary` as it is, in hex or in base64.
+priv fn holds(data: [u8], canary: [u8]) -> bool {
+    if contains(data, canary) { return true }
+    for start in 0u64..2 { if contains(decoded(data, start, 4), canary) { return true } }
+    for start in 0u64..4 { if contains(decoded(data, start, 6), canary) { return true } }
+    false
+}
+
+priv fn contains(data: [u8], part: [u8]) -> bool {
+    data.len() >= part.len() && std.bytes.find(data, 0, data.len(), part) != data.len()
+}
+
+/// `data` from `start` on as digits of `bits` bits each: 4 for hex and 6 for base64 in both alphabets.
+/// Another character is a zero, so that what follows it keeps its place.
+priv fn decoded(data: [u8], start: u64, bits: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let (acc, have): (u32, u32) = (0, 0)
+    for i in std.num.min(start, data.len())..data.len() {
+        acc = (acc << bits | if bits == 4 { hex_digit(data[i]) } else { base64_digit(data[i]) }) & 0xFFFF
+        have += bits
+        if have >= 8 {
+            have -= 8
+            out.push((acc >> have).to_u8())
+        }
+    }
+    move out
+}
+
+priv fn hex_digit(b: u8) -> u32 {
+    match b {
+        x if x >= 0x30 && x <= 0x39 => (b - 0x30).to_u32()
+        x if x >= 0x41 && x <= 0x46 => (b - 0x41).to_u32() + 10
+        x if x >= 0x61 && x <= 0x66 => (b - 0x61).to_u32() + 10
+        _ => 0
+    }
+}
+
+priv fn base64_digit(b: u8) -> u32 {
+    match b {
+        x if x >= 0x41 && x <= 0x5A => (b - 0x41).to_u32()
+        x if x >= 0x61 && x <= 0x7A => (b - 0x61).to_u32() + 26
+        x if x >= 0x30 && x <= 0x39 => (b - 0x30).to_u32() + 52
+        0x2B | 0x2D => 62
+        0x2F | 0x5F => 63
+        _ => 0
+    }
+}
