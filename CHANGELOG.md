@@ -8,6 +8,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 
 - Apache License 2.0
 - Website with a landing page, a demo in the browser and guides, published from `main`
+- `escapes/escape.mjs` runs your own module in the machine of the website and checks its trace against the limits
 - Specification corpus, RFCs 0001 to 0016 and the implementation tracker
 - Blood workspace with the package graph of section 01
 - Lean project for the reference model, with gates for forbidden words, warnings, axioms and weakened theorems

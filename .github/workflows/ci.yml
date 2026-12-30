@@ -211,6 +211,7 @@ jobs:
         env:
           BLOOD_CC: /usr/bin/clang-18
           BLOOD_WASM_LD: /usr/bin/wasm-ld-18
+      - run: node --test escapes/escape.test.mjs
       - run: node site/build.mjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
