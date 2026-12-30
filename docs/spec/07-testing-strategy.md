@@ -46,7 +46,7 @@ The same runner executes conformance, golden vectors and replay on native code a
 | Gate | Blocks merge | Blocks deployment |
 |---|---|---|
 | `spec`: build, no `sorry`, axiom allowlist | yes | yes |
-| `check`: `blood check`, `blood lint`, formatting | yes | yes |
+| `check`: `blood check`, `blood lint` (Blood 0.0.27 has no formatter) | yes | yes |
 | `core-purity`: no FFI, no `std.Unsafe`, `caps: []`, no ambient system access and no floats in core | yes | yes |
 | `unit`: unit and property tests on Linux and macOS | yes | yes |
 | `conformance`: native and Wasm | yes | yes |
