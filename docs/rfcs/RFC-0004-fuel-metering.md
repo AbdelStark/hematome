@@ -50,10 +50,12 @@ A prototype loop measured a stateful service call per iteration at 5 to 6 times 
 |---|---|
 | Any flat-code instruction | 1 |
 | `call`, `call_indirect` to a guest function | 1 + ceil(L / 8), where L is the callee's declared local count |
-| Entry invocation and start function | ceil(L / 8) + 1 |
+| Entry invocation and start function | ceil(L / 8) |
 | `memory.grow` by n pages, when it succeeds | 1 + 1,024 n |
 | `memory.grow`, when it returns -1 | 1 |
 | Host call | 65 + ceil(request bytes / 64) + ceil(reply capacity / 64) |
+
+An entry from outside is not a step and has no `call` instruction, so it pays only for its locals. A function without locals can then take exactly as many steps as it has fuel.
 
 Locals are charged because entering a function zeroes them. Without that charge, a function with 8,192 locals would buy 8,192 writes for one unit. Growth is charged per 64 zeroed bytes. A host call pays for the reply capacity the guest offers, not for the actual reply, so the cost is known before the effect (INV-FUEL-2). Otherwise a run could send a request and then trap while accounting for its answer.
 

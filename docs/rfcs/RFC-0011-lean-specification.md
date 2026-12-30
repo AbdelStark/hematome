@@ -37,7 +37,8 @@ FR7 lists three properties to prove. FR8 makes the model the reference for every
 | `Hematome/Validate.lean` | Validator and flat-code generation |
 | `Hematome/Mem.lean` | Bounded memory primitives |
 | `Hematome/Numeric.lean` | Trap codes and integer operations |
-| `Hematome/Machine.lean` | Flat code, state, cost, `step`, `run` |
+| `Hematome/Machine.lean` | Flat code, state, cost, `step` |
+| `Hematome/Run.lean` | T1, `run`, instantiation and entry |
 | `Hematome/Cap.lean` | Requests, grants, `allows`, environments |
 | `Hematome/Trace.lean` | Step-trace encoding |
 | `Hematome/Theorems.lean` | The four theorems and nothing else |
@@ -60,6 +61,7 @@ structure State where
   tbl    : Array Nat
   glob   : Array UInt64
   hist   : List Exchange
+  calls  : Nat
 
 inductive Result where
   | next (s : State)
@@ -70,6 +72,8 @@ def cost (cfg : Config) (s : State) : Nat
 def step (cfg : Config) (env : Env) (s : State) : Result
 def run  (cfg : Config) (env : Env) (s : State) : Result
 ```
+
+`calls` counts every host call, for the limit. `hist` holds only the exchanges that reached the host.
 
 `run` recurses on `s.fuel`, and T1 discharges the termination argument. There is no artificial iteration bound. A reduced version of this design, with T1, `run` and the one-step lemma behind T4, was checked with Lean 4.37.0. Its axioms are within the allowlist.
 

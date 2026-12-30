@@ -1,0 +1,162 @@
+import Hematome.Machine
+
+/-!
+# Runs
+
+Every step spends fuel (T1), so a run is a function that recurses on the fuel that is left. The
+rest of this file prepares the first state of a module.
+-/
+
+namespace Hematome
+
+/-! ## Fuel -/
+
+theorem cost_pos (cfg : Config) (s : State) : 1 ≤ cost cfg s := by
+  unfold cost callCost
+  repeat' split
+  all_goals (try simp only); omega
+
+theorem result_next {s t : State} {m : Move} (h : m.result s = .next t) :
+    t.fuel = s.fuel ∧ t.mem = s.mem := by
+  cases m <;> simp only [Move.result, Result.next.injEq, reduceCtorEq] at h
+  subst h; exact ⟨rfl, rfl⟩
+
+theorem settle_fuel {s req out h rep t} (hs : settle s req out h rep = .next t) :
+    t.fuel = s.fuel := by
+  unfold settle at hs
+  split at hs <;> (injection hs with hs; subst hs; rfl)
+
+theorem hostCall_fuel {cfg env fn s t} (h : hostCall cfg env fn s = .next t) :
+    t.fuel = s.fuel := by
+  simp only [hostCall] at h
+  split at h
+  · contradiction
+  split at h
+  · split at h
+    · split at h
+      · injection h with h; subst h; rfl
+      · exact (settle_fuel h).trans rfl
+    · contradiction
+  · contradiction
+
+theorem invoke_fuel {cfg env s i t} (h : invoke cfg env s i = .next t) : t.fuel = s.fuel := by
+  simp only [invoke] at h
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  · exact (result_next h).1
+  · exact (hostCall_fuel h).trans rfl
+
+theorem grow_fuel {limits s t} (h : grow limits s = .next t) : t.fuel ≤ s.fuel := by
+  simp only [grow] at h
+  split at h
+  · contradiction
+  split at h
+  · injection h with h; rw [← h]; exact Nat.le_refl _
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  · injection h with h; rw [← h]; exact Nat.sub_le _ _
+
+theorem exec_fuel {cfg env s i t} (h : exec cfg env s i = .next t) : t.fuel ≤ s.fuel := by
+  unfold exec at h
+  split at h
+  · unfold load at h
+    repeat' split at h
+    all_goals first | contradiction | (injection h with h; subst h; exact Nat.le_refl _)
+  · unfold store at h
+    repeat' split at h
+    all_goals first | contradiction | (injection h with h; subst h; exact Nat.le_refl _)
+  · injection h with h; subst h; exact Nat.le_refl _
+  · exact grow_fuel h
+  · exact Nat.le_of_eq (invoke_fuel h)
+  · exact Nat.le_of_eq (invoke_fuel h)
+  · exact Nat.le_of_eq (result_next h).1
+
+/-- T1: every successful step strictly decreases fuel. -/
+theorem step_fuel_lt {cfg env s t} (h : step cfg env s = .next t) : t.fuel < s.fuel := by
+  unfold step at h
+  split at h
+  · contradiction
+  split at h
+  · contradiction
+  · have := exec_fuel h
+    have := cost_pos cfg s
+    simp only at *; omega
+
+/-- Runs until the machine returns or traps. -/
+def run (cfg : Config) (env : Env) (s : State) : Result :=
+  match _h : step cfg env s with
+  | .next t => run cfg env t
+  | r => r
+termination_by s.fuel
+decreasing_by exact step_fuel_lt _h
+
+/-! ## Instantiation (4.5.4) -/
+
+/-- What a validated module says about its first state. Constant expressions are already evaluated,
+and `pageMax` is at most 65,536. -/
+structure Program where
+  pageMin  : Nat := 0
+  pageMax  : Nat := 0
+  tableMin : Nat := 0
+  glob     : Array UInt64 := #[]
+  /-- Table offset and function indices of each element segment. -/
+  elements : List (Nat × List Nat) := []
+  /-- Address and contents of each data segment. -/
+  data     : List (Nat × ByteArray) := []
+  start    : Option Nat := none
+
+def writeTable (tbl : Array Nat) (offset : Nat) : List Nat → Array Nat
+  | [] => tbl
+  | f :: fs => writeTable (tbl.setIfInBounds offset (f + 1)) (offset + 1) fs
+
+/-- Copies segments in order. The bounds hold after the check in `instantiate`. -/
+def writeData (mem : Mem) : List (Nat × ByteArray) → Mem
+  | [] => mem
+  | (a, bytes) :: rest =>
+    writeData (if h : a + bytes.size ≤ mem.bytes.size then mem.blit a bytes h else mem) rest
+
+/-- Builds the first state. All segments are checked before any is copied, elements first. -/
+def instantiate (p : Program) (fuel : Nat) : Result :=
+  let mem := Mem.grow { bytes := .empty, max := p.pageMax } p.pageMin
+  let s : State := {
+    func := 0, op := 0, fuel, slots := #[], frames := #[], mem, tbl := .replicate p.tableMin 0
+    glob := p.glob, hist := [], calls := 0 }
+  if p.elements.any fun (o, fs) => o + fs.length > p.tableMin then .trap .tableOutOfBounds s
+  else if p.data.any fun (a, b) => a + b.size > mem.bytes.size then .trap .memoryOutOfBounds s
+  else .next { s with
+    tbl := p.elements.foldl (fun t (o, fs) => writeTable t o fs) s.tbl, mem := writeData mem p.data }
+
+/-- Calls `func` from outside with `args` on an empty stack, and pays for its locals. -/
+def enter (cfg : Config) (func : Nat) (args : Array UInt64) (s : State) : Result :=
+  match cfg.funcs[func]? with
+  | some (.guest f) =>
+    let s := { s with func, op := 0, slots := args }
+    if s.fuel < f.entryCost then .trap .outOfFuel s
+    else
+      let paid := { s with fuel := s.fuel - f.entryCost }
+      (paid.core.enter cfg.limits func f).result paid
+  | _ => .trap .stuck s
+
+/-- Continues with the state of a call that has returned or of a step that succeeded. -/
+def Result.andThen : Result → (State → Result) → Result
+  | .next s, f | .done s, f => f s
+  | r, _ => r
+
+/-- Instantiates a module, runs its start function if it has one, and calls `func`. -/
+def execute (cfg : Config) (env : Env) (p : Program) (func : Nat) (args : Array UInt64)
+    (fuel : Nat) : Result :=
+  let call (func : Nat) (args : Array UInt64) (s : State) : Result :=
+    match enter cfg func args s with
+    | .next s => run cfg env s
+    | r => r
+  let ready := instantiate p fuel
+  let started := match p.start with
+    | some f => ready.andThen (call f #[])
+    | none => ready
+  started.andThen (call func args)
+
+end Hematome
