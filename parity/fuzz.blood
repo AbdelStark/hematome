@@ -43,20 +43,54 @@ priv fn argument_text(args: [(hematome.wasm.ValType, u64)]) -> Vec<str> {
     [if t == .I32 { "i32:$bits" } else { "i64:$bits" } for (t, bits) in args]
 }
 
-/// The trace of the machine for a case, or why the module was refused.
-priv fn trace_case(module: [u8], args: [(hematome.wasm.ValType, u64)]) -> Result<Vec<u8>, str> {
-    let slots = [bits for (_, bits) in args]
-    try { .Ok(trace_run(module, "run", slots, FUZZ_FUEL, HostScript {}, true)?) } catch {
-        hematome.wasm.DecodeError { code, at } => .Err("$code at $at")
-        hematome.wasm.ValidationError { code, at, .. } => .Err("$code at $at")
-        hematome.vm.MemoryTooLarge { pages } => .Err("$pages pages at the start")
-        BadVector { what } => .Err(what)
+/// What one side did with a module.
+priv enum Outcome {
+    Ran(Vec<u8>)
+    /// `class` is what both sides must agree on, and `why` is for the report.
+    Refused { class: str, why: str }
+}
+
+priv fn Outcome.class(o: Outcome) -> str {
+    match o {
+        .Ran(_) => "ran"
+        .Refused { class, .. } => class.clone()
     }
 }
 
-/// The trace that the model writes for the module at `path`, or how it failed. A crash of the model is
-/// a failure and never counts as agreement.
-priv fn trace_model(path: str, args: [(hematome.wasm.ValType, u64)]) -> Result<Vec<u8>, str>
+/// Imports, a missing `run`, and too much memory at the start: a valid module that cannot run here.
+const NOT_STARTED: str = "not started"
+
+/// Whether the module exports a function `run` with these parameters.
+priv fn has_entry(m: hematome.wasm.Module, args: [(hematome.wasm.ValType, u64)]) -> bool {
+    let want = [t for (t, _) in args]
+    for e in m.exports {
+        if e.name == "run" && e.kind == .Func && m.imports.is_empty() { return m.types[m.funcs[e.index]].params == want }
+    }
+    false
+}
+
+priv fn run_machine(module: [u8], args: [(hematome.wasm.ValType, u64)]) -> Outcome {
+    let slots = [bits for (_, bits) in args]
+    try {
+        let v = hematome.wasm.validate(hematome.wasm.decode(module)?)?
+        if !has_entry(v.module(), args) { return .Refused { class: NOT_STARTED, why: "no function run of this type" } }
+        .Ran(trace_run(module, "run", slots, FUZZ_FUEL, HostScript {}, true)?)
+    } catch {
+        hematome.wasm.DecodeError { code, at } => {
+            .Refused { class: if code == .UnsupportedFloat { "float" } else { "malformed" }, why: "$code at $at" }
+        }
+        hematome.wasm.ValidationError { code, at, .. } => .Refused { class: "invalid", why: "$code at $at" }
+        hematome.vm.MemoryTooLarge { pages } => .Refused { class: NOT_STARTED, why: "$pages pages at the start" }
+        BadVector { what } => .Refused { class: NOT_STARTED, why: what }
+    }
+}
+
+/// The first line that the model prints for a module that it refuses.
+@derive(std.Json)
+priv struct SpecCheck { class: str, name: str, at: u64 }
+
+/// Runs the model on the module at `path`. A crash has a class of its own and never counts as agreement.
+priv fn run_model(path: str, args: [(hematome.wasm.ValType, u64)]) -> Outcome
 needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let output = "$path.model"
     let command = std.sys.command(MODEL)
@@ -66,51 +100,103 @@ needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
         std.sys.arg(mut command, a)
     }
     let result = std.sys.Process.run_status(command)?
-    if !(result.status is .Code { code: 0 }) { return .Err("${result.status} ${result.stderr.trim()}") }
-    let trace = std.sys.Fs.read(output)?
-    std.sys.Fs.remove(output)?
-    .Ok(move trace)
+    let why = "${result.stderr.trim()}"
+    match result.status {
+        .Code { code: 0 } => {
+            let trace = std.sys.Fs.read(output)?
+            std.sys.Fs.remove(output)?
+            .Ran(move trace)
+        }
+        .Code { code: 2 } => .Refused { class: NOT_STARTED, why }
+        .Code { code: 3 } => {
+            // The report of the validator, or a sentence about imports or memory.
+            if !why.starts_with("{") { return .Refused { class: NOT_STARTED, why } }
+            let refused = std.json.decode<SpecCheck>(why) catch { e => return .Refused { class: "crashed", why: "$e: $why" } }
+            .Refused { class: if refused.name == "unsupportedFloat" { "float" } else { refused.class }, why: "${refused.name} at ${refused.at}" }
+        }
+        status => .Refused { class: "crashed", why: "$status $why" }
+    }
 }
 
-/// Runs one case on both sides. Returns a report if they differ, and leaves the module in `path`.
-priv fn compare_case(path: str, case: Case, mut coverage: Coverage) -> Option<str>
-needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let module = encode(case.guest)
-    std.sys.Fs.write(path, module)?
-    match (trace_model(path, case.args)?, trace_case(module, case.args)) {
-        (.Ok(model), .Ok(machine)) => {
-            count_trace(mut coverage, machine)
-            match try diff(model, machine) {
-                .Ok(report) => report
-                .Err(_) => .Some("the model wrote no trace")
-            }
+/// How the two outcomes differ, if they do.
+priv fn difference(model: Outcome, machine: Outcome) -> Option<str> {
+    match (model, machine) {
+        (.Ran(a), .Ran(b)) => match try diff(a, b) {
+            .Ok(report) => report
+            .Err(_) => .Some("the model wrote no trace")
         }
-        (.Err(why), .Ok(_)) => .Some("only the model failed: $why")
-        (.Ok(_), .Err(why)) => .Some("only the machine failed: $why")
-        (.Err(a), .Err(b)) => .Some("the generated module does not run: model $a, machine $b")
+        (.Refused { class: a, why }, .Refused { class: b, why: other }) => {
+            if a == b && a != "crashed" { .None } else { .Some("the model: $a, $why\nthe machine: $b, $other") }
+        }
+        (.Refused { class, why }, _) => .Some("only the model refused: $class, $why")
+        (_, .Refused { class, why }) => .Some("only the machine refused: $class, $why")
+    }
+}
+
+/// Removes functions and then instructions for as long as the two sides differ in the same classes.
+/// Writes modules to `path`.
+priv fn minimize(path: str, move case: Case, model: str, machine: str) -> Case
+needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    loop {
+        let progress = false
+        let n = 0u64
+        while smaller(case, n) is .Some(candidate) {
+            n += 1
+            let module = encode(candidate.guest)
+            // The machine is much faster to start than the model, and refuses most candidates.
+            let b = run_machine(module, candidate.args)
+            if b.class() != machine { continue }
+            std.sys.Fs.write(path, module)?
+            let a = run_model(path, candidate.args)?
+            if a.class() != model || difference(a, b).is_none() { continue }
+            case = move candidate
+            progress = true
+            n -= 1
+        }
+        if !progress { return case }
     }
 }
 
 /// Compares `count` modules with the seeds from `seed` on. Prints a report for each difference, and
-/// keeps its module. Returns whether there was none.
-priv fn fuzz(seed: u64, count: u64) -> bool
+/// keeps its module and a minimized one. Returns whether there was none.
+priv fn fuzz(seed: u64, count: u64, only: Option<Mode>) -> bool
 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(FUZZ_DIR)?
     std.sys.Stdio.write_out("fuzz: $count modules from seed $seed\n")?
     let coverage = new_coverage()
     let different = 0u64
+    let refused = 0u64
     for i in 0..count {
         let s = std.u64.wrapping_add(seed, i)
         let path = "$FUZZ_DIR/$s.wasm"
-        let case = generate(s)
-        if compare_case(path, case, mut coverage)? is .Some(report) {
-            different += 1
-            let args = std.text.join(argument_text(case.args), " ")
-            std.sys.Stdio.eprintln("seed $s: A is the model, B is the machine. $path, arguments: $args\n$report")
-        } else {
+        let Subject { mode, case, module, tree } = subject(s, only)
+        std.sys.Fs.write(path, module)?
+        let model = run_model(path, case.args)?
+        let machine = run_machine(module, case.args)
+        let report = difference(model, machine)
+        match machine {
+            .Ran(trace) => count_trace(mut coverage, trace)
+            .Refused { class, why } => {
+                refused += 1
+                if mode == .Typed && report.is_none() { report = .Some("the generator made a module that does not run: $class, $why") }
+            }
+        }
+        let .Some(text) = report else {
             std.sys.Fs.remove(path)?
+            continue
+        }
+        different += 1
+        let args = std.text.join(argument_text(case.args), " ")
+        std.sys.Stdio.eprintln("seed $s: A is the model, B is the machine. $path, arguments: $args\n$text")
+        if tree && difference(model, machine).is_some() {
+            let small = "$FUZZ_DIR/$s.min.wasm"
+            let least = minimize(small, move case, model.class(), machine.class())?
+            let bytes = encode(least.guest)
+            std.sys.Fs.write(small, bytes)?
+            let again = difference(run_model(small, least.args)?, run_machine(bytes, least.args)) ?? "no difference"
+            std.sys.Stdio.eprintln("minimized to ${instructions(least.guest)} instructions: $small\n$again")
         }
     }
-    std.sys.Stdio.write_out("fuzz: $different different; not reached: ${std.text.join(missing(coverage), ", ")}\n")?
+    std.sys.Stdio.write_out("fuzz: $different different, $refused refused by the machine; not reached: ${std.text.join(missing(coverage), ", ")}\n")?
     different == 0
 }

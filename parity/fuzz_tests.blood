@@ -4,9 +4,9 @@ test "generated modules are valid, and 400 of them reach every opcode and trap" 
     let c = new_coverage()
     for seed in 0..400u64 {
         let Case { guest, args } = generate(seed)
-        match trace_case(encode(guest), args) {
-            .Ok(trace) => count_trace(mut c, trace)
-            .Err(why) => assert "$seed: $why" == ""
+        match run_machine(encode(guest), args) {
+            .Ran(trace) => count_trace(mut c, trace)
+            .Refused { why, .. } => assert "$seed: $why" == ""
         }
     }
     assert std.text.join(missing(c), " ") == ""
@@ -45,4 +45,71 @@ test "integers are encoded in the fewest bytes" {
     let negative: Vec<u8> = []
     put_const(mut negative, .I32, 0xFFFFFFFF)
     assert negative == [0x41, 0x7F]
+}
+
+/// The validation code of a module, or 0 if it is valid.
+priv fn invalid_code(module: [u8]) -> u16 fails { hematome.wasm.DecodeError } {
+    let m = hematome.wasm.decode(module)?
+    try { hematome.wasm.validate(m)?; 0 } catch { hematome.wasm.ValidationError { code, .. } => code.code() }
+}
+
+test "each deliberate error gives its own validation code" {
+    for code in 1..=INVALID_CODES {
+        let found = 0u64
+        for seed in 0..60u64 {
+            let case = generate(seed)
+            let rng = std.rand.seeded(seed)
+            break_module(mut rng, mut case.guest, code)
+            let got = invalid_code(encode(case.guest))?.to_u64()
+            // After an `unreachable`, a missing operand is not an error.
+            assert got == code || code == 1 && got == 0
+            if got == code { found += 1 }
+        }
+        assert found >= 50
+    }
+}
+
+test "the modes have their shares, and 5,000 seeds reach every validation code" {
+    let modes: [u64; 3] = [0, 0, 0]
+    let codes: Vec<u64> = Vec.filled(INVALID_CODES + 1, 0)
+    for seed in 0..5000u64 {
+        let s = subject(seed, .None)
+        modes[match s.mode { .Typed => 0, .Mutated => 1, .Invalid => 2 }] += 1
+        if s.mode == .Invalid && s.tree { codes[invalid_code(s.module)?.to_u64()] += 1 }
+        if s.mode != .Typed { assert subject(seed, .None).module == s.module }
+    }
+    assert modes[0] > 3350 && modes[0] < 3650 && modes[1] > 850 && modes[1] < 1150 && modes[2] > 400 && modes[2] < 600
+    assert [c for c in 1..=INVALID_CODES if codes[c] == 0].is_empty()
+}
+
+/// Stands for a difference in the test of the minimizer.
+priv fn runs_rotl(case: Case) -> bool {
+    let c = new_coverage()
+    if run_machine(encode(case.guest), case.args) is .Ran(trace) { count_trace(mut c, trace) }
+    c.opcodes[0x77] > 0
+}
+
+test "a case shrinks to what the caller asks for" {
+    let checked = 0u64
+    for seed in 0..200u64 {
+        let case = generate(seed)
+        if !runs_rotl(case) { continue }
+        checked += 1
+        // As in `minimize`: one pass skips choices of a node that has just changed.
+        let progress = true
+        while progress {
+            progress = false
+            let n = 0u64
+            while smaller(case, n) is .Some(candidate) {
+                if runs_rotl(candidate) {
+                    case = move candidate
+                    progress = true
+                } else {
+                    n += 1
+                }
+            }
+        }
+        assert instructions(case.guest) <= 20
+    }
+    assert checked >= 5
 }

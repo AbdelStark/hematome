@@ -415,25 +415,25 @@ priv fn generate(seed: u64) -> Case {
     for _ in 0..below(mut g, 5) {
         let value = any_type(mut g)
         let mutable = chance(mut g, 75)
-        g.globals.push(GuestGlobal { type: hematome.wasm.GlobalType { value, mutable }, init: any_bits(mut g, value) })
+        g.globals.push(GuestGlobal { type: hematome.wasm.GlobalType { value, mutable }, init: constant_node(value, any_bits(mut g, value)) })
     }
-    let table: Option<hematome.wasm.Bounds> = .None
+    let tables: Vec<hematome.wasm.Bounds> = []
     let elements: Vec<Segment> = []
     if chance(mut g, 80) {
         g.table = 1 + below(mut g, 8).to_u32()
-        table = .Some(any_bounds(mut g, g.table, 0xFFFFFFFF))
+        tables.push(any_bounds(mut g, g.table, 0xFFFFFFFF))
         for _ in 0..below(mut g, 4) {
             let funcs: Vec<u8> = []
             for _ in 0..below(mut g, g.table.to_u64() + 1) { funcs.push(below(mut g, g.funcs.len()).to_u8()) }
             elements.push(segment(mut g, g.table.to_u64(), move funcs))
         }
     }
-    let memory: Option<hematome.wasm.Bounds> = .None
+    let memories: Vec<hematome.wasm.Bounds> = []
     let data: Vec<Segment> = []
     if chance(mut g, 95) {
         g.memory = true
         let min = weighted(mut g, [5, 75, 20]).to_u32()
-        memory = .Some(any_bounds(mut g, min, hematome.wasm.MAX_PAGES))
+        memories.push(any_bounds(mut g, min, hematome.wasm.MAX_PAGES))
         if min > 0 {
             for _ in 0..below(mut g, 4) {
                 let bytes: Vec<u8> = []
@@ -449,7 +449,11 @@ priv fn generate(seed: u64) -> Case {
     let args: Vec<(hematome.wasm.ValType, u64)> = []
     for p in g.types[g.funcs[0]].params.clone() { args.push((p, any_bits(mut g, p))) }
     let Gen { types, globals, .. } = move g
-    Case { guest: Guest { types, funcs: move funcs, table, memory, globals, start, elements: move elements, data: move data }, args: move args }
+    let guest = Guest {
+        types, funcs: move funcs, tables: move tables, memories: move memories, globals, exports: 1, start
+        elements: move elements, data: move data
+    }
+    Case { guest: move guest, args: move args }
 }
 
 /// A segment that ends at or before `size`, or in one of 200 cases one item after it.

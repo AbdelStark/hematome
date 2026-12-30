@@ -25,17 +25,18 @@ priv struct GuestFunc {
     body: Vec<Node>
 }
 
-@derive(Copy)
-priv struct GuestGlobal { type: hematome.wasm.GlobalType, init: u64 }
+priv struct GuestGlobal { type: hematome.wasm.GlobalType, init: Node }
 priv struct Segment { offset: u32, bytes: Vec<u8> }
 
-/// A module without imports that exports function 0 as `run`. Table elements are function indices.
+/// A module without imports. A valid one has at most one table and one memory.
 priv struct Guest {
     types: Vec<hematome.wasm.FuncType>
     funcs: Vec<GuestFunc>
-    table: Option<hematome.wasm.Bounds>
-    memory: Option<hematome.wasm.Bounds>
+    tables: Vec<hematome.wasm.Bounds>
+    memories: Vec<hematome.wasm.Bounds>
     globals: Vec<GuestGlobal>
+    /// How often function 0 is exported as `run`.
+    exports: u64
     start: Option<u64>
     elements: Vec<Segment>
     data: Vec<Segment>
@@ -163,25 +164,26 @@ priv fn encode(g: Guest) -> Vec<u8> {
     let funcs: Vec<u8> = []
     for f in g.funcs { put_unsigned(mut funcs, f.type) }
     put_section(mut out, 3, g.funcs.len(), funcs)
-    if g.table is .Some(b) {
-        let table: Vec<u8> = [0x70]
-        put_bounds(mut table, b)
-        put_section(mut out, 4, 1, table)
+    let tables: Vec<u8> = []
+    for b in g.tables {
+        tables.push(0x70)
+        put_bounds(mut tables, b)
     }
-    if g.memory is .Some(b) {
-        let memory: Vec<u8> = []
-        put_bounds(mut memory, b)
-        put_section(mut out, 5, 1, memory)
-    }
+    put_section(mut out, 4, g.tables.len(), tables)
+    let memories: Vec<u8> = []
+    for b in g.memories { put_bounds(mut memories, b) }
+    put_section(mut out, 5, g.memories.len(), memories)
     let globals: Vec<u8> = []
     for x in g.globals {
         globals.push(type_byte(x.type.value))
         globals.push(if x.type.mutable { 1 } else { 0 })
-        put_const(mut globals, x.type.value, x.init)
+        put_node(mut globals, x.init)
         globals.push(0x0B)
     }
     put_section(mut out, 6, g.globals.len(), globals)
-    if !g.funcs.is_empty() { put_section(mut out, 7, 1, [3, 0x72, 0x75, 0x6E, 0, 0]) }
+    let exports: Vec<u8> = []
+    for _ in 0..g.exports { exports.push_bytes([3, 0x72, 0x75, 0x6E, 0, 0]) }
+    put_section(mut out, 7, g.exports, exports)
     if g.start is .Some(f) {
         // This section is one index, without a count.
         let start: Vec<u8> = []

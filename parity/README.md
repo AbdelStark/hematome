@@ -95,11 +95,22 @@ record 22, different: top
 (cd spec && lake build hematome-spec)
 blood run --release parity -- fuzz --count 2000              # seeds 0 to 1,999
 blood run --release parity -- fuzz --seed 1234 --count 1     # one module again
+blood run --release parity -- fuzz --mode invalid            # one mode: typed, mutated or invalid
 ```
 
-`fuzz` builds one module for each seed, runs it with 20,000 units of fuel in the machine and in the model, and compares the traces with state hashes. It prints a [difference](#differences) with its seed and arguments, and keeps the module in `.cache/parity/SEED.wasm`. At the end it lists the opcodes and traps that no module reached. If the machine crashes, the file that is left belongs to the seed that did it. A failure of the model is a difference too.
+`fuzz` builds one module for each seed, runs it with 20,000 units of fuel in the machine and in the model, and compares the outcomes. At the end it lists the opcodes and traps that no module reached. The seed also decides the mode, unless `--mode` does:
 
-A module comes from a type-directed grammar, so it is always valid. It has no imports.
+| Mode | Share | Module |
+|---|---|---|
+| `typed` | 70% | Valid, from the grammar below |
+| `mutated` | 20% | A typed module with 1 to 8 changed bytes |
+| `invalid` | 10% | A typed module with one deliberate error. Three of four have an error for one of the 18 validation codes, and the others a section that is repeated, missing, moved, renamed, resized or cut off |
+
+If both sides run the module, the traces with state hashes must be equal. If both refuse it, the class must be the same: malformed, float, invalid, or not started, which is a valid module without a matching `run` or with too much memory. Codes and offsets are not compared, because the decoders may notice a problem at different bytes. A crash of the model is always a difference.
+
+For a [difference](#differences), `fuzz` prints the seed and arguments and keeps the module in `.cache/parity/SEED.wasm`. It then removes functions, and after them instructions, for as long as the two sides still differ in the same classes, and writes the result to `SEED.min.wasm`. Mutated modules and those with a broken section are not minimized. If the machine crashes, `fuzz` ends without a report, and the file that is left belongs to the seed that did it.
+
+A typed module comes from a type-directed grammar, so it is always valid. It has no imports.
 
 | Part | Choice |
 |---|---|

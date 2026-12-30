@@ -1,0 +1,99 @@
+/// Makes a case smaller step by step. The caller decides which steps to keep.
+namespace hematome.parity
+
+priv fn count_nodes(nodes: [Node]) -> u64 {
+    let n = nodes.len()
+    for x in nodes { n += count_nodes(x.operands) + count_nodes(x.body) + count_nodes(x.other) }
+    n
+}
+
+/// Instructions in all functions, without `else` and `end`.
+priv fn instructions(m: Guest) -> u64 {
+    let n = 0u64
+    for f in m.funcs { n += count_nodes(f.body) }
+    n
+}
+
+/// Renumbers the functions after the removal of `func`. Calls of it become constants or nothing.
+priv fn forget(mut nodes: Vec<Node>, func: u64, result: Option<hematome.wasm.ValType>) {
+    for i in 0..nodes.len() {
+        if nodes[i].op == 0x10 && nodes[i].imm == func {
+            nodes[i] = if result is .Some(t) { constant_node(t, 0) } else { Node { op: 0x01 } }
+        } else if nodes[i].op == 0x10 && nodes[i].imm > func {
+            nodes[i].imm -= 1
+        }
+        forget(mut nodes[i].operands, func, result)
+        forget(mut nodes[i].body, func, result)
+        forget(mut nodes[i].other, func, result)
+    }
+}
+
+priv fn remove_function(mut m: Guest, func: u64) {
+    let results = m.types[m.funcs[func].type].results.clone()
+    let result: Option<hematome.wasm.ValType> = if results.is_empty() { .None } else { .Some(results[0]) }
+    let kept: Vec<GuestFunc> = []
+    for i in 0..m.funcs.len() { if i != func { kept.push(m.funcs[i].clone()) } }
+    m.funcs = move kept
+    for i in 0..m.funcs.len() { forget(mut m.funcs[i].body, func, result) }
+    m.start = match m.start {
+        .Some(s) if s == func => .None
+        .Some(s) if s > func => .Some(s - 1)
+        s => s
+    }
+    for i in 0..m.elements.len() {
+        for j in 0..m.elements[i].bytes.len() {
+            let f = m.elements[i].bytes[j].to_u64()
+            // Another function takes its place in the table.
+            if f == func { m.elements[i].bytes[j] = 0 } else if f > func { m.elements[i].bytes[j] = (f - 1).to_u8() }
+        }
+    }
+}
+
+/// Applies the reduction with the number `left` to the nodes, in a fixed order. Counts down and
+/// returns false if there are fewer. Each reduction leaves fewer nodes, or as many with one more `drop`.
+priv fn reduce(mut nodes: Vec<Node>, mut left: u64) -> bool {
+    for i in 0..nodes.len() {
+        let n = nodes[i].clone()
+        // Without the node, with its operands instead, with its body instead, and with a constant. An
+        // operand under a `drop` can stand where the node left nothing.
+        let choices: Vec<Vec<Node>> = [[]]
+        if !n.operands.is_empty() { choices.push(n.operands.clone()) }
+        if n.operands.len() > 1 { for o in n.operands { choices.push([o.clone()]) } }
+        if n.op != 0x1A { for o in n.operands { choices.push([dropped(o.clone())]) } }
+        if !n.body.is_empty() { choices.push(n.body.clone()) }
+        if !n.other.is_empty() { choices.push(n.other.clone()) }
+        if count_nodes([n.clone()]) > 1 {
+            choices.push([constant_node(.I32, 0)])
+            choices.push([constant_node(.I64, 0)])
+        }
+        if left < choices.len() {
+            let after = nodes[i + 1..].to_vec()
+            nodes.truncate(i)
+            for c in choices[left] { nodes.push(c.clone()) }
+            for a in after { nodes.push(a.clone()) }
+            return true
+        }
+        left -= choices.len()
+        if reduce(mut nodes[i].operands, mut left) || reduce(mut nodes[i].body, mut left) || reduce(mut nodes[i].other, mut left) {
+            return true
+        }
+    }
+    false
+}
+
+/// The case after the reduction number `n`: first those that remove a function, then those of
+/// instructions. None if there are fewer. Each makes the case smaller, and the result can be invalid.
+priv fn smaller(case: Case, n: u64) -> Option<Case> {
+    let m = case.guest.clone()
+    // Function 0 is `run`.
+    let removable = m.funcs.len() - 1
+    if n < removable {
+        remove_function(mut m, removable - n)
+        return .Some(Case { guest: move m, args: case.args.clone() })
+    }
+    let left = n - removable
+    for i in 0..m.funcs.len() {
+        if reduce(mut m.funcs[i].body, mut left) { return .Some(Case { guest: move m, args: case.args.clone() }) }
+    }
+    .None
+}
