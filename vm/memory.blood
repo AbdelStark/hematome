@@ -83,9 +83,6 @@ priv fn store(mut m: Memory, op: u16, base: u32, offset: u32, value: u64) fails 
     }
 }
 
-/// Fuel for each page that `memory.grow` adds: one unit per 64 zeroed bytes.
-const GROW_PAGE_COST: u64 = 1024
-
 /// Executes `memory.grow` and returns the slot. Growth past the declared maximum gives -1, which
 /// the module can handle. Growth past the limit of the sandbox traps. New pages are paid for before
 /// they exist.

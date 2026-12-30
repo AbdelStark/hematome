@@ -1,0 +1,100 @@
+namespace hematome.vm
+
+test "a loop of one branch takes one step per unit" {
+    let v = module([Source { params: [], results: [], locals: [0], code: [3, 0x40, 0x0C, 0, 0x0B] }])?
+    for fuel in [0u64, 1, 2, 1000, 100000] {
+        let (stop, m) = finish(v, [], Limits { fuel })
+        assert stop == .Trapped { code: .OutOfFuel } && m.steps() == fuel && m.fuel() == 0
+    }
+}
+
+test "a call pays for the locals of the callee" {
+    for (locals, cost) in [(0u8, 1u64), (1, 2), (8, 2), (9, 3), (16, 3), (17, 4)] {
+        let v = module([
+            Source { params: [], results: [], locals: [0], code: [0x10, 1] }
+            Source { params: [], results: [], locals: [1, locals, I64], code: [] }
+        ])?
+        // Both functions also return.
+        let (stop, m) = finish(v, [], Limits { fuel: 100 })
+        assert stop == .Finished && m.fuel() == 100 - cost - 2
+        // An entry from outside is not a step, and pays for the locals only.
+        let direct = Machine.new(Limits { fuel: 100 }, Memory.new(0, 0), [0, 0])
+        assert direct.invoke(v, 1, []) == .Finished && direct.fuel() == 100 - (cost - 1) - 1
+    }
+}
+
+test "memory.grow of one page needs 1,025 units" {
+    let v = module([Source { params: [], results: [I32], locals: [0], code: [0x41, 1, 0x40, 0] }])?
+    // One unit pays for the constant.
+    let (stop, m) = finish(v, [], Limits { fuel: 1025 })
+    assert stop == .Trapped { code: .OutOfFuel } && m.memory.pages() == 1 && m.fuel() == 1023
+    let (stop2, m2) = finish(v, [], Limits { fuel: 1027 })
+    assert stop2 == .Finished && m2.memory.pages() == 2 && m2.fuel() == 0
+}
+
+test "host calls pay per started block of 64 bytes" {
+    for (request, reply, cost) in [
+        (0u64, 0u64, 65u64), (1, 0, 66), (64, 0, 66), (65, 0, 67), (0, 64, 66), (1, 1, 67)
+        (0xFFFFFFFF * 2, 0xFFFFFFFF, 65 + (1 << 27) + (1 << 26))
+    ] { assert host_call_cost(request, reply) == cost }
+}
+
+/// Appends random statements that leave the stack as it was. Loops count down, and calls go to
+/// functions with a higher index, so every program terminates. Local 0 is the parameter.
+priv fn statements(mut r: std.rand.Rng, mut out: Vec<u8>, func: u8, depth: u64) {
+    for _ in 0..1 + r.below(3) {
+        match r.below(if depth == 0 { 4 } else { 7 }) {
+            0 => out.push_bytes([0x41, 3, 0x20, 0, 0x6C, 0x21, 1])
+            1 => out.push_bytes([0x20, 0, 0x41, 0, 0x28, 2, 0, 0x73, 0x24, 0])
+            2 => out.push_bytes([0x41, 4, 0x20, 1, 0x36, 2, 0])
+            3 => if func < 3 { out.push_bytes([0x20, 1, 0x10, func + 1 + r.below(3 - func.to_u64()).to_u8()]) }
+            4 => {
+                out.push_bytes([0x20, 1, 0x41, 1, 0x71, 4, 0x40])
+                statements(mut r, mut out, func, depth - 1)
+                out.push(5)
+                statements(mut r, mut out, func, depth - 1)
+                out.push(0x0B)
+            }
+            5 => {
+                // The counter of a loop at this depth is local 1 + depth.
+                let counter = 1 + depth.to_u8()
+                out.push_bytes([0x41, 1 + r.below(4).to_u8(), 0x21, counter, 3, 0x40])
+                statements(mut r, mut out, func, depth - 1)
+                out.push_bytes([0x20, counter, 0x41, 1, 0x6B, 0x22, counter, 0x0D, 0, 0x0B])
+            }
+            _ => {
+                out.push_bytes([2, 0x40, 0x20, 0, 0x0E, 1, 0, 0])
+                statements(mut r, mut out, func, depth - 1)
+                out.push(0x0B)
+            }
+        }
+    }
+}
+
+test "a run needs exactly the fuel that it uses" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    // 8 seeds, 125 modules each.
+    for _ in 0..125u64 {
+        let bodies: Vec<Vec<u8>> = []
+        for func in 0..4u8 {
+            let code: Vec<u8> = []
+            statements(mut r, mut code, func, 2)
+            bodies.push(move code)
+        }
+        // Each function has a different number of locals, from 3 to 15.
+        let v = module([
+            Source { params: [I32], results: [], locals: [1, 3, I32], code: bodies[0] }
+            Source { params: [I32], results: [], locals: [1, 7, I32], code: bodies[1] }
+            Source { params: [I32], results: [], locals: [1, 11, I32], code: bodies[2] }
+            Source { params: [I32], results: [], locals: [1, 15, I32], code: bodies[3] }
+        ])?
+        let args = [r.next() & 0xFFFFFFFF]
+        let (stop, m) = finish(v, args, Limits { fuel: 1 << 40 })
+        let used = (1u64 << 40) - m.fuel()
+        assert stop == .Finished && used > m.steps()
+        let (exact, e) = finish(v, args, Limits { fuel: used })
+        assert exact == .Finished && e.fuel() == 0 && e.steps() == m.steps()
+        let (short, s) = finish(v, args, Limits { fuel: used - 1 })
+        assert short == .Trapped { code: .OutOfFuel } && s.steps() == m.steps() && s.fuel() == 0
+    }
+}
