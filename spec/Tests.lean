@@ -153,14 +153,17 @@ def numericExamples : List Example :=
     && Num.unary .extendS 0x80000000 == 0xFFFFFFFF80000000
     && Num.unary .extendU 0x80000000 == 0x80000000⟩]
 
+/-- A host that answers every request with an empty reply. -/
+def noHost : Env := fun _ _ => { result := 0, bytes := .empty }
+
 def zeroMem : Mem := { bytes := .empty, max := 0 }
 
 /-- Runs `code` as the only function, with `args` and enough fuel for `n` instructions. -/
 def exec (code : Array Instr) (args : Array UInt64) (n : Nat := 100) : Result :=
   let type := { params := args.toList.map fun _ => .i32, results := [.i32] }
-  iterate { funcs := #[{ type, locals := 0, height := 8, code }] } n {
+  iterate { funcs := #[.guest { type, locals := 0, height := 8, code }] } noHost n {
     func := 0, op := 0, fuel := n, slots := args, frames := #[{ func := 0, returnOp := 0, base := 0 }]
-    mem := zeroMem, glob := #[5] }
+    mem := zeroMem, tbl := #[], glob := #[5], hist := [], calls := 0 }
 
 def returns (r : Result) (slots : Array UInt64) (fuel : Nat) : Bool :=
   match r with
@@ -172,8 +175,10 @@ def stops (r : Result) (t : Trap) (op fuel : Nat) (slots : Array UInt64) : Bool 
   | .trap c s => c == t && s.op == op && s.fuel == fuel && s.slots == slots
   | _ => false
 
+/-- An `i32` constant. -/
+def c (v : UInt64) : Instr := .const .w32 v
+
 def controlExamples : List Example :=
-  let c (v : UInt64) : Instr := .const .w32 v
   let keepOne := #[c 1, c 2, c 3, c 9, .br { op := 6, keep := true, drop := 3 }, .unreachable, .ret true]
   let loop := #[.localGet 0, c 1, .bin .w32 .sub, .localTee 0, .brIf { op := 0, keep := false, drop := 0 },
     .localGet 0, .ret true]
@@ -198,9 +203,124 @@ def controlExamples : List Example :=
      .integerDivideByZero 2 97 #[1, 0]⟩,
    ⟨"a missing operand is stuck", stops (exec #[.drop] #[]) .stuck 0 99 #[]⟩]
 
+/-- A function with `params` parameters, all `i32`, that returns an `i32`. -/
+def func (params locals : Nat) (code : Array Instr) : Callee :=
+  .guest { type := { params := .replicate params .i32, results := [.i32] }, locals, height := 8, code }
+
+/-- Runs function 0 of `funcs` in a module with one page of memory and at most three. -/
+def runs (funcs : Array Callee) (args : Array UInt64 := #[]) (fuel : Nat := 10000)
+    (limits : Limits := {}) (p : Program := {}) (env : Env := noHost) : Result :=
+  execute { funcs, limits, types := #[{ params := [], results := [.i32] }, { params := [.i32], results := [] }] }
+    env { p with pageMin := 1, pageMax := 3 } 0 args fuel
+
+def ends (r : Result) (f : State → Bool) : Bool :=
+  match r with
+  | .done s => f s
+  | _ => false
+
+/-- The run traps with `t`, and the state satisfies `f`. -/
+def trapsWith (r : Result) (t : Trap) (f : State → Bool := fun _ => true) : Bool :=
+  match r with
+  | .trap c s => c == t && f s
+  | _ => false
+
+def memoryInstrExamples : List Example :=
+  let growBy (n : UInt64) := #[func 0 0 #[c n, .memoryGrow, .ret true]]
+  let last (w : Nat) := UInt64.ofNat (pageBytes - w)
+  let storeAt (a v : UInt64) (w : Nat) := #[func 0 0 #[c a, .const .w64 v, .store .w64 w 0, c 0, .ret true]]
+  [⟨"memory.grow: returns the old size", ends (runs (growBy 2)) fun s =>
+     s.slots == #[1] && s.mem.pages == 3 && s.fuel == 10000 - 3 - 2048⟩,
+   ⟨"memory.grow: past the maximum of the module gives -1", ends (runs (growBy 3)) fun s =>
+     s.slots == #[0xFFFFFFFF] && s.mem.pages == 1 && s.fuel == 9997⟩,
+   ⟨"memory.grow: past the limit of the sandbox traps", trapsWith (runs (growBy 2) (limits := { pages := 2 }))
+     .memoryLimitExceeded fun s => s.mem.pages == 1⟩,
+   ⟨"memory.grow: -1 wins over the sandbox limit", ends (runs (growBy 3) (limits := { pages := 2 })) fun s =>
+     s.slots == #[0xFFFFFFFF]⟩,
+   ⟨"memory.grow: 1,024 units left are too few", trapsWith (runs (growBy 1) (fuel := 1025)) .outOfFuel fun s =>
+     s.mem.pages == 1 && s.fuel == 1023⟩,
+   ⟨"memory.grow: 1,025 units are enough", trapsWith (runs (growBy 1) (fuel := 1026)) .outOfFuel fun s =>
+     s.mem.pages == 2 && s.fuel == 0 && s.op == 2⟩,
+   ⟨"memory.size", ends (runs #[func 0 0 #[.memorySize, .ret true]]) (·.slots == #[1])⟩,
+   ⟨"store: partly out of bounds changes nothing", trapsWith (runs (storeAt (last 7) 0xFFFFFFFFFFFFFFFF 8))
+     .memoryOutOfBounds fun s => s.mem.bytes.toList.all (· == 0) && s.slots.size == 2⟩,
+   ⟨"store: last address", ends (runs (storeAt (last 8) 0x0102030405060708 8)) fun s =>
+     (s.mem.bytes.extract 65527 65536).toList == [0, 8, 7, 6, 5, 4, 3, 2, 1]⟩,
+   ⟨"load: address and offset do not wrap", trapsWith
+     (runs #[func 0 0 #[c 0xFFFFFFFF, .load .w32 1 false 0xFFFFFFFF, .ret true]]) .memoryOutOfBounds⟩,
+   ⟨"load: sign and zero extension",
+     let data := { data := [(8, ⟨#[0x80, 0xFF]⟩)] }
+     let get (i : Instr) := runs #[func 0 0 #[c 8, i, .ret true]] (p := data)
+     ends (get (.load .w32 1 true 0)) (·.slots == #[0xFFFFFF80])
+       && ends (get (.load .w64 1 true 0)) (·.slots == #[0xFFFFFFFFFFFFFF80])
+       && ends (get (.load .w32 2 false 0)) (·.slots == #[0xFF80])
+       && ends (get (.load .w64 2 true 0)) (·.slots == #[0xFFFFFFFFFFFFFF80])⟩]
+
+def callExamples : List Example :=
+  let callee (locals : Nat) := #[func 0 0 #[.call 1, .ret true], func 0 locals #[c 7, .ret true]]
+  let fuelFor (locals : Nat) := ends (runs (callee locals)) fun s => s.slots == #[7] && s.fuel == 10000 - 3 -
+    (1 + (locals + 7) / 8)
+  let forever := #[func 0 0 #[.call 0, .ret true]]
+  let table := { tableMin := 4, elements := [(1, [1, 2])] }
+  let indirect (i : UInt64) (type : Nat := 0) := runs
+    #[func 0 0 #[c i, .callIndirect type, .ret true], func 0 0 #[c 5, .ret true], func 1 0 #[c 6, .ret true]]
+    (p := table)
+  [⟨"call: costs grow with locals", [0, 1, 8, 9].all fuelFor⟩,
+   ⟨"call: arguments become locals, and fresh locals are zero", ends
+     (runs #[func 2 0 #[.localGet 1, .localGet 0, .call 1, .ret true],
+       func 2 1 #[.localGet 0, .localGet 1, .bin .w32 .sub, .localGet 2, .bin .w32 .add, .ret true]] #[3, 10])
+     (·.slots == #[7])⟩,
+   ⟨"entry: pays for its locals", ends (runs #[func 0 9 #[c 1, .ret true]] (fuel := 4)) (·.fuel == 0)
+     && trapsWith (runs #[func 0 9 #[c 1, .ret true]] (fuel := 1)) .outOfFuel (·.fuel == 1)⟩,
+   ⟨"call: depth limit", trapsWith (runs forever (limits := { depth := 5 })) .callDepthExceeded fun s =>
+     s.frames.size == 5 && s.fuel == 10000 - 5⟩,
+   ⟨"call: slot limit", trapsWith (runs (callee 100) (limits := { slots := 107 })) .valueStackExceeded
+     && ends (runs (callee 100) (limits := { slots := 108 })) (·.slots == #[7])⟩,
+   ⟨"call_indirect: reaches an element", ends (indirect 1) (·.slots == #[5])⟩,
+   ⟨"call_indirect: outside the table", trapsWith (indirect 4) .tableOutOfBounds (·.fuel == 9998)⟩,
+   ⟨"call_indirect: empty element", trapsWith (indirect 0) .uninitializedElement⟩,
+   ⟨"call_indirect: other signature", trapsWith (indirect 2) .indirectCallTypeMismatch⟩,
+   ⟨"start: runs first, on the same fuel", ends (runs #[func 0 0 #[.globalGet 0, .ret true],
+     .guest { type := { params := [], results := [] }, locals := 0, height := 1, code := #[c 3, .globalSet 0, .ret false] }]
+     (p := { start := some 1, glob := #[1] })) fun s => s.slots == #[3] && s.fuel == 10000 - 5⟩,
+   ⟨"segments: elements are checked first, and nothing is copied",
+     trapsWith (runs #[] (p := { elements := [(0, [0])], data := [(65536, ⟨#[1]⟩)] })) .tableOutOfBounds
+     && trapsWith (runs #[] (p := { data := [(0, ⟨#[1]⟩), (65536, ⟨#[1]⟩)] })) .memoryOutOfBounds fun s =>
+       s.mem.bytes[0]? == some 0⟩,
+   ⟨"segments: later data overwrites earlier data", ends (runs #[func 0 0 #[c 0, .load .w32 4 false 0, .ret true]]
+     (p := { data := [(0, ⟨#[1, 2, 3, 4]⟩), (1, ⟨#[9]⟩)] })) (·.slots == #[0x04030901])⟩]
+
+/-- Answers `fs_read` with bytes that count earlier exchanges. -/
+def counting : Env := fun hist _ =>
+  { result := UInt64.ofNat hist.length, bytes := ⟨Array.replicate 3 (UInt8.ofNat (hist.length + 0x41))⟩ }
+
+def hostExamples : List Example :=
+  -- fs_read(path = 0, 2, offset = 7, buf, cap)
+  let read (buf cap : UInt64) := #[c 0, c 2, .const .w64 7, c buf, c cap, .call 1]
+  let program (code : Array Instr) := #[func 0 0 (code ++ #[.ret true]), .host .fsRead, .host .fuelRemaining]
+  let go (code : Array Instr) (fuel := 10000) (limits : Limits := {}) :=
+    runs (program code) (fuel := fuel) (limits := limits) (p := { data := [(0, "ab".toUTF8)] }) (env := counting)
+  [⟨"host call: request, reply, history and cost", ends (go (read 16 3 ++ #[.drop] ++ read 1 3)) fun s =>
+     s.slots == #[1] && s.fuel == 10000 - (5 + 67) * 2 - 2 && s.calls == 2
+       && (s.mem.bytes.extract 0 4).toList == [0x61, 0x42, 0x42, 0x42]
+       && (s.mem.bytes.extract 16 20).toList == [0x41, 0x41, 0x41, 0]
+       && s.hist.map (fun e => (e.request.scalars, e.request.inputs.map (·.toList), e.request.cap))
+         == [([7], [[0x61, 0x62]], 3), ([7], [[0x61, 0x62]], 3)]⟩,
+   ⟨"host call: a reply longer than the buffer gives TOO_LARGE", ends (go (read 16 2)) fun s =>
+     s.slots == #[errno 4] && (s.mem.bytes.extract 16 20).toList == [0, 0, 0, 0] && s.hist.length == 1⟩,
+   ⟨"host call: the reply buffer must be in bounds", trapsWith (go (read 65534 3)) .memoryOutOfBounds fun s =>
+     s.hist.isEmpty && s.calls == 0⟩,
+   ⟨"host call: a request buffer must be in bounds", trapsWith
+     (go #[c 65535, c 2, .const .w64 7, c 0, c 3, .call 1]) .memoryOutOfBounds⟩,
+   ⟨"fuel_remaining: after its own cost", ends (go #[.call 2]) (·.slots == #[9935])⟩,
+   ⟨"trap order: fuel, then the call limit, then bounds",
+     let none : Limits := { hostCalls := 0 }
+     trapsWith (go (read 65534 3) (fuel := 71) none) .outOfFuel (·.fuel == 66)
+       && trapsWith (go (read 65534 3) (limits := none)) .hostCallLimit
+       && trapsWith (go (read 65534 3)) .memoryOutOfBounds⟩]
+
 def main : IO UInt32 := do
   let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples ++ numericExamples
-    ++ controlExamples
+    ++ controlExamples ++ memoryInstrExamples ++ callExamples ++ hostExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"
