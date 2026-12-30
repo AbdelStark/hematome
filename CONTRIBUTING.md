@@ -16,7 +16,7 @@ The Lean model in `spec/` is the reference, and the Blood implementation follows
 1. The spec change updates the model, the proofs, `spec/VERSION` and the golden vectors in `parity/golden/`.
 2. The implementation change moves the pinned version in `vm/spec_version.blood` and makes parity pass.
 
-One pull request never changes both `spec/` or `parity/golden/` and a core package. There is no override. [RFC-0012](docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#spec-lock) gives the reasons.
+One pull request never changes both `spec/` or `parity/golden/` and a core package. CI computes this from the changed paths, there is no override, and a file moved out of `spec/` counts as a change to it. Check a branch with `node tools/spec-lock.mjs origin/main`. [RFC-0012](docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#spec-lock) gives the reasons.
 
 ## Run the gates
 
