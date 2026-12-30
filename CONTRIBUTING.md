@@ -90,7 +90,7 @@ node tools/wasm-size.mjs hematome.wasm
 node --test web/probe.test.mjs
 ```
 
-With the same variables and the converted corpus, `node parity/wasm/run.mjs` compares the machine as WebAssembly with native code. [parity/README.md](parity/README.md#webassembly) explains it. `node escapes/wasm.mjs` does the same for the escape cases. `node escapes/replay.mjs` records the escape cases and the example on both targets, and replays the transcripts of each target on the other.
+With the same variables and the converted corpus, `node parity/wasm/run.mjs` compares the machine as WebAssembly with native code. [parity/README.md](parity/README.md#webassembly) explains it. `node escapes/wasm.mjs` does the same for the escape cases. `node escapes/replay.mjs` records the escape cases, the example and runs with planned faults on both targets, and replays the transcripts of each target on the other.
 
 CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that does not match `tools/downloads.sha256`.
 

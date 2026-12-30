@@ -1,0 +1,83 @@
+/// Faults of the host that a plan decides, for tests. They are below the policy, so the recorder keeps
+/// them like any other answer, and a replay does not need the plan.
+namespace hematome.trace
+
+@derive(Copy, Eq, Show)
+pub enum Fault {
+    None
+    Timeout
+    Unreachable
+    Io
+    /// A read of a file gives at most `keep` bytes. Other calls have no fault.
+    Truncate { keep: u32 }
+}
+
+pub service FaultPlan {
+    /// The fault for a call. `call` counts the calls that one layer gets, from 0, and `import` is the
+    /// number of the function as in a `Record`.
+    fn next(call: u64, import: u8) -> Fault
+}
+
+/// Gives a fault to about `per_mille` of 1,000 calls. It depends only on the arguments, so a seed gives
+/// the same faults on each target.
+pub layer FaultPlan.Seeded(seed: u64, per_mille: u32): FaultPlan {
+    fn next(call: u64, import: u8) -> Fault {
+        let word = std.rand.splitmix_word(std.rand.splitmix_word(seed, import.to_u64()), call)
+        if word % 1000 >= per_mille.to_u64() { return .None }
+        let rest = word / 1000
+        match import {
+            0 => match rest % 3 {
+                0 => .Timeout
+                1 => .Unreachable
+                _ => .Io
+            }
+            1 => if rest % 2 == 1 { .Truncate { keep: (rest / 2 % 64).to_u32() } } else { .Io }
+            _ => .Io
+        }
+    }
+}
+
+/// The transport below, with the faults of the plan. A request with a fault is not sent.
+pub layer NetTransport.Faulted: hematome.cap.NetTransport needs { hematome.cap.NetTransport, FaultPlan } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        let error: hematome.cap.CapError = match FaultPlan.next(calls.fetch_add(1, .Relaxed), 0) {
+            .None | .Truncate { .. } => return hematome.cap.NetTransport.send(move request, max_reply)?
+            .Timeout => .Timeout
+            .Unreachable => .Unreachable
+            .Io => .Io
+        }
+        request.finish()
+        fail error
+    }
+}
+
+/// The store below, with the faults of the plan. A call that fails does not get to the store. Files have
+/// no timeouts, so each fault except `Truncate` is `Io`.
+pub layer FsStore.Faulted: hematome.cap.FsStore needs { hematome.cap.FsStore, FaultPlan } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn read(mount: u32, path: hematome.taint.Cleared, offset: u64, max: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        let fault = FaultPlan.next(calls.fetch_add(1, .Relaxed), 1)
+        if is_failure(fault) { fail hematome.cap.CapError.Io }
+        let bytes = hematome.cap.FsStore.read(mount, path, offset, max)?
+        if fault is .Truncate { keep } { bytes.truncate(keep.to_u64()) }
+        move bytes
+    }
+    fn write(mount: u32, path: hematome.taint.Cleared, offset: u64, move data: hematome.taint.Cleared, how: hematome.cap.WriteHow) -> u32 fails { hematome.cap.CapError } {
+        if is_failure(FaultPlan.next(calls.fetch_add(1, .Relaxed), 2)) {
+            data.finish()
+            fail hematome.cap.CapError.Io
+        }
+        hematome.cap.FsStore.write(mount, path, offset, move data, how)?
+    }
+    fn stat(mount: u32, path: hematome.taint.Cleared) -> hematome.cap.FileInfo fails { hematome.cap.CapError } {
+        if is_failure(FaultPlan.next(calls.fetch_add(1, .Relaxed), 3)) { fail hematome.cap.CapError.Io }
+        hematome.cap.FsStore.stat(mount, path)?
+    }
+    fn list(mount: u32, path: hematome.taint.Cleared, start: u32, max: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        if is_failure(FaultPlan.next(calls.fetch_add(1, .Relaxed), 4)) { fail hematome.cap.CapError.Io }
+        hematome.cap.FsStore.list(mount, path, start, max)?
+    }
+}
+
+priv fn is_failure(f: Fault) -> bool { !(f is .None || f is .Truncate { .. }) }

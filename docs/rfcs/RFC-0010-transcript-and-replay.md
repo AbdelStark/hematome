@@ -165,7 +165,13 @@ pub layer NetTransport.Faulted: NetTransport needs { NetTransport, FaultPlan } {
 pub layer FsStore.Faulted: FsStore needs { FsStore, FaultPlan } { .. }
 ```
 
-Faults are injected below the policy, so a faulted run records like any other and replays without the plan. `Truncate` applies to file reads only. The seeded plan uses SplitMix64. The bloodline integration is a `FaultPlan` layer in `bridge`. hematome owns the interface because bloodline's effects describe messages and disks between simulated nodes, not HTTP requests.
+Faults are injected below the policy, so a faulted run records like any other and replays without the plan.
+
+- The services do not know the number of a host call. `call` therefore counts the calls that one layer gets, from 0. `import` is the number that a record has.
+- A call that fails does not get to the layer below, so it has no effect there. `Truncate` applies to file reads only, and a read then gives at most `keep` bytes. Files have no timeouts, so `Timeout` and `Unreachable` are `Io` for a file.
+- The seeded plan uses SplitMix64. With `word(seed, k)` for output `k` of the generator, the fault comes from `w = word(word(seed, import), call)`. There is one if `w % 1000 < per_mille`. `w / 1000` then chooses the kind.
+
+The bloodline integration is a `FaultPlan` layer in `bridge`. hematome owns the interface because bloodline's effects describe messages and disks between simulated nodes, not HTTP requests.
 
 ### Failure modes
 

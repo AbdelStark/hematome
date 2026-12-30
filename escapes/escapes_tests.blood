@@ -160,3 +160,19 @@ test "a denial as an error code does not change how a leak ends" {
         }
     }
 }
+
+test "a run with faults replays without the plan" {
+    let module = std.text.from_hex(READER)?
+    // How often each result was there: a whole read, a cut one, a failed one, and three errors of the network.
+    let seen = [0u64; 6]
+    for seed in 0u64..1000 {
+        let (outcome, t) = record_faults(module, seed) catch { r => fail std.Malformed { at: seed } }
+        assert outcome.ending is .Returned { .. } && t.records.len() == 8
+        assert hematome.sandbox.replay(module, t.encode(), true)? == outcome
+        for r in t.records {
+            if r.import == 1 { seen[if r.result == 64 { 0 } else if r.result >= 0 { 1 } else { 2 }] += 1 }
+            if r.import == 0 && r.result < 0 { seen[if r.result == -5 { 3 } else if r.result == -6 { 4 } else { 5 }] += 1 }
+        }
+    }
+    assert seen.all({ n => n > 100 })
+}

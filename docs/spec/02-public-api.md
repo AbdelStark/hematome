@@ -51,6 +51,7 @@ The caller chooses behavior by providing layers. The same `invoke` runs live, in
 | Deny everything | `Offline`, which has `Net.DenyAll`, `Fs.DenyAll`, `Clock.DenyAll` and `Secret.DenyAll`, and `Fuel.Fixed` |
 | Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Policed` over `ClockSource.Virtual` |
 | Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore`, `Clock.Policed` over `host.WallClock` |
+| Test with faults | `trace.NetTransport.Faulted` and `trace.FsStore.Faulted` between a policy and its transport or store, with a `trace.FaultPlan` such as `FaultPlan.Seeded` |
 | Record | Any of the above, with `invoke_recorded` for `invoke` |
 | Replay | None. `replay` has no `needs` row |
 

@@ -26,6 +26,10 @@ pub fn export_example(module: [u8], manifest: [u8], granted: u64, skew: u64, mut
     copy(example_transcript(module, manifest, granted == 1, skew), mut out)
 }
 
+/// The transcript of a run with the faults of a seed.
+@export("hmtest_faults")
+pub fn export_faults(module: [u8], seed: u64, mut out: [u8]) -> u64 { copy(faulted_transcript(module, seed), mut out) }
+
 /// How the replay of a transcript ended.
 @export("hmtest_replay")
 pub fn export_replay(module: [u8], transcript: [u8], mut out: [u8]) -> u64 { copy(std.bytes.of_str(replayed(module, transcript)), mut out) }

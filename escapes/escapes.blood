@@ -40,7 +40,8 @@ priv fn run_all() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fa
     failed == 0 && !names.is_empty()
 }
 
-/// Writes a module and its transcript for each case, and for the example, which `replay.mjs` puts there.
+/// Writes a module and its transcript for each case, for the example, which `replay.mjs` puts there, and
+/// for runs with faults.
 priv fn record_all(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for e in std.sys.Fs.list(CASES)? {
         let module = std.sys.Fs.read("$CASES/${e.name}/guest.wasm")?
@@ -51,6 +52,11 @@ priv fn record_all(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.M
     std.sys.Fs.write("$dir/example.hmtr", example_transcript(module, manifest, true, 0))?
     std.sys.Fs.write("$dir/example-denied.hmtr", example_transcript(module, manifest, false, 0))?
     std.sys.Fs.write("$dir/example-denied.wasm", module)?
+    let reader = std.text.from_hex(READER)?
+    for seed in 0u64..20 {
+        std.sys.Fs.write("$dir/faults-$seed.hmtr", faulted_transcript(reader, seed))?
+        std.sys.Fs.write("$dir/faults-$seed.wasm", reader)?
+    }
 }
 
 /// Replays each transcript in `dir` and writes how it ended.

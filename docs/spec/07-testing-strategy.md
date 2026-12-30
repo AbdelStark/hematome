@@ -41,7 +41,7 @@ Per pull request: all golden vectors plus 2,000 generated modules. Nightly: 50,0
 
 The same runner executes conformance, golden vectors and replay on native code and on `wasm32-unknown-unknown` under Node.js. Outputs are compared as bytes.
 
-The `replay` gate records every escape case and the example on both targets. The transcripts must be equal as bytes, and each target replays those of the other with the same outcome. A replay takes the time from the transcript, so only the comparison of the transcripts can find a clock that differs. The gate therefore also records with a clock that is wrong by one nanosecond, and fails if it does not see that.
+The `replay` gate records every escape case, the example and 20 runs with planned faults on both targets. The transcripts must be equal as bytes, and each target replays those of the other with the same outcome. A replay takes the time from the transcript, so only the comparison of the transcripts can find a clock that differs. The gate therefore also records with a clock that is wrong by one nanosecond, and fails if it does not see that.
 
 ## CI gates
 
