@@ -6,3 +6,7 @@ name = "Hematome"
 
 [[lean_lib]]
 name = "Statements"
+
+[[lean_exe]]
+name = "hematome-spec-tests"
+root = "Tests"

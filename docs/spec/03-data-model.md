@@ -64,6 +64,48 @@ Codes are stable across releases and appear in transcripts, step traces and the 
 | 13 | `ExfiltrationBlocked` | Credential material found in a request or reply |
 | 14 | `HostCallLimit` | `max_host_calls` or `max_transcript_bytes` reached |
 
+## Load error codes
+
+`LoadError.Decode` and `LoadError.Invalid` carry these numbers, and the CLI and the model report them. Parity compares the class of an error, which is malformed or invalid, and its code.
+
+A malformed module (`DecodeCode`):
+
+| Code | Name | Cause |
+|---|---|---|
+| 1 | `UnexpectedEnd` | The input or section ends inside an item |
+| 2 | `BadMagic` | The first four bytes are not `\0asm` |
+| 3 | `BadVersion` | The version is not 1 |
+| 4 | `IntegerTooLong` | LEB128: the last byte that fits the type announces another byte |
+| 5 | `IntegerTooLarge` | LEB128: unused bits of the last byte that fits are wrong |
+| 6 | `LengthOutOfBounds` | A size or count exceeds the remaining bytes |
+| 7 | `UnknownSection` | Section id above 11 |
+| 8 | `SectionOrder` | A section is repeated or out of order |
+| 9 | `SectionSize` | A section has bytes left over |
+| 10 | `MalformedUtf8` | A name is not UTF-8 |
+| 11 | `BadType` | A byte that should name a type does not |
+| 12 | `BadFlag` | A flag, kind or reserved byte has an undefined value |
+| 13 | `CodeCount` | Function and code sections differ in length |
+| 14 | `BadBody` | A function body has bytes left over, or an `else` without its `if` |
+| 15 | `UnknownOpcode` | Opcode outside WebAssembly 1.0 |
+| 16 | `UnsupportedFloat` | Floating-point type or opcode |
+| 17 | `Limit` | A structural limit is exceeded |
+
+The offset of an error is that of the item that is wrong. For LEB128 it is the offending byte, and for a length it is the first byte after the length.
+
+An invalid module (`InvalidCode`):
+
+| Code | Name | Code | Name |
+|---|---|---|---|
+| 1 | `TypeMismatch` | 10 | `Alignment` |
+| 2 | `UnknownType` | 11 | `ImmutableGlobal` |
+| 3 | `UnknownFunc` | 12 | `ConstantRequired` |
+| 4 | `UnknownTable` | 13 | `DuplicateExport` |
+| 5 | `UnknownMemory` | 14 | `MultipleTables` |
+| 6 | `UnknownGlobal` | 15 | `MultipleMemories` |
+| 7 | `UnknownLocal` | 16 | `BoundsOrder` |
+| 8 | `UnknownLabel` | 17 | `MemorySize` |
+| 9 | `ResultArity` | 18 | `StartType` |
+
 ## Guest error codes
 
 Host imports return a non-negative result or one of these negative `i64` values.

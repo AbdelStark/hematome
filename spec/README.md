@@ -7,6 +7,7 @@ The reference model of the hematome machine, in Lean 4.37.0 without external lib
 | `Hematome.lean`, `Hematome/` | The model and its proofs |
 | `Statements.lean` | Every protected theorem, restated in full and proven by the model's theorem |
 | `Gate.lean` | Checks the axioms of everything in `Statements.lean` |
+| `Tests.lean` | Evaluated examples |
 | `gate/` | Script that runs all proof gates, and its tests |
 
 ## Gates
@@ -14,6 +15,7 @@ The reference model of the hematome machine, in Lean 4.37.0 without external lib
 ```sh
 cd spec
 lake build                          # the model and the statements
+lake exe hematome-spec-tests        # evaluated examples
 node gate/gate.mjs                  # all proof gates
 node --test 'gate/*.test.mjs'       # tests of the gates themselves
 ```

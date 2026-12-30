@@ -70,6 +70,8 @@ jobs:
           tar --zstd -xf "$HOME/lean/$archive" -C "$HOME/lean" --strip-components 1
           echo "$HOME/lean/bin" >> "$GITHUB_PATH"
       - run: node spec/gate/gate.mjs
+      - run: lake --wfail exe hematome-spec-tests
+        working-directory: spec
       - run: node --test 'spec/gate/*.test.mjs'
 
   blood:
