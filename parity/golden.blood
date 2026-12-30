@@ -32,9 +32,9 @@ priv fn argument(text: str) -> u64 fails { BadVector } {
     std.num.parse_u64(digits) catch { _ => fail BadVector { what: "not an argument: $text" } }
 }
 
-/// Runs the vectors in `dir` and returns their number and one line for each that differs.
+/// Runs the vectors in `dir` and returns their number and a report for each that differs.
 pub fn golden(dir: str) -> (u64, Vec<str>)
-needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadTrace } {
     let vectors = std.json.decode<Vec<Vector>>(std.sys.Fs.read_text("$dir/index.json")?)?
     let different: Vec<str> = []
     for v in vectors {
@@ -61,18 +61,11 @@ needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         let same = std.text.to_hex(std.crypto.sha256(got).to_vec()) == v.sha256
         if v.stored {
             let want = std.sys.Fs.read("$dir/${v.name}.hmst")?
-            if got != want { different.push("${v.name}: differs from its trace at record ${first_difference(want, got)}") }
+            if diff(want, got)? is .Some(report) { different.push("${v.name}: A is the model, B is the machine\n$report") }
             else if !same { different.push("${v.name}: its trace does not have the hash in index.json") }
         } else if !same {
             different.push("${v.name}: differs")
         }
     }
     (vectors.len(), different)
-}
-
-/// The number of the first record that differs in two traces that are not equal.
-priv fn first_difference(a: [u8], b: [u8]) -> u64 {
-    let at = 0
-    while at < a.len() && at < b.len() && a[at] == b[at] { at += 1 }
-    if at < 40 { 0 } else { (at - 40) / 64 }
 }

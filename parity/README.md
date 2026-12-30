@@ -68,6 +68,27 @@ node --test parity/golden.test.mjs     # every opcode and trap code still occurs
 
 `golden.mjs` refuses to run if `spec/` has changes that are not committed. Never edit the directory by hand: CI writes it again and fails if the result differs. [The spec lock](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#spec-lock) applies to it.
 
+## Differences
+
+```sh
+blood run parity -- diff A B
+```
+
+This prints the first record in which two step traces differ, the names of the fields that differ, and the five records before it, which are equal. For example, with a machine that compares unsigned numbers in `i32.lt_s`:
+
+```
+     step=17 func=0 op=17 opcode=local.get write=none slots=4 fuel=999982 top=2147483648 at=0 value=0 width=0 depth=1
+     step=18 func=0 op=18 opcode=i32.ne write=none slots=3 fuel=999981 top=1 at=0 value=0 width=0 depth=1
+     step=19 func=0 op=19 opcode=drop write=none slots=2 fuel=999980 top=0 at=0 value=0 width=0 depth=1
+     step=20 func=0 op=20 opcode=local.get write=none slots=3 fuel=999979 top=0 at=0 value=0 width=0 depth=1
+     step=21 func=0 op=21 opcode=local.get write=none slots=4 fuel=999978 top=2147483648 at=0 value=0 width=0 depth=1
+record 22, different: top
+  A  step=22 func=0 op=22 opcode=i32.lt_s write=none slots=3 fuel=999977 top=0 at=0 value=0 width=0 depth=1
+  B  step=22 func=0 op=22 opcode=i32.lt_s write=none slots=3 fuel=999977 top=1 at=0 value=0 width=0 depth=1
+```
+
+[RFC-0012](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#step-trace-format) explains the fields. The exit code is 0 if the traces are equal, 1 if they differ, and 2 if a file cannot be read or is not a trace. `golden` prints the same report.
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.

@@ -1,0 +1,95 @@
+namespace hematome.parity
+
+/// A trace of six steps and a state record, before the final record.
+priv fn sample() -> Vec<u8> {
+    let t: Vec<u8> = Vec.filled(HEADER + 8 * RECORD, 0)
+    let start: [u8; 8] = [0x48, 0x4D, 0x53, 0x54, 1, 0, 1, 0]
+    for i in 0..8u64 { t[i] = start[i] }
+    for n in 0..6 {
+        std.bytes.store_u64_le_slice(mut t, record(n), n)
+        std.bytes.store_u16_le_slice(mut t, record(n) + 16, 0x6A)
+    }
+    std.bytes.store_u64_le_slice(mut t, record(6), 0xFFFFFFFFFFFFFFFE)
+    std.bytes.store_u64_le_slice(mut t, record(7), 0xFFFFFFFFFFFFFFFF)
+    t
+}
+
+priv fn record(n: u64) -> u64 { HEADER + n * RECORD }
+
+/// The report for the sample and a copy with another byte.
+priv fn changed(at: u64) -> str fails { BadTrace } {
+    let b = sample()
+    b[at] ^= 1
+    let .Some(report) = diff(sample(), b)? else { assert false }
+    report
+}
+
+priv fn names_fields(title: str, start: u64, names: [(str, u64)]) fails { BadTrace } {
+    for (name, at) in names { assert changed(start + at)?.contains("$title, different: $name\n") }
+}
+
+test "each field is reported by its name" {
+    names_fields("header", 0, [("version", 4), ("cost_table", 7), ("module", 8), ("module", 39)])?
+    names_fields("record 5", record(5), [
+        ("step", 0), ("func", 8), ("op", 12), ("opcode", 16), ("write", 18), ("slots", 20), ("fuel", 31), ("top", 32)
+        ("at", 40), ("value", 48), ("width", 56), ("depth", 63)
+    ])?
+    names_fields("record 6", record(6), [("steps", 8), ("memory", 16), ("memory", 39), ("slots", 40), ("slots", 63)])?
+    names_fields("record 7", record(7), [
+        ("func", 8), ("op", 12), ("ending", 16), ("zero", 18), ("slots", 20), ("fuel", 24), ("result", 32), ("pages", 40)
+        ("memory", 48), ("memory", 63)
+    ])?
+}
+
+test "opcodes, writes and endings have names, and five records come first" {
+    let b = sample()
+    b[record(5) + 16] = 0x6B
+    b[record(5) + 18] = 1
+    let .Some(report) = diff(sample(), b)? else { assert false }
+    let lines = report.lines()
+    assert lines.len() == 8 && lines[0].starts_with("     step=0 ") && lines[4].starts_with("     step=4 ")
+    assert lines[5] == "record 5, different: opcode, write"
+    assert lines[6].contains("opcode=i32.add write=none") && lines[7].contains("opcode=i32.sub write=memory")
+    let c = sample()
+    c[record(7) + 16] = 4
+    let .Some(ending) = diff(sample(), c)? else { assert false }
+    assert ending.contains("ending=return") && ending.contains("MemoryOutOfBounds")
+}
+
+test "traces of different length" {
+    let long = sample()
+    assert diff(long, long)?.is_none()
+    let short = long[0..record(3)].to_vec()
+    let .Some(report) = diff(short, long)? else { assert false }
+    assert report.contains("record 3, only in B\n  B  step=3 ")
+    let .Some(other) = diff(long, short)? else { assert false }
+    assert other.contains("record 3, only in A\n  A  step=3 ")
+    // One run ends where the other one continues.
+    let ended = short.clone()
+    ended.push_bytes(long[record(7)..])
+    let .Some(kinds) = diff(long, ended)? else { assert false }
+    assert kinds.contains("record 3, different kinds\n  A  step=3 ") && kinds.contains("\n  B  final ")
+}
+
+test "a file that is not a trace is refused" {
+    let t = sample()
+    for (bytes, why) in [
+        (t[0..0], BadTraceCode.NoHeader), (t[0..39], .NoHeader), (t[1..], .NoHeader), (t[0..41], .PartOfRecord), (t[0..t.len() - 1], .PartOfRecord)
+    ] {
+        assert (try diff(t, bytes)).err() == .Some(BadTrace { why })
+        assert (try diff(bytes, t)).err() == .Some(BadTrace { why })
+    }
+}
+
+test "every opcode of the integer profile has a name" {
+    let names: std.Set<str> = std.Set.new()
+    let count = 0u64
+    for code in 0..=0x105u16 {
+        let name = opcode_name(code)
+        if name == "$code" { continue }
+        names.insert(name)
+        count += 1
+    }
+    // The 100 opcodes that can complete a step, and `unreachable`.
+    assert count == names.len() && count == 101
+}

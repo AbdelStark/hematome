@@ -113,7 +113,7 @@ The generator reports opcode and trap coverage. CI fails if any opcode or any tr
 
 ### Comparison
 
-`hematome-parity diff A B` prints the first differing record with decoded fields, the instruction, and the five records before it. A failing seed is minimized by removing functions, then instructions, while the difference persists.
+`blood run parity -- diff A B` prints the first differing record with decoded fields, the instruction, and the five records before it. The exit code is 0 for equal traces, 1 for a difference, and 2 for a file that is not a trace. A failing seed is minimized by removing functions, then instructions, while the difference persists.
 
 ### Spec lock
 

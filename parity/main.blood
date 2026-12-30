@@ -1,7 +1,7 @@
 /// The hematome-parity command. `README.md` describes it.
 namespace hematome.parity
 
-const USAGE: str = "usage: blood run parity -- conformance [--supplement]\n       blood run parity -- golden"
+const USAGE: str = "usage: blood run parity -- conformance [--supplement]\n       blood run parity -- golden\n       blood run parity -- diff A B"
 const CORPUS: str = ".cache/corpus"
 
 /// A script as far as its files are concerned.
@@ -63,15 +63,39 @@ priv fn supplement() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
 }
 
 /// Returns whether the machine equals every golden vector.
-priv fn golden_vectors() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn golden_vectors() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadTrace } {
     let (count, different) = golden("parity/golden/${hematome.vm.SPEC_VERSION}")?
     for d in different { std.sys.Stdio.eprintln(d) }
     std.sys.Stdio.write_out("golden: $count vectors, ${different.len()} different\n")?
     count != 0 && different.is_empty()
 }
 
+/// Compares two trace files. The result is that of `diff`: 0 if they are equal, 1 if not, and 2 if one
+/// cannot be read.
+priv fn diff_files(a: str, b: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        match diff(std.sys.Fs.read(a)?, std.sys.Fs.read(b)?)? {
+            .Some(report) => {
+                std.sys.Stdio.write_out("$report\n")?
+                1
+            }
+            .None => 0
+        }
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            2
+        }
+        BadTrace { why } => {
+            std.sys.Stdio.eprintln("not a step trace: $why")
+            2
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
+    if args.len() == 3 && args[0] == "diff" { return diff_files(args[1], args[2]) }
     let command = std.text.join(args, " ")
     try {
         let ok = match command {

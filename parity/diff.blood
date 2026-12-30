@@ -1,0 +1,119 @@
+/// Finds and prints the first difference of two step traces (RFC-0012).
+namespace hematome.parity
+
+/// Not a step trace.
+@derive(Copy, Eq, Show)
+pub struct BadTrace { pub why: BadTraceCode }
+@derive(Copy, Eq, Show)
+pub enum BadTraceCode { NoHeader, PartOfRecord }
+
+const HEADER: u64 = 40
+const RECORD: u64 = 64
+/// Records to print before the first one that differs.
+const CONTEXT: u64 = 5
+
+/// A field of a record: offset and width in bytes. Eight bytes or less are a number.
+priv struct Field { name: str, at: u64, width: u64 }
+
+priv fn fields(of: [(str, u64, u64)]) -> Vec<Field> { [Field { name: name.clone(), at, width } for (name, at, width) in of] }
+
+priv fn header_fields() -> Vec<Field> { fields([("version", 4, 2), ("cost_table", 6, 2), ("module", 8, 32)]) }
+
+/// The fields of the record at `at`. Its first eight bytes say which kind it is.
+priv fn record_fields(trace: [u8], at: u64) -> Vec<Field> {
+    match std.bytes.load_u64_le(trace, at) {
+        0xFFFFFFFFFFFFFFFF => fields([
+            ("final", 0, 8), ("func", 8, 4), ("op", 12, 4), ("ending", 16, 2), ("zero", 18, 2), ("slots", 20, 4)
+            ("fuel", 24, 8), ("result", 32, 8), ("pages", 40, 8), ("memory", 48, 16)
+        ])
+        0xFFFFFFFFFFFFFFFE => fields([("state", 0, 8), ("steps", 8, 8), ("memory", 16, 24), ("slots", 40, 24)])
+        _ => fields([
+            ("step", 0, 8), ("func", 8, 4), ("op", 12, 4), ("opcode", 16, 2), ("write", 18, 2), ("slots", 20, 4)
+            ("fuel", 24, 8), ("top", 32, 8), ("at", 40, 8), ("value", 48, 8), ("width", 56, 4), ("depth", 60, 4)
+        ])
+    }
+}
+
+priv fn little_endian(trace: [u8], at: u64, width: u64) -> u64 {
+    let n = 0u64
+    for i in 0..width { n |= trace[at + i].to_u64() << (8 * i) }
+    n
+}
+
+/// The value of a field of the record at `at`, with names for opcodes, write kinds and endings.
+priv fn value(trace: [u8], at: u64, f: Field) -> str {
+    let start = at + f.at
+    if f.width > 8 { return std.text.to_hex(trace[start..start + f.width].to_vec()) }
+    let n = little_endian(trace, start, f.width)
+    match f.name {
+        "opcode" => opcode_name(n.to_u16())
+        "write" if n < 6 => {
+            let kinds: [str; 6] = ["none", "memory", "local", "global", "grow", "reply"]
+            kinds[n].clone()
+        }
+        "ending" => {
+            for t in TRAPS { if t.code().to_u64() == n { return "$t" } }
+            if n == 0 { "return" } else { "$n" }
+        }
+        "final" | "state" => ""
+        _ => "$n"
+    }
+}
+
+const TRAPS: [hematome.vm.Trap; 14] = [
+    .Unreachable, .IntegerDivideByZero, .IntegerOverflow, .MemoryOutOfBounds, .TableOutOfBounds, .UninitializedElement
+    .IndirectCallTypeMismatch, .OutOfFuel, .CallDepthExceeded, .ValueStackExceeded, .MemoryLimitExceeded, .CapabilityDenied
+    .ExfiltrationBlocked, .HostCallLimit
+]
+
+/// One line with every field of the record at `at`.
+priv fn describe(trace: [u8], at: u64, of: [Field]) -> str {
+    let parts: Vec<str> = []
+    for f in of {
+        let v = value(trace, at, f)
+        parts.push(if v == "" { f.name.clone() } else { "${f.name}=$v" })
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn check_trace(trace: [u8]) fails { BadTrace } {
+    if trace.len() < HEADER || !std.bytes.starts_with(trace, [0x48, 0x4D, 0x53, 0x54]) { fail BadTrace { why: .NoHeader } }
+    if (trace.len() - HEADER) % RECORD != 0 { fail BadTrace { why: .PartOfRecord } }
+}
+
+/// The names of the fields that differ, and the two records.
+priv fn report(a: [u8], b: [u8], at: u64, of: [Field]) -> str {
+    let names = [f.name.clone() for f in of if a[at + f.at..at + f.at + f.width] != b[at + f.at..at + f.at + f.width]]
+    "different: ${std.text.join(names, ", ")}\n  A  ${describe(a, at, of)}\n  B  ${describe(b, at, of)}"
+}
+
+/// Describes the first difference of two traces, after up to five records that they share. None if
+/// they are equal.
+pub fn diff(a: [u8], b: [u8]) -> Option<str> fails { BadTrace } {
+    check_trace(a)?
+    check_trace(b)?
+    if a[0..HEADER] != b[0..HEADER] { return .Some("header, ${report(a, b, 0, header_fields())}") }
+    let at = HEADER
+    while at < a.len() && at < b.len() && a[at..at + RECORD] == b[at..at + RECORD] { at += RECORD }
+    if at == a.len() && at == b.len() { return .None }
+    let n = (at - HEADER) / RECORD
+    let lines: Vec<str> = []
+    for i in n - std.num.min(n, CONTEXT)..n {
+        let start = HEADER + i * RECORD
+        lines.push("     ${describe(a, start, record_fields(a, start))}")
+    }
+    let kind = "record $n"
+    if at == a.len() || at == b.len() {
+        let (name, longer) = if at == a.len() { ("B", b) } else { ("A", a) }
+        lines.push("$kind, only in $name\n  $name  ${describe(longer, at, record_fields(longer, at))}")
+    } else {
+        let of = record_fields(a, at)
+        let other = record_fields(b, at)
+        if of[0].name == other[0].name {
+            lines.push("$kind, ${report(a, b, at, of)}")
+        } else {
+            lines.push("$kind, different kinds\n  A  ${describe(a, at, of)}\n  B  ${describe(b, at, other)}")
+        }
+    }
+    .Some(std.text.join(lines, "\n"))
+}
