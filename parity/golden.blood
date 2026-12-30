@@ -32,6 +32,22 @@ priv fn argument(text: str) -> u64 fails { BadVector } {
     std.num.parse_u64(digits) catch { _ => fail BadVector { what: "not an argument: $text" } }
 }
 
+/// The trace of the machine for a vector, or why the module was refused. `script` is empty if the vector
+/// has no host script.
+priv fn run_vector(v: Vector, module: [u8], script: [u8]) -> Result<Vec<u8>, str> fails { std.Malformed } {
+    let host = if v.host { HostScript.read(script)? } else { HostScript {} }
+    try {
+        let args: Vec<u64> = []
+        for a in v.args { args.push(argument(a)?) }
+        .Ok(trace_run(module, "run", args, v.fuel, host, false)?)
+    } catch {
+        hematome.wasm.DecodeError { code, at } => .Err("$code at $at")
+        hematome.wasm.ValidationError { code, at } => .Err("$code at $at")
+        hematome.vm.MemoryTooLarge { pages } => .Err("$pages pages at the start")
+        BadVector { what } => .Err(what)
+    }
+}
+
 /// Runs the vectors in `dir` and returns their number and a report for each that differs.
 pub fn golden(dir: str) -> (u64, Vec<str>)
 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadTrace } {
@@ -39,17 +55,8 @@ needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadTr
     let different: Vec<str> = []
     for v in vectors {
         let module = std.sys.Fs.read("$dir/${v.module}.wasm")?
-        let script = if v.host { HostScript.read(std.sys.Fs.read("$dir/${v.name}.hmhs")?)? } else { HostScript {} }
-        let run: Result<Vec<u8>, str> = try {
-            let args: Vec<u64> = []
-            for a in v.args { args.push(argument(a)?) }
-            .Ok(trace_run(module, "run", args, v.fuel, script, false)?)
-        } catch {
-            hematome.wasm.DecodeError { code, at } => .Err("$code at $at")
-            hematome.wasm.ValidationError { code, at } => .Err("$code at $at")
-            hematome.vm.MemoryTooLarge { pages } => .Err("$pages pages at the start")
-            BadVector { what } => .Err(what)
-        }
+        let script: Vec<u8> = if v.host { std.sys.Fs.read("$dir/${v.name}.hmhs")? } else { [] }
+        let run = run_vector(v, module, script)?
         let got = match move run {
             .Ok(trace) => trace
             .Err(why) => {

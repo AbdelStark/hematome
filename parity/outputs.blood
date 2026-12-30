@@ -1,0 +1,52 @@
+/// One line of text for each run that must have the same result on every target. Nothing here touches
+/// the system, so that the native command and the WebAssembly module share it.
+namespace hematome.parity
+
+priv fn hash(bytes: [u8]) -> str { std.text.to_hex(std.crypto.sha256(bytes).to_vec()) }
+
+/// The module that `fuzz` builds for a seed, and what the machine does with it.
+pub fn seed_output(seed: u64) -> str {
+    let s = subject(seed, .None)
+    let outcome = match run_machine(s.module, s.case.args) {
+        .Ran(trace) => "ran, trace of ${trace.len()} bytes ${hash(trace)}"
+        .Refused { class, why } => "$class, $why"
+    }
+    "seed $seed: module ${hash(s.module)}, $outcome\n"
+}
+
+/// The trace of the golden vector number `n` in `index.json`.
+pub fn golden_output(index: str, n: u64, module: [u8], script: [u8]) -> str fails { std.json.Bad, std.Malformed } {
+    let v = std.json.decode<Vec<Vector>>(index)?[n]
+    let outcome = match run_vector(v, module, script)? {
+        .Ok(trace) => "trace of ${trace.len()} bytes ${hash(trace)}"
+        .Err(why) => why
+    }
+    "golden ${v.name}: $outcome\n"
+}
+
+/// The report of the conformance runner about one script. `skipped` is the text of `skipped.json`, and
+/// `modules` has a length of 32 bits and the contents for each file that `script_files` lists.
+pub fn script_output(name: str, json: str, modules: [u8], skipped: str) -> str fails { std.json.Bad, std.Malformed } {
+    let files: Map<str, Vec<u8>> = Map.new()
+    let at = 0u64
+    for f in script_files(json)? {
+        let (bytes, end) = sized(modules, at)?
+        files.insert(f.clone(), move bytes)
+        at = end
+    }
+    let all = std.json.decode<Map<str, Vec<Skipped>>>(skipped)?
+    let none: Vec<Skipped> = []
+    let here: view Vec<Skipped> = all.get_view(name) ?? none
+    let r = run_script(json, files, here.view_of())?
+    let failed = if r.failures.is_empty() { "" } else { ": ${std.text.join(r.failures, "; ")}" }
+    "conformance $name: ${r.passed} passed, ${r.skipped} skipped, ${r.refused} refused, ${r.failures.len()} failed$failed\n"
+}
+
+/// The files that the commands of a script name, in order, except those of quoted text.
+pub fn script_files(json: str) -> Vec<str> fails { std.json.Bad } {
+    let files: Vec<str> = []
+    for c in std.json.decode<FileList>(json)?.commands {
+        if c.filename is .Some(f) && c.class != "text" { files.push(f.clone()) }
+    }
+    files
+}

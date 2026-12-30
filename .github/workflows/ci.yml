@@ -135,6 +135,14 @@ jobs:
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: blood run parity -- conformance
       - run: blood run parity -- conformance --supplement
+      # The machine as WebAssembly gives the same outputs.
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-18 lld-18
+      - run: node parity/wasm/run.mjs
+        env:
+          BLOOD_CC: /usr/bin/clang-18
+          BLOOD_WASM_LD: /usr/bin/wasm-ld-18
       # The model, on the same scripts.
       - run: |
           archive=lean-4.37.0-linux.tar.zst

@@ -1,0 +1,33 @@
+/// The outputs of the parity runner as exports, for `wasm/run.mjs`. Each copies its line to `out` and
+/// returns the length of the line, which can be greater than `out`.
+namespace hematome.parity
+
+priv fn put_line(mut out: [u8], line: str) -> u64 {
+    let bytes = std.bytes.of_str(line)
+    for i in 0..std.num.min(bytes.len(), out.len()) { out[i] = bytes[i] }
+    bytes.len()
+}
+
+@export("hmtest_seed")
+pub fn export_seed(seed: u64, mut out: [u8]) -> u64 { put_line(mut out, seed_output(seed)) }
+
+@export("hmtest_golden")
+pub fn export_golden(index: [u8], n: u64, module: [u8], script: [u8], mut out: [u8]) -> u64 {
+    let line = try { golden_output(std.text.from_utf8_slice(index)?, n, module, script)? } catch {
+        std.json.Bad { .. } => "golden $n: index.json is malformed\n"
+        std.Malformed { .. } => "golden $n: the host script is malformed\n"
+    }
+    put_line(mut out, line)
+}
+
+@export("hmtest_script")
+pub fn export_script(name: [u8], json: [u8], modules: [u8], skipped: [u8], mut out: [u8]) -> u64 {
+    let line = try {
+        let text = std.text.from_utf8_slice(json)?
+        script_output(std.text.from_utf8_slice(name)?, text, modules, std.text.from_utf8_slice(skipped)?)?
+    } catch {
+        std.json.Bad { .. } => "conformance: a script or skipped.json is malformed\n"
+        std.Malformed { .. } => "conformance: the modules are malformed\n"
+    }
+    put_line(mut out, line)
+}

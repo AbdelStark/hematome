@@ -187,6 +187,24 @@ The numbers are the vectors and modules that differ. `fuzz` stops after 10.
 
 The bugs are text replacements in [`mutants.mjs`](mutants.mjs). A test in CI fails if one of them no longer applies, and then the replacement has to follow the source.
 
+## WebAssembly
+
+```sh
+node parity/corpus.mjs
+node parity/wasm/run.mjs          # and the first 500 generated modules
+node parity/wasm/run.mjs 5000     # or more
+```
+
+The machine must give the same results as native code and as WebAssembly. The script builds this package for `wasm32-unknown-unknown`, checks that the module has no imports, and runs it in Node.js. It compares the outputs with those of `blood run parity -- outputs COUNT` as bytes. There is one line for each run:
+
+| Run | Contents of the line |
+|---|---|
+| Script of the corpus or a supplement | Assertions that passed and were skipped, modules that were refused, and all failures |
+| Golden vector | Length and SHA-256 of the trace |
+| Generated module, in the mode of its seed | SHA-256 of the module, and the trace with state hashes or the reason of the refusal |
+
+The generator runs on both sides, so this also shows that a seed gives the same module everywhere. [`outputs.blood`](outputs.blood) has the code that both targets share, and [`exports.blood`](exports.blood) the exports, which only this script uses. The build needs the Clang and `wasm-ld` of [CONTRIBUTING.md](../CONTRIBUTING.md#run-the-gates).
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.
