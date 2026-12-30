@@ -39,6 +39,7 @@ FR7 lists three properties to prove. FR8 makes the model the reference for every
 | `Hematome/Numeric.lean` | Trap codes and integer operations |
 | `Hematome/Machine.lean` | Flat code, state, cost, `step` |
 | `Hematome/Run.lean` | T1, `run`, T2, instantiation and entry |
+| `Hematome/Safety.lean` | Accessed and written ranges, T3 |
 | `Hematome/Cap.lean` | Requests, grants, `allows`, environments |
 | `Hematome/Trace.lean` | Step-trace encoding |
 | `Main.lean` | The `hematome-spec` executable |
@@ -114,7 +115,7 @@ theorem run_halts :
 
 /-- T3: accesses are in bounds, and bytes outside the written range do not change. -/
 theorem step_mem_safe : step cfg env s = .next t →
-  (∀ a ∈ accesses cfg s, a.addr + a.width ≤ s.mem.bytes.size) ∧
+  (∀ a ∈ accesses cfg s, a.addr + a.len ≤ s.mem.bytes.size) ∧
   (∀ i, i < s.mem.bytes.size → ¬ Written cfg env s i → t.mem.bytes[i]? = s.mem.bytes[i]?)
 
 /-- T4: environments that differ only on denied requests give equal results. -/
@@ -128,7 +129,7 @@ T2 counts successful steps. The final transition that returns or traps is not on
 
 ### What the theorems do not say
 
-- T3 could be satisfied by a model whose `accesses` function under-reports. `accesses` is therefore defined from the same instruction match as `step`, and the proof-carrying primitives give an independent guarantee.
+- T3 could be satisfied by a model whose `accesses` function under-reports. `accesses` is therefore defined by the same instruction match as `step`, and the proof-carrying primitives give an independent guarantee.
 - T4 covers denied requests. Allowed requests may reveal anything the environment returns. The scanner appears in the model as a fixed predicate `leaks` in `Config`. When the `Secret` grant is absent, `leaks` is constantly false, so runs do not depend on secrets. When it is present, its verdict depends on them ([RFC-0009](RFC-0009-linear-taint-and-scanner.md#limits-of-the-claim)).
 
 The instances in `Statements.lean` meet the hypotheses of each theorem with a concrete module, so no theorem holds only because its premise is impossible.

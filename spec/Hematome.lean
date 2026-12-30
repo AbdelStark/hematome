@@ -3,6 +3,7 @@ import Hematome.Machine
 import Hematome.Mem
 import Hematome.Numeric
 import Hematome.Run
+import Hematome.Safety
 
 /-!
 # The hematome machine
