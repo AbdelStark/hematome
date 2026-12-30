@@ -34,7 +34,7 @@ priv fn judge_net(m: Manifest, bytes: [u8]) -> NetVerdict {
     }
     match net_verdict(m, request) {
         // shortcut: no request may use a secret, until the bearer checks of #55 are here.
-        (.Allowed, max_reply) => if request.auth is .Some(_) { .Denied { reason: .SecretUse } } else { .Allowed { max_reply } }
+        (.Allowed, .Some(rule)) => if request.auth is .Some(_) { .Denied { reason: .SecretUse } } else { .Allowed { max_reply: rule.max_reply_bytes } }
         (reason, _) => .Denied { reason }
     }
 }

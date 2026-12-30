@@ -4,5 +4,10 @@ Workspace {
         "host", "cli", "web", "bridge"
         "escapes", "parity", "bench"
     ]
+    // What the first-party `http` package brings with it, for `host` and `cli`.
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
     toolchain: "0.0.27"
 }

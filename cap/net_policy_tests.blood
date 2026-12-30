@@ -211,3 +211,11 @@ test "the policy allows what an independent matcher allows" {
     }
     assert allowed > 20000 && allowed < 150000
 }
+
+test "a reply has lowercase names in order, and equal names keep theirs" {
+    let headers: Vec<(Vec<u8>, Vec<u8>)> = [(b"X-B".to_vec(), b"2".to_vec()), (b"b".to_vec(), []), (b"x-b".to_vec(), b"1".to_vec())]
+    let bytes = encode_reply(404, move headers, b"no") ?? []
+    assert bytes == b"\x94\x01\x03\x00\x01\x00b\x00\x00\x00\x00\x03\x00x-b\x01\x00\x00\x002\x03\x00x-b\x01\x00\x00\x001\x02\x00\x00\x00no".to_vec()
+    let long: Vec<(Vec<u8>, Vec<u8>)> = [(std.bytes.of_str("x".repeat(65536)), [])]
+    assert encode_reply(200, move long, []) is .None
+}

@@ -73,7 +73,7 @@ Blood documents that its ownership checker still accepts some unsafe programs, a
 
 ## Supply chain
 
-- The core depends only on `std`. `host` adds first-party `http` packages at the pinned compiler tag.
+- The core depends only on `std`. `host` adds the first-party packages `http` and `tls` at the pinned compiler tag, and `package.lock` has their commit and hashes. `http` asks for `.Process` and `.Scheduler`, which `host` does not use itself.
 - CI actions are pinned by commit hash. The compiler archive is verified against a SHA-256 recorded in the repository.
 - Pages deployment uses a job with only `pages: write` and `id-token: write`.
 

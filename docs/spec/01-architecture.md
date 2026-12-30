@@ -12,8 +12,8 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `cap/` | Capability services, manifest, policy, in-memory layers | `taint` | `[]` | no |
 | `trace/` | Transcript codec, recorder, replayer, fault layers | `cap`, `taint` | `[]` | no |
 | `sandbox/` | Embedding facade; binds guest imports to `cap` services | all above | `[]` | no |
-| `host/` | Live adapters: directory-backed `Fs`, HTTP transport, OS clock | `cap`, `taint`, `http` | `[.Fs, .Net, .Clock, .Random]` | `std.os.Libc` only |
-| `cli/` | `hematome run`, `inspect`, `replay` | `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio]` | no |
+| `host/` | Live adapters: directory-backed `Fs`, HTTP transport, OS clock | `cap`, `taint`, `http`, `tls` | `[.Fs, .Net, .Clock, .Random, .Process, .Scheduler]` | `std.os.Libc` only |
+| `cli/` | `hematome run`, `inspect`, `replay` | `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio, .Process, .Scheduler]` | no |
 | `web/` | `@export` surface of `hematome.wasm` | `sandbox` | `[]` | exports only |
 | `bridge/` | Optional signer and fault-plan adapters for sibling libraries | `cap`, `trace` | `[]` | no |
 | `escapes/` | Adversarial modules and refusal cases | `sandbox` (test) | `[]` | no |

@@ -1,0 +1,87 @@
+/// Sends the requests of a guest over HTTP/1.1. See RFC-0006.
+namespace hematome.host
+
+/// The live transport. It sends only what `manifest` allows, with the limits of the rule, even without
+/// `Net.Policed` above it.
+///
+/// The client asks `HostLookup` once, refuses the host if one of its addresses is private, and connects
+/// to an address of that same answer, so a second answer cannot steer the connection. It follows no
+/// redirect. TLS is not audited.
+pub layer HttpTransport(manifest: view hematome.cap.Manifest): hematome.cap.NetTransport needs {
+    hematome.taint.Vault, http.HostLookup, tls.Tls, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+} {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { hematome.cap.CapError } {
+        defer request.finish()
+        exchange(manifest, request.view(), max_reply)?
+    }
+}
+
+priv fn exchange(manifest: hematome.cap.Manifest, bytes: [u8], max_reply: u32) -> Vec<u8> needs {
+    hematome.taint.Vault, http.HostLookup, tls.Tls, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots,
+} fails { hematome.cap.CapError } {
+    let request = hematome.cap.NetRequest.decode(bytes) ?? fail hematome.cap.CapError.Invalid
+    let rule = hematome.cap.net_rule(manifest, request) ?? fail hematome.cap.CapError.Invalid
+    let private = manifest.net is .Some(net) && net.allow_private_addresses
+    let limit = std.num.min(rule.max_reply_bytes, max_reply)
+    let ms = rule.timeout_ms.to_u64()
+
+    let message = http.ClientRequest.new(method_of(request.method), text(request.url)?)
+    defer http.internal.zeroize_client_request(mut message)
+    message.timeout = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+    message.max_response_bytes = limit.to_u64()
+    if !request.body.is_empty() { message.body = .Bytes { data: request.body.to_vec() } }
+    for h in request.headers { add(mut message.headers, text(h.name)?, h.value)? }
+    if request.auth is .Some(handle) { authorize(mut message.headers, handle)? }
+
+    // shortcut: a client for each request reads the system roots each time, keep one if that is too slow.
+    let reply = provide { http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: private }) } {
+        try { http.Client.execute(message)? } catch { e => fail failure(e) }
+    }
+    let headers: Vec<(Vec<u8>, Vec<u8>)> = []
+    for h in reply.headers.entries() { headers.push((std.bytes.of_str(h.name), h.value.clone())) }
+    let encoded = hematome.cap.encode_reply(reply.status, move headers, reply.body) ?? fail hematome.cap.CapError.TooLarge
+    if encoded.len() > limit.to_u64() { fail hematome.cap.CapError.TooLarge }
+    move encoded
+}
+
+priv fn method_of(m: hematome.cap.Method) -> http.Method {
+    match m {
+        .Get => .Get
+        .Head => .Head
+        .Post => .Post
+        .Put => .Put
+        .Patch => .Patch
+        .Delete => .Delete
+    }
+}
+
+priv fn text(bytes: [u8]) -> str fails { hematome.cap.CapError } {
+    try { std.text.from_utf8_slice(bytes)? } catch { _ => fail hematome.cap.CapError.Invalid }
+}
+
+priv fn add(mut headers: http.ClientHeaders, name: str, value: [u8]) fails { hematome.cap.CapError } {
+    try { headers.append_bytes(name, value)? } catch { _ => fail hematome.cap.CapError.Invalid }
+}
+
+/// Adds the header with the credential, and overwrites the copy that the vault made. The caller does
+/// that for `headers`, and the client for its own buffers.
+priv fn authorize(mut headers: http.ClientHeaders, handle: u32) needs { hematome.taint.Vault } fails { hematome.cap.CapError } {
+    let line: Vec<u8> = []
+    defer std.mem.volatile_zero(mut line)
+    if !hematome.taint.Vault.attach(handle, mut line) { fail hematome.cap.CapError.Invalid }
+    let name = "authorization"
+    add(mut headers, name, line[name.len() + 2..])?
+}
+
+/// The details stay here, because the guest gets only a code.
+priv fn failure(e: http.ClientError) -> hematome.cap.CapError {
+    match e {
+        .Request { kind, .. } => match kind {
+            .Timeout { .. } => .Timeout
+            .Dns { .. } | .PrivateAddress { .. } | .Connect { .. } | .Tls { .. } => .Unreachable
+            .InvalidUrl { .. } | .InvalidHeader { .. } => .Invalid
+            _ => .Io
+        }
+        .Response { kind, .. } => if kind is .BodyTooLarge { .. } { .TooLarge } else { .Io }
+    }
+}
