@@ -80,7 +80,7 @@ A scanner match ignores this field and always raises trap 13. If a match returne
 | Recorder | Caller cannot store the transcript | CLI exits 1 after the run and reports that the transcript was lost |
 | Replayer | Corrupt file | Decode error; nothing executes |
 | Replayer | Guest asks for something else | `Ending.Diverged` with record index and field |
-| Browser worker | Blood trap or worker crash | The page discards the worker, reports a defect, and starts a new one |
+| Browser worker | Blood trap or worker crash | The page reports a defect. The next run has a new instance, and a new worker if the old one crashed |
 
 ## Error text
 
