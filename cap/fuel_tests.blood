@@ -1,0 +1,9 @@
+namespace hematome.cap
+
+test "a fixed grant does not shrink" {
+    provide { Fuel.Fixed(5) } {
+        assert Fuel.grant() == 5
+        Fuel.settle(FuelReport { limit: 5, left: 0, steps: 5 })
+        assert Fuel.grant() == 5
+    }
+}

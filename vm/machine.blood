@@ -89,7 +89,7 @@ priv fn Machine.enter(
     mut m: Machine, mut slots: [u64], func: u32, f: hematome.wasm.Func, return_op: u64
 ) fails { Trap } {
     let locals = f.locals.to_u64()
-    let cost = (locals + 7) / 8
+    let cost = entry_cost(f.locals)
     if m.fuel < cost { fail Trap.OutOfFuel }
     m.fuel -= cost
     if m.frames.len() >= m.limits.max_call_depth.to_u64() { fail Trap.CallDepthExceeded }
@@ -146,8 +146,8 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
         m.steps = steps
     }
     loop {
-        if fuel == 0 { fail Trap.OutOfFuel }
-        fuel -= 1
+        if fuel < STEP_COST { fail Trap.OutOfFuel }
+        fuel -= STEP_COST
         let i = ops[pc]
         let next = pc + 1
         match i.code {
@@ -197,7 +197,7 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                     }
                     // The table index is still on the stack.
                     .Err(t) => {
-                        if t == .OutOfFuel { fuel += 1 }
+                        if t == .OutOfFuel { fuel += STEP_COST }
                         fail t
                     }
                 }

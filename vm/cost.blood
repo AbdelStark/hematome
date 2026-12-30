@@ -1,0 +1,23 @@
+/// Fuel costs. The table is part of the semantics: `docs/rfcs/RFC-0004-fuel-metering.md#cost-table-version-1`
+/// describes it, and the Lean model has the same numbers. A change to any of them needs a new version.
+namespace hematome.vm
+
+pub const COST_TABLE_VERSION: u32 = 1
+
+/// Any instruction. The costs below come on top of it.
+const STEP_COST: u64 = 1
+/// Each page that `memory.grow` adds: one unit per 64 zeroed bytes.
+const GROW_PAGE_COST: u64 = 1024
+/// A host call, next to the step.
+const HOST_CALL_COST: u64 = 64
+
+/// Entering a function, also from outside: one unit per eight declared locals, which are zeroed.
+@inline
+priv fn entry_cost(locals: u32) -> u64 { (locals.to_u64() + 7) / 8 }
+
+/// A host call including its step, from the bytes of its request and the size of its reply buffer.
+/// The guest pays for the size that it offers, so that the cost is known before the call.
+/// `fuel_remaining` is a host call without either, and returns the fuel that is left after its charge.
+pub fn host_call_cost(request: u64, reply: u64) -> u64 {
+    STEP_COST + HOST_CALL_COST + (request + 63) / 64 + (reply + 63) / 64
+}

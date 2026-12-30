@@ -1,0 +1,23 @@
+namespace hematome.cap
+
+/// How a run used its fuel.
+@derive(Copy, Eq, Show)
+pub struct FuelReport {
+    pub limit: u64
+    pub left: u64
+    pub steps: u64
+}
+
+/// Authority for the fuel of a run. The host asks once before instantiation and reports once at the
+/// end. In between, the interpreter counts in a register, because a service call per instruction
+/// costs several times as much (RFC-0004).
+pub service Fuel {
+    fn grant() -> u64
+    fn settle(report: FuelReport)
+}
+
+/// Grants the same amount to each run.
+pub layer Fuel.Fixed(limit: u64): Fuel {
+    fn grant() -> u64 { limit }
+    fn settle(report: FuelReport) { let _ = report }
+}
