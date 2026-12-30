@@ -1,11 +1,11 @@
 namespace hematome.sandbox
 
 /// Turns the host calls of a guest into calls of the capability services. `functions` are those of
-/// `link`, by function index. The request is a copy, and the reply goes to the guest only after success
+/// `link`, by function index, and `first` is the number of the next call. The request is a copy, and the reply goes to the guest only after success
 /// and after the recorder has it.
-layer HostBus.Guest(functions: view [HostFn], on_denied: hematome.cap.Denial): hematome.vm.HostBus
+layer HostBus.Guest(functions: view [HostFn], on_denied: hematome.cap.Denial, first: u64): hematome.vm.HostBus
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.trace.Recorder } {
-    let calls: std.cell.Cell<u64> = std.cell.Cell.new(0)
+    let calls: std.cell.Cell<u64> = std.cell.Cell.new(first)
 
     fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { functions[import].buffers(args) }
     fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult {

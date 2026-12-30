@@ -1,0 +1,174 @@
+/// One run of a guest, which can be done in slices. A slice never changes how the run ends.
+namespace hematome.sandbox
+
+/// What the machine does next.
+@derive(Copy, Eq)
+priv enum Phase { New, Starting, Running }
+
+/// An instance and the call that it is for.
+priv struct Activity {
+    machine: hematome.vm.Machine
+    func: u32
+    args: Vec<u64>
+    phase: Phase
+    trace: Option<hematome.vm.Trace>
+}
+
+priv fn new_activity(p: Program, func: u32, args: [hematome.vm.Value], limits: hematome.vm.Limits) -> Activity {
+    // `load` has checked the memory.
+    let machine = hematome.vm.Machine.new(p.code, limits, []) catch { hematome.vm.MemoryTooLarge { .. } => assert false }
+    Activity { machine: move machine, func, args: [a.slot() for a in args], phase: .New, trace: .None }
+}
+
+/// Goes on until the run ends, or until the machine has used up its fuel and more is held.
+priv fn advance(mut a: Activity, p: Program) -> Option<Outcome> needs { hematome.vm.HostBus } {
+    let taken = std.mem.replace(mut a.trace, .None)
+    if move taken is .Some(trace) {
+        let stop = advance_traced(mut a, p, mut trace)
+        a.trace = .Some(move trace)
+        return outcome_of(a, p, stop)
+    }
+    let stop = if a.phase == .New { a.machine.initialize(p.code) } else { a.machine.resume(p.code) }
+    if a.phase == .New { a.phase = .Starting }
+    if a.phase == .Starting && stop == .Finished {
+        a.phase = .Running
+        stop = a.machine.invoke(p.code, a.func, a.args)
+    }
+    outcome_of(a, p, stop)
+}
+
+/// The same with a trace.
+priv fn advance_traced(mut a: Activity, p: Program, mut trace: hematome.vm.Trace) -> hematome.vm.Stop needs { hematome.vm.HostBus } {
+    let stop = if a.phase == .New { a.machine.initialize_traced(p.code, mut trace) } else { a.machine.resume_traced(p.code, mut trace) }
+    if a.phase == .New { a.phase = .Starting }
+    if a.phase == .Starting && stop == .Finished {
+        a.phase = .Running
+        stop = a.machine.invoke_traced(p.code, a.func, a.args, mut trace)
+    }
+    stop
+}
+
+/// The outcome, or `None` for a pause.
+priv fn outcome_of(a: Activity, p: Program, stop: hematome.vm.Stop) -> Option<Outcome> {
+    let m: view hematome.vm.Machine = a.machine
+    if m.is_paused(stop) { return .None }
+    let results = p.code.module().types[p.code.signatures()[a.func]].results.view_of()
+    let ending: Ending = match stop {
+        .Finished => {
+            let values: Vec<hematome.vm.Value> = []
+            for i in 0..results.len() {
+                let slot = m.stack()[i]
+                values.push(if results[i] == .I32 { .I32 { bits: slot.to_u32() } } else { .I64 { bits: slot } })
+            }
+            .Returned { values: move values }
+        }
+        .Trapped { code } => .Trapped { code, site: m.site(p.code) }
+    }
+    .Some(Outcome {
+        ending: move ending, steps: m.steps(), fuel_left: m.fuel(), memory_pages: m.memory().pages().to_u32(), memory_sha256: m.memory().sha256(),
+        host_calls: m.host_calls().to_u64(),
+    })
+}
+
+/// A recorded run in slices, for a caller that has other work to do between them.
+pub struct Run {
+    priv activity: Activity
+    /// It has no ending before the run has one.
+    priv transcript: hematome.trace.Transcript
+    /// Bytes for more records.
+    priv room: u64
+}
+
+/// Prepares a call of `entry`. Nothing runs before the first `step`.
+pub fn Program.start(p: Program, entry: str, args: [hematome.vm.Value]) -> Run needs { hematome.cap.Fuel } fails { InvokeError } {
+    let func = entry_index(p, entry, args)?
+    let limits = p.limits
+    limits.fuel = std.num.min(hematome.cap.Fuel.grant(), limits.fuel)
+    let transcript = unsealed(p, entry, args, limits)
+    let activity = new_activity(p, func, args, limits)
+    activity.machine.hold()
+    Run { activity: move activity, room: record_room(transcript), transcript: move transcript }
+}
+
+/// Runs up to `max_steps` steps of the program that made this run. Gives the outcome at the end, and
+/// `None` before it. A run that has ended has no more steps, so do not call this again.
+///
+/// The layers are those of this call. One that counts starts again in each slice, such as `Clock.Policed`
+/// in virtual mode or a fault layer. The caller has to give it the count of the slices before.
+pub fn Run.step(mut r: Run, p: Program, max_steps: u64) -> Option<Outcome>
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } {
+    let limit = r.transcript.limits.fuel
+    let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
+    r.activity.machine.release(max_steps)
+    let outcome = provide { hematome.trace.Recorder.Memory(r.room, records) } { run_guest(mut r.activity, p, limit) }
+    for record in std.sync.Mutex.into_inner(move records) {
+        r.room -= record.size()
+        r.transcript.records.push(record.clone())
+    }
+    if outcome is .Some(o) { seal(mut r.transcript, o) }
+    move outcome
+}
+
+/// The host calls so far, and the ending if there is one.
+pub fn Run.transcript(r: Run) -> view hematome.trace.Transcript { r.transcript }
+
+/// Adds the steps from now on to `trace`.
+pub fn Run.observe(mut r: Run, move trace: hematome.vm.Trace) { r.activity.trace = .Some(move trace) }
+
+/// The header and the steps of the trace, or nothing without `observe`.
+pub fn Run.trace(r: Run) -> Vec<u8> { trace_bytes(r.activity) }
+
+priv fn trace_bytes(a: Activity) -> Vec<u8> { if a.trace is .Some(t) { t.bytes().to_vec() } else { [] } }
+
+/// A replay in slices. `replay` describes what it does.
+pub struct Replaying {
+    priv program: Program
+    priv activity: Activity
+    priv recorded: hematome.trace.Transcript
+    /// What this run would record, without the records.
+    priv now: hematome.trace.Transcript
+    priv progress: Replay
+    priv check_policy: bool
+}
+
+/// Prepares a replay. Nothing runs before the first `step`.
+pub fn start_replay(module: [u8], transcript: [u8], check_policy: bool) -> Replaying fails { ReplayError } {
+    let t = hematome.trace.Transcript.decode(transcript) catch { e => fail ReplayError.Transcript { error: e } }
+    if std.crypto.sha256(module) != t.module_sha256 { fail ReplayError.ModuleMismatch }
+    if t.cost_table.to_u32() != hematome.vm.COST_TABLE_VERSION { fail ReplayError.CostTable { version: t.cost_table } }
+    let p = load(module, Config { limits: t.limits, manifest: t.manifest.clone() }) catch { e => fail ReplayError.Load { error: e } }
+    let func = entry_index(p, t.entry, t.args) catch { e => fail ReplayError.Invoke { error: e } }
+    let now = unsealed(p, t.entry, t.args, t.limits)
+    let activity = new_activity(p, func, t.args, t.limits)
+    activity.machine.hold()
+    Replaying { program: move p, activity: move activity, recorded: move t, now: move now, progress: Replay { next: 0, used: 0, difference: .None }, check_policy }
+}
+
+/// Like `Run.step`, but it needs no service.
+pub fn Replaying.step(mut r: Replaying, max_steps: u64) -> Option<Outcome> {
+    r.activity.machine.release(max_steps)
+    let state = std.sync.Mutex.new(r.progress)
+    let outcome = provide { HostBus.Replayed(r.program.functions.view_of(), r.recorded, record_room(r.now), r.check_policy, state) } { advance(mut r.activity, r.program) }
+    r.progress = std.sync.Mutex.into_inner(move state)
+    let ended = outcome ?? return .None
+    seal(mut r.now, ended)
+    let Replay { next, difference, .. } = r.progress
+    let field: Option<hematome.trace.Field> = if difference is .Some(_) {
+        difference
+    } else if next < r.recorded.records.len() {
+        .Some(.RecordCount)
+    } else {
+        r.recorded.footer_difference(r.now)
+    }
+    if field is .Some(field) { ended.ending = .Diverged { record: next, field } }
+    .Some(move ended)
+}
+
+/// The transcript that this replays.
+pub fn Replaying.transcript(r: Replaying) -> view hematome.trace.Transcript { r.recorded }
+
+/// Adds the steps from now on to `trace`.
+pub fn Replaying.observe(mut r: Replaying, move trace: hematome.vm.Trace) { r.activity.trace = .Some(move trace) }
+
+/// The header and the steps of the trace, or nothing without `observe`.
+pub fn Replaying.trace(r: Replaying) -> Vec<u8> { trace_bytes(r.activity) }

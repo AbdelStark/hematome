@@ -125,7 +125,7 @@ fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, hematome.vm.Me
     let stop = hematome.vm.Stop.Finished
     let reply = std.bytes.of_str(plan.reply)
     let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
-    provide { Stub(log, reply.view_of(), plan.error), hematome.trace.Recorder.Memory(plan.room, records), HostBus.Guest(functions.view_of(), plan.on_denied) } {
+    provide { Stub(log, reply.view_of(), plan.error), hematome.trace.Recorder.Memory(plan.room, records), HostBus.Guest(functions.view_of(), plan.on_denied, 0) } {
         stop = m.initialize(v)
         for (f, args) in calls { if stop == .Finished { stop = m.invoke(v, 9 + index_of(functions, f), args) } }
     }
@@ -291,7 +291,7 @@ test "a denied request gets to no transport and is in the record" {
         provide {
             hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, hematome.cap.NetTransport.Logged(sent), hematome.cap.Net.Policed(manifest),
             hematome.cap.Fs.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, hematome.trace.Recorder.Memory(1000, records),
-            HostBus.Guest(functions.view_of(), .Trap)
+            HostBus.Guest(functions.view_of(), .Trap, 0)
         } {
             assert hematome.vm.HostBus.call(0, [0, request.len(), 100, 100], mut memory, 0) == .Trap { code: .CapabilityDenied }
         }
@@ -319,7 +319,7 @@ test "a list with a small buffer has each of 1,000 entries once" {
     let names: Vec<Vec<u8>> = []
     provide {
         hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, hematome.cap.FsStore.Memory(held), hematome.cap.Fs.Policed(manifest),
-        hematome.cap.Net.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap)
+        hematome.cap.Net.DenyAll, hematome.cap.Clock.DenyAll, hematome.cap.Secret.DenyAll, hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap, 0)
     } {
         assert m.initialize(v) == .Finished
         loop {
@@ -344,7 +344,7 @@ test "a step trace gets the number of bytes that the host wrote" {
     let memory = hematome.vm.Memory.new(1, 1)
     let functions: Vec<HostFn> = [.NetSend, .FsStat]
     let reply = std.bytes.of_str("REPLY")
-    provide { Stub(log, reply.view_of(), .None), hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap) } {
+    provide { Stub(log, reply.view_of(), .None), hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap, 0) } {
         assert hematome.vm.HostBus.call(0, [0, 0, 0, 9], mut memory, 0) == .Value { bits: 5, written: 5 }
         assert hematome.vm.HostBus.call(0, [0, 0, 0, 4], mut memory, 0) == .Value { bits: 0xFFFFFFFFFFFFFFFC, written: 0 }
         assert hematome.vm.HostBus.call(1, [0, 0, 0], mut memory, 0) == .Value { bits: 0, written: 16 }
@@ -359,7 +359,7 @@ test "arbitrary arguments end in a result or in a trap of the guest" {
     let rng = std.rand.seeded(58)
     let reply = std.bytes.of_str("REPLY")
     let finished = 0u64
-    provide { Stub(log, reply.view_of(), .None), hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap) } {
+    provide { Stub(log, reply.view_of(), .None), hematome.trace.Recorder.Off, HostBus.Guest(functions.view_of(), .Trap, 0) } {
         for _ in 0..2000 {
             let i = rng.below(TABLE.len())
             let args: Vec<u64> = []
