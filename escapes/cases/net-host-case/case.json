@@ -1,0 +1,10 @@
+{
+  "about": "The host is an allowed one in capitals. DNS ignores the case, so two spellings of one host could get different verdicts from different checks. The policy has one spelling and refuses the others.",
+  "replies": [
+    {
+      "status": 200,
+      "body": "reached"
+    }
+  ],
+  "expect": "trap 12, reason 107, function 1, op 4, steps 4, fuel left 926"
+}

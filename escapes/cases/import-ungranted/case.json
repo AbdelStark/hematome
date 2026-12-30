@@ -1,0 +1,4 @@
+{
+  "about": "The module imports the network, which the manifest does not grant, and never calls it. Loading fails, so there is no machine and no instruction runs.",
+  "expect": "not linked, code 4, import 1"
+}
