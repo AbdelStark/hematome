@@ -1,0 +1,460 @@
+/// Builds random valid modules from a seed. `README.md` describes the grammar and the weights.
+namespace hematome.parity
+
+/// Fuel for a generated module. RFC-0012 fixes it.
+pub const FUZZ_FUEL: u64 = 20000
+
+/// State of the generator. The second half belongs to the function that is being built.
+priv struct Gen {
+    rng: std.rand.Rng
+    types: Vec<hematome.wasm.FuncType>
+    /// Type of each function, which are all known before the first body.
+    funcs: Vec<u64>
+    globals: Vec<GuestGlobal>
+    table: u32
+    memory: bool
+
+    func: u64
+    /// Parameters and locals that code uses.
+    locals: Vec<hematome.wasm.ValType>
+    /// What a branch to each open label carries, innermost last.
+    labels: Vec<Option<hematome.wasm.ValType>>
+    /// Nodes that may still be added before only leaves follow.
+    budget: u64
+}
+
+/// A module and arguments for its function `run`.
+priv struct Case { guest: Guest, args: Vec<(hematome.wasm.ValType, u64)> }
+
+priv fn below(mut g: Gen, n: u64) -> u64 { g.rng.below(n) }
+/// True in `percent` of 100 cases.
+priv fn chance(mut g: Gen, percent: u64) -> bool { g.rng.below(100) < percent }
+
+/// An index into `weights`, each with the probability of its share.
+priv fn weighted(mut g: Gen, weights: [u64]) -> u64 {
+    let total = 0u64
+    for w in weights { total += w }
+    let left = g.rng.below(total)
+    for i in 0..weights.len() {
+        if left < weights[i] { return i }
+        left -= weights[i]
+    }
+    assert false
+}
+
+priv fn any_type(mut g: Gen) -> hematome.wasm.ValType { if chance(mut g, 50) { .I32 } else { .I64 } }
+
+/// Edge cases half of the time, and otherwise a number with a random count of bits.
+priv fn any_bits(mut g: Gen, t: hematome.wasm.ValType) -> u64 {
+    let edges: [u64; 14] = [
+        0, 1, 2, 7, 31, 63, 0x7F, 0x80, 0xFFFF, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF
+    ]
+    let bits = if chance(mut g, 50) { edges[below(mut g, 14)] } else { g.rng.next() >> below(mut g, 64) }
+    // The upper edges become -1 and the smallest number of an i32.
+    if t == .I64 { bits } else if bits == 0x8000000000000000 { 0x80000000 } else { bits & 0xFFFFFFFF }
+}
+
+priv fn constant_node(t: hematome.wasm.ValType, bits: u64) -> Node { Node { op: if t == .I32 { 0x41 } else { 0x42 }, imm: bits } }
+priv fn unary_node(op: u8, a: Node) -> Node { Node { op, operands: [a.clone()] } }
+priv fn binary_node(op: u8, move a: Node, move b: Node) -> Node { Node { op, operands: [move a, move b] } }
+
+/// The indices of `types` that are `t`.
+priv fn of_type(types: [hematome.wasm.ValType], t: hematome.wasm.ValType) -> Vec<u64> {
+    [i for i in 0..types.len() if types[i] == t]
+}
+
+priv fn result_of(g: Gen, type: u64) -> Option<hematome.wasm.ValType> {
+    if g.types[type].results.is_empty() { .None } else { .Some(g.types[type].results[0]) }
+}
+
+/// A constant, or a local or global of the type.
+priv fn leaf(mut g: Gen, t: hematome.wasm.ValType) -> Node {
+    let locals = of_type(g.locals, t)
+    if !locals.is_empty() && chance(mut g, 50) { return Node { op: 0x20, imm: locals[below(mut g, locals.len())] } }
+    let globals = [i for i in 0..g.globals.len() if g.globals[i].type.value == t]
+    if !globals.is_empty() && chance(mut g, 30) { return Node { op: 0x23, imm: globals[below(mut g, globals.len())] } }
+    constant_node(t, any_bits(mut g, t))
+}
+
+/// An expression of type `t`.
+priv fn expression(mut g: Gen, t: hematome.wasm.ValType, depth: u64) -> Node {
+    if depth == 0 || g.budget == 0 { return leaf(mut g, t) }
+    g.budget -= 1
+    let wide = t == .I64
+    let next = depth - 1
+    match weighted(mut g, [14, 9, 20, 6, 10, 13, 5, 12, 8, 5, 4, 3, 4, 1]) {
+        0 => leaf(mut g, t)
+        1 => {
+            // clz, ctz and popcnt, and for i64 also the two extensions.
+            let choice = below(mut g, if wide { 5 } else { 4 })
+            if choice < 3 {
+                let a = expression(mut g, t, next)
+                unary_node((if wide { 0x79u64 } else { 0x67 } + choice).to_u8(), a)
+            } else if wide {
+                let a = expression(mut g, .I32, next)
+                unary_node(if choice == 3 { 0xAC } else { 0xAD }, a)
+            } else {
+                let a = expression(mut g, .I64, next)
+                unary_node(0xA7, a)
+            }
+        }
+        2 => {
+            // Every operator but the four divisions.
+            let choice = below(mut g, 11)
+            let op = if choice < 3 { choice } else { choice + 4 }
+            let a = expression(mut g, t, next)
+            let b = expression(mut g, t, next)
+            binary_node((if wide { 0x7Cu64 } else { 0x6A } + op).to_u8(), move a, move b)
+        }
+        3 => division(mut g, t, next)
+        4 => {
+            // A comparison, which is an i32.
+            if wide {
+                let a = expression(mut g, t, next)
+                let b = expression(mut g, t, next)
+                let c = comparison(mut g, next)
+                return Node { op: 0x1B, operands: [move a, move b, move c] }
+            }
+            comparison(mut g, next)
+        }
+        5 if g.memory => access(mut g, t, next, false)
+        6 => {
+            let a = expression(mut g, t, next)
+            let b = expression(mut g, t, next)
+            let c = expression(mut g, .I32, next)
+            Node { op: 0x1B, operands: [move a, move b, move c] }
+        }
+        7 => structured(mut g, .Some(t), next)
+        8 | 9 => call_node(mut g, .Some(t), next)
+        10 => {
+            let locals = of_type(g.locals, t)
+            let a = expression(mut g, t, next)
+            if locals.is_empty() { a } else { Node { op: 0x22, imm: locals[below(mut g, locals.len())], operands: [move a] } }
+        }
+        11 => {
+            let targets = labels_with(g, .Some(t))
+            let a = expression(mut g, t, next)
+            if targets.is_empty() { return a }
+            let c = expression(mut g, .I32, next)
+            Node { op: 0x0D, imm: targets[below(mut g, targets.len())].to_u64(), operands: [move a, move c] }
+        }
+        12 if !wide && g.memory => {
+            if chance(mut g, 50) { return Node { op: 0x3F } }
+            // Mostly small, sometimes past the limit of the run or of any memory.
+            let pages = if chance(mut g, 70) { below(mut g, 3) } else { [256u64, 300, 65536, 0xFFFFFFFF][below(mut g, 4)] }
+            unary_node(0x40, constant_node(.I32, pages))
+        }
+        13 => exit(mut g, next)
+        _ => leaf(mut g, t)
+    }
+}
+
+priv fn comparison(mut g: Gen, depth: u64) -> Node {
+    let t = any_type(mut g)
+    let base = if t == .I32 { 0x45u64 } else { 0x50 }
+    let choice = below(mut g, 11)
+    let a = expression(mut g, t, depth)
+    if choice == 0 { return unary_node(base.to_u8(), a) }
+    let b = expression(mut g, t, depth)
+    binary_node((base + choice).to_u8(), move a, move b)
+}
+
+/// The divisor is odd in most cases, so that the run goes on.
+priv fn division(mut g: Gen, t: hematome.wasm.ValType, depth: u64) -> Node {
+    let base = if t == .I32 { 0x6Du64 } else { 0x7F }
+    let op = (base + below(mut g, 4)).to_u8()
+    if chance(mut g, 5) {
+        let bits = if t == .I32 { (0x80000000u64, 0xFFFFFFFFu64) } else { (0x8000000000000000u64, 0xFFFFFFFFFFFFFFFFu64) }
+        return binary_node(op, constant_node(t, bits.0), constant_node(t, bits.1))
+    }
+    let a = expression(mut g, t, depth)
+    let b = expression(mut g, t, depth)
+    if chance(mut g, 10) { return binary_node(op, move a, move b) }
+    let odd = binary_node(if t == .I32 { 0x72 } else { 0x84 }, move b, constant_node(t, 1))
+    binary_node(op, move a, move odd)
+}
+
+/// A load of type `t`, or a store. The address is in the first page, close to its end, or anything.
+priv fn access(mut g: Gen, t: hematome.wasm.ValType, depth: u64, store: bool) -> Node {
+    let ops: Vec<(u8, u32)> = match (t, store) {
+        (.I32, false) => [(0x28u8, 2u32), (0x2C, 0), (0x2D, 0), (0x2E, 1), (0x2F, 1)]
+        (.I64, false) => [(0x29, 3), (0x30, 0), (0x31, 0), (0x32, 1), (0x33, 1), (0x34, 2), (0x35, 2)]
+        (.I32, true) => [(0x36, 2), (0x3A, 0), (0x3B, 1)]
+        (.I64, true) => [(0x37, 3), (0x3C, 0), (0x3D, 1), (0x3E, 2)]
+    }
+    let (op, align) = ops[below(mut g, ops.len())]
+    let address = match weighted(mut g, [88, 9, 3]) {
+        0 => {
+            let a = expression(mut g, .I32, depth)
+            binary_node(0x71, move a, constant_node(.I32, 0x7FFF))
+        }
+        1 => constant_node(.I32, 65536 - below(mut g, 10))
+        _ => expression(mut g, .I32, depth)
+    }
+    let offset = match weighted(mut g, [60, 38, 2]) {
+        0 => 0
+        1 => below(mut g, 64).to_u32()
+        _ => (g.rng.next() >> 32).to_u32()
+    }
+    let operands: Vec<Node> = [move address]
+    if store { operands.push(expression(mut g, t, depth)) }
+    Node { op, offset, align: below(mut g, align.to_u64() + 1).to_u32(), operands: move operands }
+}
+
+/// The depths of the labels that carry `t`.
+priv fn labels_with(g: Gen, t: Option<hematome.wasm.ValType>) -> Vec<u32> {
+    let n = g.labels.len()
+    [d.to_u32() for d in 0..n if g.labels[n - 1 - d] == t]
+}
+
+/// `block`, `loop` or `if`. A loop counts a local down, so that it usually ends.
+priv fn structured(mut g: Gen, t: Option<hematome.wasm.ValType>, depth: u64) -> Node {
+    let op = [0x02u8, 0x03, 0x04][weighted(mut g, [35, 30, 35])]
+    let operands: Vec<Node> = []
+    if op == 0x04 { operands.push(expression(mut g, .I32, depth)) }
+    // A branch to a loop goes to its start and carries nothing.
+    g.labels.push(if op == 0x03 { .None } else { t })
+    let body = statements(mut g, depth)
+    let counters = of_type(g.locals, .I32)
+    if op == 0x03 && !counters.is_empty() {
+        let c = counters[below(mut g, counters.len())]
+        let less = binary_node(0x6B, Node { op: 0x20, imm: c }, constant_node(.I32, 1))
+        let small = binary_node(0x71, move less, constant_node(.I32, 7))
+        body.push(Node { op: 0x0D, imm: 0, operands: [Node { op: 0x22, imm: c, operands: [move small] }] })
+    }
+    if t is .Some(v) { body.push(expression(mut g, v, depth)) }
+    let other: Vec<Node> = []
+    if op == 0x04 && (t.is_some() || chance(mut g, 50)) {
+        other = statements(mut g, depth)
+        if t is .Some(v) { other.push(expression(mut g, v, depth)) }
+    }
+    g.labels.truncate(g.labels.len() - 1)
+    Node { op, result: t, operands: move operands, body: move body, other: move other }
+}
+
+/// A call of a function with the result `t`, directly or through the table. Most direct calls go to
+/// a later function, so that recursion does not take over.
+priv fn call_node(mut g: Gen, t: Option<hematome.wasm.ValType>, depth: u64) -> Node {
+    if g.table > 0 && chance(mut g, 35) {
+        let types = [i for i in 0..g.types.len() if result_of(g, i) == t]
+        if !types.is_empty() {
+            let type = types[below(mut g, types.len())]
+            let operands = arguments(mut g, type, depth)
+            // An element, or sometimes the one after the last.
+            let element = below(mut g, g.table.to_u64() + if chance(mut g, 10) { 1 } else { 0 })
+            operands.push(constant_node(.I32, element))
+            return Node { op: 0x11, imm: type, operands: move operands }
+        }
+    }
+    let first = if chance(mut g, 93) { g.func + 1 } else { 0 }
+    let funcs = [i for i in first..g.funcs.len() if result_of(g, g.funcs[i]) == t]
+    if funcs.is_empty() { return if t is .Some(v) { leaf(mut g, v) } else { Node { op: 0x01 } } }
+    let func = funcs[below(mut g, funcs.len())]
+    let type = g.funcs[func]
+    Node { op: 0x10, imm: func, operands: arguments(mut g, type, depth) }
+}
+
+priv fn arguments(mut g: Gen, type: u64, depth: u64) -> Vec<Node> {
+    let params = g.types[type].params.clone()
+    let nodes: Vec<Node> = []
+    for p in params { nodes.push(expression(mut g, p, depth)) }
+    nodes
+}
+
+/// An instruction after which nothing runs. It can stand for an operand of any type.
+priv fn exit(mut g: Gen, depth: u64) -> Node {
+    match weighted(mut g, [8, 40, 27, 25]) {
+        0 => Node { op: 0x00 }
+        1 => {
+            let label = below(mut g, g.labels.len())
+            let carried = g.labels[g.labels.len() - 1 - label]
+            Node { op: 0x0C, imm: label, operands: carry(mut g, carried, depth) }
+        }
+        2 => {
+            // The labels of a table all carry the same.
+            let default = below(mut g, g.labels.len())
+            let carried = g.labels[g.labels.len() - 1 - default]
+            let targets = labels_with(g, carried)
+            let labels: Vec<u32> = []
+            for _ in 0..below(mut g, 5) { labels.push(targets[below(mut g, targets.len())]) }
+            labels.push(default.to_u32())
+            let operands = carry(mut g, carried, depth)
+            operands.push(expression(mut g, .I32, depth))
+            Node { op: 0x0E, labels: move labels, operands: move operands }
+        }
+        _ => {
+            let carried = g.labels[0]
+            Node { op: 0x0F, operands: carry(mut g, carried, depth) }
+        }
+    }
+}
+
+/// Nested blocks around a `br_table` that leaves one of them, the form in which compilers emit a
+/// switch. The index is often one of the targets or just past them.
+priv fn switch(mut g: Gen, depth: u64) -> Node {
+    let blocks = 1 + below(mut g, 4)
+    for _ in 0..blocks { g.labels.push(.None) }
+    let index = expression(mut g, .I32, depth)
+    if chance(mut g, 70) { index = binary_node(0x71, move index, constant_node(.I32, 7)) }
+    let labels: Vec<u32> = []
+    for _ in 0..1 + below(mut g, 6) { labels.push(below(mut g, blocks).to_u32()) }
+    let body: Vec<Node> = [Node { op: 0x0E, labels: move labels, operands: [move index] }]
+    loop {
+        // One block for each label. The code after it is in the next one.
+        g.labels.truncate(g.labels.len() - 1)
+        let block = Node { op: 0x02, body: move body }
+        blocks -= 1
+        if blocks == 0 { return block }
+        body = [move block]
+        for _ in 0..1 + below(mut g, 3) { body.push(statement(mut g, depth)) }
+    }
+}
+
+priv fn carry(mut g: Gen, t: Option<hematome.wasm.ValType>, depth: u64) -> Vec<Node> {
+    let nodes: Vec<Node> = []
+    if t is .Some(v) { nodes.push(expression(mut g, v, depth)) }
+    nodes
+}
+
+priv fn statements(mut g: Gen, depth: u64) -> Vec<Node> {
+    let nodes: Vec<Node> = []
+    for _ in 0..below(mut g, 4) { nodes.push(statement(mut g, depth)) }
+    nodes
+}
+
+/// Code without a result.
+priv fn statement(mut g: Gen, depth: u64) -> Node {
+    if depth == 0 || g.budget == 0 { return Node { op: 0x01 } }
+    g.budget -= 1
+    let next = depth - 1
+    let t = any_type(mut g)
+    match weighted(mut g, [12, 25, 12, 20, 15, 10, 5, 2, 6, 1]) {
+        0 => {
+            let a = expression(mut g, t, next)
+            unary_node(0x1A, a)
+        }
+        1 => {
+            let locals = of_type(g.locals, t)
+            let a = expression(mut g, t, next)
+            if locals.is_empty() { unary_node(0x1A, a) } else { Node { op: 0x21, imm: locals[below(mut g, locals.len())], operands: [move a] } }
+        }
+        2 => {
+            let globals = [i for i in 0..g.globals.len() if g.globals[i].type.mutable && g.globals[i].type.value == t]
+            let a = expression(mut g, t, next)
+            if globals.is_empty() { unary_node(0x1A, a) } else { Node { op: 0x24, imm: globals[below(mut g, globals.len())], operands: [move a] } }
+        }
+        3 if g.memory => access(mut g, t, next, true)
+        4 => structured(mut g, .None, next)
+        5 => call_node(mut g, .None, next)
+        6 => {
+            let targets = labels_with(g, .None)
+            if targets.is_empty() { return Node { op: 0x01 } }
+            let c = expression(mut g, .I32, next)
+            Node { op: 0x0D, imm: targets[below(mut g, targets.len())].to_u64(), operands: [move c] }
+        }
+        7 => exit(mut g, next)
+        8 => switch(mut g, next)
+        _ => Node { op: 0x01 }
+    }
+}
+
+priv fn any_bounds(mut g: Gen, min: u32, limit: u32) -> hematome.wasm.Bounds {
+    let max: Option<u32> = match weighted(mut g, [50, 40, 10]) {
+        0 => .None
+        1 => .Some(min + below(mut g, 4).to_u32())
+        _ => .Some(limit)
+    }
+    hematome.wasm.Bounds { min, max }
+}
+
+/// The body of function `func`, and its locals.
+priv fn function(mut g: Gen, func: u64) -> GuestFunc {
+    let type = g.funcs[func]
+    let result = result_of(g, type)
+    g.func = func
+    g.locals = g.types[type].params.clone()
+    g.labels = [result]
+    g.budget = 60
+    let groups: Vec<(u32, hematome.wasm.ValType)> = []
+    for _ in 0..below(mut g, 4) {
+        let t = any_type(mut g)
+        let count = below(mut g, 4)
+        groups.push((count.to_u32(), t))
+        for _ in 0..count { g.locals.push(t) }
+    }
+    // Many locals reach the limit on slots by recursion. Code does not use them.
+    let heavy = chance(mut g, 2)
+    if heavy { groups.push(((2000 + below(mut g, 4000)).to_u32(), .I64)) }
+    let body: Vec<Node> = []
+    // Recursion without an end, before anything else.
+    if heavy || chance(mut g, 1) {
+        let operands = [leaf(mut g, p) for p in g.types[type].params.clone()]
+        let again = Node { op: 0x10, imm: func, operands: move operands }
+        body.push(if result.is_some() { unary_node(0x1A, again) } else { move again })
+    }
+    for _ in 0..1 + below(mut g, 4) { body.push(statement(mut g, 5)) }
+    if result is .Some(t) { body.push(expression(mut g, t, 5)) }
+    GuestFunc { type, locals: move groups, body: move body }
+}
+
+/// The module and arguments for a seed. Equal seeds give equal bytes on every target.
+priv fn generate(seed: u64) -> Case {
+    let g = Gen {
+        rng: std.rand.seeded(seed), types: [], funcs: [], globals: [], table: 0, memory: false
+        func: 0, locals: [], labels: [], budget: 0
+    }
+    // Equal types can occur twice, and are then the same type.
+    for _ in 0..1 + below(mut g, 5) {
+        let params: Vec<hematome.wasm.ValType> = []
+        for _ in 0..below(mut g, 4) { params.push(any_type(mut g)) }
+        let results: Vec<hematome.wasm.ValType> = []
+        if chance(mut g, 75) { results.push(any_type(mut g)) }
+        g.types.push(hematome.wasm.FuncType { params: move params, results: move results })
+    }
+    for _ in 0..1 + below(mut g, 6) { g.funcs.push(below(mut g, g.types.len())) }
+    for _ in 0..below(mut g, 5) {
+        let value = any_type(mut g)
+        let mutable = chance(mut g, 75)
+        g.globals.push(GuestGlobal { type: hematome.wasm.GlobalType { value, mutable }, init: any_bits(mut g, value) })
+    }
+    let table: Option<hematome.wasm.Bounds> = .None
+    let elements: Vec<Segment> = []
+    if chance(mut g, 80) {
+        g.table = 1 + below(mut g, 8).to_u32()
+        table = .Some(any_bounds(mut g, g.table, 0xFFFFFFFF))
+        for _ in 0..below(mut g, 4) {
+            let funcs: Vec<u8> = []
+            for _ in 0..below(mut g, g.table.to_u64() + 1) { funcs.push(below(mut g, g.funcs.len()).to_u8()) }
+            elements.push(segment(mut g, g.table.to_u64(), move funcs))
+        }
+    }
+    let memory: Option<hematome.wasm.Bounds> = .None
+    let data: Vec<Segment> = []
+    if chance(mut g, 95) {
+        g.memory = true
+        let min = weighted(mut g, [5, 75, 20]).to_u32()
+        memory = .Some(any_bounds(mut g, min, hematome.wasm.MAX_PAGES))
+        if min > 0 {
+            for _ in 0..below(mut g, 4) {
+                let bytes: Vec<u8> = []
+                for _ in 0..below(mut g, 24) { bytes.push(below(mut g, 256).to_u8()) }
+                data.push(segment(mut g, min.to_u64() * 65536, move bytes))
+            }
+        }
+    }
+    let funcs: Vec<GuestFunc> = []
+    for i in 0..g.funcs.len() { funcs.push(function(mut g, i)) }
+    let starts = [i for i in 0..g.funcs.len() if g.types[g.funcs[i]].params.is_empty() && result_of(g, g.funcs[i]).is_none()]
+    let start: Option<u64> = if !starts.is_empty() && chance(mut g, 30) { .Some(starts[below(mut g, starts.len())]) } else { .None }
+    let args: Vec<(hematome.wasm.ValType, u64)> = []
+    for p in g.types[g.funcs[0]].params.clone() { args.push((p, any_bits(mut g, p))) }
+    let Gen { types, globals, .. } = move g
+    Case { guest: Guest { types, funcs: move funcs, table, memory, globals, start, elements: move elements, data: move data }, args: move args }
+}
+
+/// A segment that ends at or before `size`, or in one of 200 cases one item after it.
+priv fn segment(mut g: Gen, size: u64, move bytes: Vec<u8>) -> Segment {
+    let room = size - bytes.len()
+    let offset = if g.rng.below(200) == 0 { room + 1 } else if chance(mut g, 20) { room } else { below(mut g, room + 1) }
+    Segment { offset: offset.to_u32(), bytes: move bytes }
+}
