@@ -13,9 +13,11 @@ hematome is an interpreter chosen for clarity and checkability. It will be much 
 | P3 | Metering overhead against the unmetered loop | percent | Provisional: 15 or less |
 | P4 | Peak host memory per instance, excluding guest pages | bytes | Provisional: 2 MiB or less |
 | P5 | Transcript size per 1,000 host calls, 64-byte replies | bytes | Derived from the format: at most 160,000 |
-| P6 | `hematome.wasm`, gzip level 9 | bytes | Provisional: 512 KiB or less |
+| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: 63,324, 110% of the baseline of 57,568 |
 
-"Provisional" means the number is a design target that nobody has measured. The first complete benchmark run on the reference runner replaces it with a measured baseline, and the change is recorded in the changelog. P6 then becomes a hard limit at 110% of its baseline. P1 to P4 remain warnings.
+"Provisional" means the number is a design target that nobody has measured. The first complete benchmark run on the reference runner replaces it with a measured baseline, and the change is recorded in the changelog. P1 to P4 remain warnings.
+
+P6 is a gate on every change: `node tools/wasm-size.mjs hematome.wasm` fails above the limit. The baseline is the size that the `wasm-build` job measured on 2026-12-30, with Clang 18 on Linux. At that time the module had only the exports that probe the toolchain, and not the interpreter. The change that adds the session exports of [RFC-0013](../rfcs/RFC-0013-browser-build-and-demo.md#exports) therefore sets a new baseline, here and in the script. The design target for the complete module stays 512 KiB. Any other change that exceeds the limit has to give its reason in the changelog when it raises the baseline.
 
 ## Evidence available today
 

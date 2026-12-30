@@ -13,5 +13,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 - Reference model in Lean: decoder, validator, machine, capability policy, and the executable `hematome-spec` that checks and runs modules and writes step traces
 - Proofs for the model: fuel decreases with each step, every run ends, memory accesses stay in bounds, and denied resources cannot influence a run
 - Gates for core purity, documentation links and the spec lock
-- `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section
+- Decoder and validator for the integer profile of WebAssembly 1.0, and the metered interpreter with step traces
+- Parity suite: the conformance corpus in the machine and in the model, golden vectors, generated modules that are compared with the model on each pull request and every night, and the same results from native code and WebAssembly
+- `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section and one for its size. The baseline is 57,568 bytes after gzip, for a module without the interpreter
 - CI on Linux x86-64 and macOS arm64 with a verified compiler archive
