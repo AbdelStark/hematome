@@ -1,0 +1,47 @@
+namespace hematome.vm
+
+/// Traps at the first heap allocation.
+@budget(max_heap_allocs: 0)
+priv fn launch_budgeted(mut m: Machine, v: hematome.wasm.Validated, args: [u64]) -> Stop { launch(mut m, v, 0, args) }
+
+/// Function 0 counts its parameter down. Each round takes a branch of a `br_table` and of an `if`,
+/// stores and loads, and calls function 1 directly and through the table. Function 1 recurses
+/// `parameter & 7` times, and its locals are zeroed at each entry.
+priv fn workload() -> hematome.wasm.Validated fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError } {
+    module([
+        Source { params: [I32], results: [I32], locals: [1, 1, I32], code: [
+            3, 0x40
+            2, 0x40, 2, 0x40, 0x20, 0, 0x41, 3, 0x71, 0x0E, 1, 0, 1, 0x0B, 0x23, 0, 0x41, 1, 0x6A, 0x24, 0, 0x0B
+            0x20, 0, 0x41, 1, 0x71, 4, 0x40, 0x41, 8, 0x20, 0, 0x36, 2, 0, 5, 0x41, 8, 0x28, 2, 0, 0x21, 1, 0x0B
+            0x20, 0, 0x41, 7, 0x71, 0x10, 1, 0x1A
+            0x20, 0, 0x41, 7, 0x71, 0x41, 2, 0x11, 1, 0, 0x1A
+            0x20, 0, 0x41, 1, 0x6B, 0x22, 0, 0x0D, 0, 0x0B
+            0x20, 1
+        ] }
+        Source { params: [I32], results: [I32], locals: [1, 9, I64], code: [
+            0x20, 0, 4, I32, 0x20, 0, 0x41, 1, 0x6B, 0x10, 1, 5, 0x41, 0, 0x0B
+        ] }
+    ])?
+}
+
+test "the loop does not allocate" {
+    let v = workload()?
+    for (fuel, want) in [(1u64 << 40, Stop.Finished), (5000, .Trapped { code: .OutOfFuel })] {
+        // Depth 9 is the most that the workload reaches, so the frames fill their buffer.
+        let m = Machine.new(v, Limits { fuel, max_call_depth: 9 }, [])?
+        m.table[2] = 2
+        assert launch_budgeted(mut m, v, [1000]) == want
+        if want == .Finished { assert m.globals()[0] == 250 && m.steps() > 50000 }
+    }
+}
+
+test "the allocation counter sees the loop" {
+    // A trace grows inside the loop. If this finds no allocation, the budget above proves nothing.
+    let v = workload()?
+    let m = Machine.new(v, Limits { fuel: 1 << 40 }, [])?
+    m.table[2] = 2
+    let trace = Trace.new([], false)
+    let before = std.perf.heap_allocs()
+    provide { HostBus.Unused } { assert m.invoke_traced(v, 0, [1000], mut trace) == .Finished }
+    assert std.perf.heap_allocs() > before
+}

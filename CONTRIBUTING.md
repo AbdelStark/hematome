@@ -64,6 +64,12 @@ CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that 
 - The manifest has `caps: []` and no `ffi`.
 - Code outside `*_tests.blood` does not name `std.sys`, `std.os`, `std.ffi`, `std.perf` or `std.Unsafe`, does not declare foreign functions, and does not use `f16`, `f32` or `f64`.
 
+The interpreter loop in `vm/machine.blood` is the hot path. [Section 08](docs/spec/08-performance-budget.md#rules-for-hot-paths) has the rules for it:
+
+- It performs no heap allocation. `vm/budget_tests.blood` runs a workload under `@budget(max_heap_allocs: 0)`, which traps at the first one. In Blood, `.clone()` and the accessors that return owned values, such as `Vec.get`, allocate. An instruction that the workload does not reach needs to be added to it.
+- `memory.grow` is the exception, because new pages have to come from somewhere. The guest pays for them.
+- Work for tracing goes into the `Tracer` implementation of `vm/trace.blood`, not into the loop.
+
 Two functions open a deliberate hole, and the gate limits their callers in every package, tests included:
 
 | Function | Only used in |
