@@ -50,7 +50,7 @@ priv fn compare64(op: u16, a: u64, b: u64) -> bool {
         0x56 => a > b
         0x57 => a.to_i64() <= b.to_i64()
         0x58 => a <= b
-        0x59 => a.to_i64() >= b.to_i64()
+        0x59 => a >= b
         _ => a >= b
     }
 }
