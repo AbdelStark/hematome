@@ -47,6 +47,7 @@ Every workload has a fixed budget of fuel and a known result, so a broken interp
 | `workloads/ID.wat`, `workloads/ID.wasm` | Source and module. `workloads.mjs` generates the source of `tiny` |
 | `workloads/manifest.json` | The [manifest](../docs/rfcs/RFC-0006-capability-manifest-and-policy.md) of all workloads |
 | `schema.json` | The format of a report, as a JSON Schema |
+| `results/native.json`, `results/wasm32.json` | The reports that the front page shows, once they exist |
 | `workloads.json` | Arguments, fuel and expected results. Written by `workloads.mjs` |
 
 After a change of a workload, write the modules and the results again:

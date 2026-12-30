@@ -133,15 +133,30 @@ test('the drawing on the front page equals the trace of the model', async () => 
   await page.until("return document.getElementById('hash').textContent.includes('It equals the trace of the Lean model')")
 })
 
-test('no page breaks a rule of accessibility that a program can check', async () => {
+test('the front page works with the keyboard, and does not move for a visitor who asked for that', async () => {
+  await page.open(server.url)
+  await page.js("window.moves = 0; const animate = Element.prototype.animate; Element.prototype.animate = function (...args) { window.moves += 1; return animate.apply(this, args) }")
+  // The second attempt reads past the end of memory.
+  await page.type('#attempts input:checked', '\uE015')
+  await page.type('#run', '\uE007')
+  await page.until("return document.getElementById('ending').textContent.includes('MemoryOutOfBounds')")
+  const last = await page.js("return document.getElementById('step').value")
+  await page.type('#step', '\uE012')
+  assert.equal(await page.js("return document.getElementById('step').value"), String(Number(last) - 1))
+  assert.equal(await page.js('return window.moves + document.getAnimations().length'), 0)
+})
+
+test('no page breaks a rule of accessibility that a program can check, or loads anything from elsewhere', async () => {
   const pages = readdirSync(dist, { recursive: true }).filter((file) => file.endsWith('.html')).map((file) => file.replaceAll('\\', '/'))
   assert.ok(pages.length > 40, `${pages.length} pages`)
   const found = []
+  const elsewhere = []
   for (const path of pages) {
     await (path === 'escape.html' ? visit(link('secret-query')) : page.open(server.url + path))
+    elsewhere.push(...await page.js("return performance.getEntriesByType('resource').map((r) => r.name).filter((name) => new URL(name).origin !== location.origin)"))
     await page.js(axe)
     const violations = await page.js("return axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }).then((r) => r.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}: ${n.failureSummary}`)))")
     found.push(...violations.map((v) => `${path}: ${v}`))
   }
-  assert.deepEqual(found, [])
+  assert.deepEqual([found, elsewhere], [[], []])
 })
