@@ -36,6 +36,8 @@ This names each metric whose median moved by more than 10% if the quartiles do n
 
 `metering_overhead` and `memory_per_instance` are only in the native report. `hematome.wasm` has no machine without charges, and the memory of a WebAssembly instance only grows.
 
+`metering_overhead` is only right if the compiler treats both loops alike. A helper of the loop in `vm` therefore needs `@inline(always)`: with the hint `@inline`, Clang inlined it in `unmetered`, which has one caller, and not in `vm`. To check this, compare the machine with an identical copy: leave out all replacements in `unmetered.mjs`, write the package again, and remove the check of the fuel in `time_unmetered`. The result should be about 0. It was −3.7% on an Apple M4 Max with Clang 23, so a change of a few points says nothing.
+
 Each result has the median and the quartiles of its samples. A noisy machine gives wide quartiles, so close other programs first.
 
 The machine without charges is `unmetered/`, a copy of `vm/` that `unmetered.mjs` writes. Only this package may use it, and a gate checks that. After a change of `vm/`, write it again with `node bench/unmetered.mjs`. A test fails if you forget.
