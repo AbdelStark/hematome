@@ -1,0 +1,380 @@
+/// Validator. See RFC-0002 and `docs/spec/03-data-model.md#load-error-codes`, which fixes the order
+/// of checks.
+namespace hematome.wasm
+
+const MAX_PAGES: u32 = 65536
+
+/// Operand types. `ANY` is the bottom type that unreachable code produces.
+const ANY: u8 = 0
+const I32: u8 = 1
+const I64: u8 = 2
+const NONE: u8 = 0
+
+priv fn tag(t: ValType) -> u8 { match t { .I32 => I32, .I64 => I64 } }
+
+priv fn invalid(code: InvalidCode) fails { ValidationError } {
+    fail ValidationError { func: NO_FUNC, at: 0, code }
+}
+
+/// A module that passed every check. Only `validate` can create one.
+pub struct Validated {
+    priv module: Module
+}
+
+/// Checks a whole module. Nothing has executed when this returns.
+pub fn validate(move module: Module) -> Validated fails { ValidationError } {
+    let m = move module
+    for t in m.types { if t.results.len() > 1 { invalid(.ResultArity)? } }
+    let s = space(m)?
+    for g in m.globals { constant(m, s, g.init, tag(g.type.value))? }
+    exports(m, s)?
+    if m.start is .Some(f) {
+        if f >= s.funcs.len() { invalid(.UnknownFunc)? }
+        let t = m.types[s.funcs[f]]
+        if t.params.len() + t.results.len() != 0 { invalid(.StartType)? }
+    }
+    for e in m.elements {
+        if e.table >= s.tables { invalid(.UnknownTable)? }
+        constant(m, s, e.offset, I32)?
+        for f in e.funcs { if f >= s.funcs.len() { invalid(.UnknownFunc)? } }
+    }
+    let imported = s.funcs.len() - m.funcs.len()
+    for i in 0..m.bodies.len() { function(m, s, imported + i, m.bodies[i])? }
+    for d in m.data {
+        if d.memory >= s.memories { invalid(.UnknownMemory)? }
+        constant(m, s, d.offset, I32)?
+    }
+    Validated { module: move m }
+}
+
+/// The index spaces, imports first.
+priv struct Space {
+    funcs: Vec<u32>
+    globals: Vec<GlobalType>
+    imported_globals: u64
+    tables: u32
+    memories: u32
+}
+
+priv fn in_order(b: Bounds) fails { ValidationError } {
+    if b.max is .Some(max) && b.min > max { invalid(.BoundsOrder)? }
+}
+
+priv fn memory_bounds(b: Bounds) fails { ValidationError } {
+    if b.min > MAX_PAGES || (b.max ?? 0) > MAX_PAGES { invalid(.MemorySize)? }
+    in_order(b)?
+}
+
+priv fn space(m: Module) -> Space fails { ValidationError } {
+    let s = Space { funcs: [], globals: [], imported_globals: 0, tables: 0, memories: 0 }
+    for i in m.imports {
+        match i.kind {
+            .Func { type } => {
+                if type >= m.types.len() { invalid(.UnknownType)? }
+                s.funcs.push(type)
+            }
+            .Table { bounds } => {
+                in_order(bounds)?
+                s.tables += 1
+            }
+            .Memory { bounds } => {
+                memory_bounds(bounds)?
+                s.memories += 1
+            }
+            .Global { type } => s.globals.push(type)
+        }
+    }
+    s.imported_globals = s.globals.len()
+    for t in m.funcs {
+        if t >= m.types.len() { invalid(.UnknownType)? }
+        s.funcs.push(t)
+    }
+    for b in m.tables { in_order(b)? }
+    for b in m.memories { memory_bounds(b)? }
+    for g in m.globals { s.globals.push(g.type) }
+    s.tables += m.tables.len().to_u32()
+    s.memories += m.memories.len().to_u32()
+    if s.tables > 1 { invalid(.MultipleTables)? }
+    if s.memories > 1 { invalid(.MultipleMemories)? }
+    s
+}
+
+/// Checks a constant expression of type `want`: a single instruction and its `end`. Only imported
+/// globals are in scope, because the others have no value yet.
+priv fn constant(m: Module, s: Space, e: Span, want: u8) fails { ValidationError } {
+    let got = NONE
+    for k in e.from..e.to {
+        let i = m.instrs[k]
+        let at = i.at.to_u64()
+        let next = match i.op {
+            0x41 => I32
+            0x42 => I64
+            0x23 => {
+                if i.imm >= s.imported_globals { fail ValidationError { func: NO_FUNC, at, code: .UnknownGlobal } }
+                let g = s.globals[i.imm]
+                if g.mutable { fail ValidationError { func: NO_FUNC, at, code: .ConstantRequired } }
+                tag(g.value)
+            }
+            0x0B => {
+                if got != want { fail ValidationError { func: NO_FUNC, at, code: .TypeMismatch } }
+                return
+            }
+            _ => fail ValidationError { func: NO_FUNC, at, code: .ConstantRequired }
+        }
+        if got != NONE { fail ValidationError { func: NO_FUNC, at, code: .TypeMismatch } }
+        got = next
+    }
+}
+
+priv fn exports(m: Module, s: Space) fails { ValidationError } {
+    for e in m.exports {
+        let (count, code) = match e.kind {
+            .Func => (s.funcs.len(), InvalidCode.UnknownFunc)
+            .Table => (s.tables.to_u64(), InvalidCode.UnknownTable)
+            .Memory => (s.memories.to_u64(), InvalidCode.UnknownMemory)
+            .Global => (s.globals.len(), InvalidCode.UnknownGlobal)
+        }
+        if e.index >= count { invalid(code)? }
+    }
+    let order: Vec<u32> = [i.to_u32() for i in 0..m.exports.len()]
+    order.sort_by { a, b => m.exports[a].name.cmp(m.exports[b].name) }
+    for i in 1..order.len() {
+        if m.exports[order[i]].name == m.exports[order[i - 1]].name { invalid(.DuplicateExport)? }
+    }
+}
+
+/// An open block.
+@derive(Copy)
+priv struct Block {
+    op: u8
+    /// Result type, or `NONE`.
+    result: u8
+    /// Operand height at entry.
+    height: u64
+    /// The current position in this block cannot be reached.
+    dead: bool
+}
+
+/// State of the type checker for one function body. The stacks are explicit, so nesting in the
+/// module does not use the host stack.
+priv struct Checker {
+    func: u32
+    at: u32
+    operands: Vec<u8>
+    blocks: Vec<Block>
+    params: [ValType]
+    locals: [LocalGroup]
+}
+
+priv fn Checker.refuse(c: Checker, code: InvalidCode) fails { ValidationError } {
+    fail ValidationError { func: c.func, at: c.at.to_u64(), code }
+}
+
+priv fn Checker.top(c: Checker) -> Block { c.blocks[c.blocks.len() - 1] }
+
+/// Type of a parameter or local.
+priv fn Checker.local(c: Checker, index: u64) -> u8 fails { ValidationError } {
+    if index < c.params.len() { return tag(c.params[index]) }
+    let n = index - c.params.len()
+    let (lo, hi) = (0u64, c.locals.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c.locals[mid].end.to_u64() > n { hi = mid } else { lo = mid + 1 }
+    }
+    if lo == c.locals.len() { c.refuse(.UnknownLocal)? }
+    tag(c.locals[lo].type)
+}
+
+priv fn Checker.push(mut c: Checker, t: u8) { c.operands.push(t) }
+
+/// Removes one operand and returns its type. Below the block's own operands there is nothing to
+/// take, except in dead code, which can supply any type.
+priv fn Checker.pop_any(mut c: Checker) -> u8 fails { ValidationError } {
+    let b = c.top()
+    if c.operands.len() == b.height {
+        if !b.dead { c.refuse(.TypeMismatch)? }
+        return ANY
+    }
+    let t = c.operands[c.operands.len() - 1]
+    c.operands.truncate(c.operands.len() - 1)
+    t
+}
+
+/// Removes one operand of type `want`. `NONE` removes nothing.
+priv fn Checker.pop(mut c: Checker, want: u8) fails { ValidationError } {
+    if want == NONE { return }
+    let t = c.pop_any()?
+    if t != want && t != ANY { c.refuse(.TypeMismatch)? }
+}
+
+/// Marks the rest of the innermost block as unreachable.
+priv fn Checker.kill(mut c: Checker) {
+    let last = c.blocks.len() - 1
+    c.operands.truncate(c.blocks[last].height)
+    c.blocks[last].dead = true
+}
+
+/// Type that a branch to `b` carries. A branch to a loop restarts it and carries nothing.
+priv fn Block.label(b: Block) -> u8 { if b.op == 0x03 { NONE } else { b.result } }
+
+/// Index in `blocks` of the block that `depth` refers to.
+priv fn Checker.block_index(c: Checker, depth: u64) -> u64 fails { ValidationError } {
+    if depth >= c.blocks.len() { c.refuse(.UnknownLabel)? }
+    c.blocks.len() - 1 - depth
+}
+
+/// Checks that the innermost block ends with its result as its only operand, and removes both.
+priv fn Checker.close(mut c: Checker) -> Block fails { ValidationError } {
+    let b = c.top()
+    c.pop(b.result)?
+    if c.operands.len() != b.height { c.refuse(.TypeMismatch)? }
+    c.blocks.truncate(c.blocks.len() - 1)
+    b
+}
+
+priv fn function(m: Module, s: Space, func: u64, b: Body) fails { ValidationError } {
+    let type = s.funcs[func]
+    let result = if m.types[type].results.len() == 1 { tag(m.types[type].results[0]) } else { NONE }
+    let c = Checker { func: func.to_u32(), at: 0, operands: [], blocks: [], params: m.types[type].params, locals: b.locals }
+    c.blocks.push(Block { op: 0x02, result, height: 0, dead: false })
+    for k in b.code.from..b.code.to {
+        let i = m.instrs[k]
+        c.at = i.at
+        check(mut c, m, s, i)?
+    }
+}
+
+/// Checks one instruction: immediates first, then operands from the top of the stack down.
+priv fn check(mut c: Checker, m: Module, s: Space, i: Instr) fails { ValidationError } {
+    match i.op {
+        0x00 => c.kill()
+        0x01 => {}
+        0x02 | 0x03 | 0x04 => {
+            if i.op == 0x04 { c.pop(I32)? }
+            c.blocks.push(Block { op: i.op, result: i.imm.to_u8(), height: c.operands.len(), dead: false })
+        }
+        0x05 => {
+            let b = c.close()?
+            c.blocks.push(Block { op: 0x05, dead: false, ..b })
+        }
+        0x0B => {
+            let b = c.close()?
+            // Without an else-arm there is nothing to produce the result.
+            if b.op == 0x04 && b.result != NONE { c.refuse(.TypeMismatch)? }
+            if b.result != NONE { c.push(b.result) }
+        }
+        0x0C | 0x0D => {
+            let index = c.block_index(i.imm)?
+            let label = c.blocks[index].label()
+            if i.op == 0x0D { c.pop(I32)? }
+            c.pop(label)?
+            if i.op == 0x0C { c.kill() } else if label != NONE { c.push(label) }
+        }
+        0x0E => {
+            let first = i.imm & 0xFFFFFFFF
+            let end = first + (i.imm >> 32)
+            for k in first..=end { let _ = c.block_index(m.labels[k].to_u64())? }
+            let label = c.blocks[c.block_index(m.labels[end].to_u64())?].label()
+            for k in first..end {
+                if c.blocks[c.block_index(m.labels[k].to_u64())?].label() != label { c.refuse(.TypeMismatch)? }
+            }
+            c.pop(I32)?
+            c.pop(label)?
+            c.kill()
+        }
+        0x0F => {
+            c.pop(c.blocks[0].result)?
+            c.kill()
+        }
+        0x10 => {
+            if i.imm >= s.funcs.len() { c.refuse(.UnknownFunc)? }
+            c.call(m.types[s.funcs[i.imm]])?
+        }
+        0x11 => {
+            if s.tables == 0 { c.refuse(.UnknownTable)? }
+            if i.imm >= m.types.len() { c.refuse(.UnknownType)? }
+            c.pop(I32)?
+            c.call(m.types[i.imm])?
+        }
+        0x1A => { let _ = c.pop_any()? }
+        0x1B => {
+            c.pop(I32)?
+            let a = c.pop_any()?
+            let b = c.pop_any()?
+            if a != b && a != ANY && b != ANY { c.refuse(.TypeMismatch)? }
+            c.push(if a == ANY { b } else { a })
+        }
+        0x20 | 0x21 | 0x22 => {
+            let t = c.local(i.imm)?
+            if i.op != 0x20 { c.pop(t)? }
+            if i.op != 0x21 { c.push(t) }
+        }
+        0x23 | 0x24 => {
+            if i.imm >= s.globals.len() { c.refuse(.UnknownGlobal)? }
+            let g = s.globals[i.imm]
+            if i.op == 0x24 {
+                if !g.mutable { c.refuse(.ImmutableGlobal)? }
+                c.pop(tag(g.value))?
+            } else {
+                c.push(tag(g.value))
+            }
+        }
+        0x3F | 0x40 => {
+            if s.memories == 0 { c.refuse(.UnknownMemory)? }
+            if i.op == 0x40 { c.pop(I32)? }
+            c.push(I32)
+        }
+        0x41 => c.push(I32)
+        0x42 => c.push(I64)
+        _ if i.op >= 0x28 && i.op <= 0x3E => {
+            if s.memories == 0 { c.refuse(.UnknownMemory)? }
+            let (type, exponent) = access(i.op)
+            if i.imm >> 32 > exponent { c.refuse(.Alignment)? }
+            let store = i.op >= 0x36
+            if store { c.pop(type)? }
+            c.pop(I32)?
+            if !store { c.push(type) }
+        }
+        _ => {
+            let (operand, count, result) = numeric(i.op)
+            for _ in 0..count { c.pop(operand)? }
+            c.push(result)
+        }
+    }
+}
+
+/// Removes the arguments of a call, last first, and pushes its result.
+priv fn Checker.call(mut c: Checker, t: FuncType) fails { ValidationError } {
+    let n = t.params.len()
+    for k in 0..n { c.pop(tag(t.params[n - 1 - k]))? }
+    for r in t.results { c.push(tag(r)) }
+}
+
+/// Value type and log2 of the width of a load or store.
+priv fn access(op: u8) -> (u8, u64) {
+    match op {
+        0x28 | 0x36 => (I32, 2)
+        0x29 | 0x37 => (I64, 3)
+        0x2C | 0x2D | 0x3A => (I32, 0)
+        0x2E | 0x2F | 0x3B => (I32, 1)
+        0x30 | 0x31 | 0x3C => (I64, 0)
+        0x32 | 0x33 | 0x3D => (I64, 1)
+        _ => (I64, 2)
+    }
+}
+
+/// Operand type, operand count and result type of a numeric instruction.
+priv fn numeric(op: u8) -> (u8, u8, u8) {
+    match op {
+        0x45 => (I32, 1, I32)
+        0x50 => (I64, 1, I32)
+        0xA7 => (I64, 1, I32)
+        0xAC | 0xAD => (I32, 1, I64)
+        _ if op <= 0x4F => (I32, 2, I32)
+        _ if op <= 0x5A => (I64, 2, I32)
+        _ if op <= 0x69 => (I32, 1, I32)
+        _ if op <= 0x78 => (I32, 2, I32)
+        _ if op <= 0x7B => (I64, 1, I64)
+        _ => (I64, 2, I64)
+    }
+}
