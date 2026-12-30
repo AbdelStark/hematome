@@ -41,7 +41,7 @@ All pointers and lengths are `i32` interpreted as unsigned. All results are `i64
 | `clock_now` | none | Nanoseconds | `clock` |
 | `secret_open` | `name, name_len` | Handle, 0 or greater | `secret` |
 | `secret_sign` | `handle, msg, msg_len, sig, sig_cap` | Signature length | `secret` |
-| `fuel_remaining` | none | Fuel left | `fuel` |
+| `fuel_remaining` | none | Fuel left | `fuel` with `readable` |
 
 The exact Wasm type of each function is fixed by this table. `offset` is `i64`; everything else is `i32`.
 
@@ -87,7 +87,7 @@ For each import, in index order:
 3. It must be a function with exactly the listed type; otherwise `ImportType`.
 4. Its grant must exist in the manifest; otherwise `NotGranted`.
 
-The first failure is reported. Imported memories, tables and globals always fail at step 3. A guest that imports a function but never calls it still needs the grant. That is deliberate: a manifest reader learns the module's maximum authority from its import list.
+The first failure is reported. Imported memories, tables and globals fail at step 3 at the latest. A start function has no result, so none of these functions can be one, and a module that imports its start function fails at step 3 too. A guest that imports a function but never calls it still needs the grant. That is deliberate: a reader learns the module's maximum authority from its import list.
 
 ### Entry points
 
