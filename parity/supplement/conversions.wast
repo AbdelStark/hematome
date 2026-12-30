@@ -1,0 +1,36 @@
+;; Replaces the integer part of conversions.wast: wrap and extend.
+(module
+  (func (export "extend_s") (param i32) (result i64) (i64.extend_i32_s (local.get 0)))
+  (func (export "extend_u") (param i32) (result i64) (i64.extend_i32_u (local.get 0)))
+  (func (export "wrap") (param i64) (result i32) (i32.wrap_i64 (local.get 0)))
+)
+
+(assert_return (invoke "extend_s" (i32.const 0)) (i64.const 0))
+(assert_return (invoke "extend_s" (i32.const 1)) (i64.const 1))
+(assert_return (invoke "extend_s" (i32.const -1)) (i64.const -1))
+(assert_return (invoke "extend_s" (i32.const -54321)) (i64.const -54321))
+(assert_return (invoke "extend_s" (i32.const 0x7fffffff)) (i64.const 0x7fffffff))
+(assert_return (invoke "extend_s" (i32.const 0x80000000)) (i64.const 0xffffffff80000000))
+
+(assert_return (invoke "extend_u" (i32.const 0)) (i64.const 0))
+(assert_return (invoke "extend_u" (i32.const 1)) (i64.const 1))
+(assert_return (invoke "extend_u" (i32.const -1)) (i64.const 0xffffffff))
+(assert_return (invoke "extend_u" (i32.const -54321)) (i64.const 0xffff2bcf))
+(assert_return (invoke "extend_u" (i32.const 0x7fffffff)) (i64.const 0x7fffffff))
+(assert_return (invoke "extend_u" (i32.const 0x80000000)) (i64.const 0x80000000))
+
+(assert_return (invoke "wrap" (i64.const 0)) (i32.const 0))
+(assert_return (invoke "wrap" (i64.const -1)) (i32.const -1))
+(assert_return (invoke "wrap" (i64.const -54321)) (i32.const -54321))
+(assert_return (invoke "wrap" (i64.const 0x7fffffff)) (i32.const 0x7fffffff))
+(assert_return (invoke "wrap" (i64.const 0x80000000)) (i32.const 0x80000000))
+(assert_return (invoke "wrap" (i64.const 0xffffffff)) (i32.const 0xffffffff))
+(assert_return (invoke "wrap" (i64.const 0x100000000)) (i32.const 0))
+(assert_return (invoke "wrap" (i64.const 0x100000001)) (i32.const 1))
+(assert_return (invoke "wrap" (i64.const 0xffffffff00000000)) (i32.const 0))
+(assert_return (invoke "wrap" (i64.const 0xffffffff7fffffff)) (i32.const 0x7fffffff))
+(assert_return (invoke "wrap" (i64.const 0x0123456789abcdef)) (i32.const 0x89abcdef))
+
+(assert_invalid (module (func (result i32) (i32.wrap_i64 (i32.const 0)))) "type mismatch")
+(assert_invalid (module (func (result i64) (i64.extend_i32_s (i64.const 0)))) "type mismatch")
+(assert_invalid (module (func (result i64) (i64.extend_i32_u (i64.const 0)))) "type mismatch")

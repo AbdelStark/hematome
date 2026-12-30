@@ -75,6 +75,12 @@ jobs:
       - run: lake --wfail build hematome-spec && node --test cli.test.mjs
         working-directory: spec
       - run: node --test 'spec/gate/*.test.mjs'
+      - run: |
+          archive=wabt-1.0.42-linux-x64.tar.gz
+          tools/fetch.sh "https://github.com/WebAssembly/wabt/releases/download/1.0.42/$archive" "$HOME/wabt"
+          tar -xzf "$HOME/wabt/$archive" -C "$HOME/wabt" --strip-components 1
+          echo "$HOME/wabt/bin" >> "$GITHUB_PATH"
+      - run: node --test parity/supplement.test.mjs
 
   blood:
     strategy:
@@ -126,6 +132,7 @@ jobs:
           tools/install-blood.sh "$HOME/blood"
           echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
       - run: blood run parity -- conformance
+      - run: blood run parity -- conformance --supplement
 
   wasm-build:
     runs-on: ubuntu-24.04
