@@ -129,6 +129,7 @@ The `check_*` functions have no `needs` row, so the compiler guarantees they rea
 | `NetTransport.Mock` | Answers from a fixed list of request and reply pairs; an unlisted request gives `UNREACHABLE` |
 | `NetTransport.Logged` | Adds each request that gets this far to a log, and forwards it |
 | `host.HttpTransport(manifest)` | Live HTTP/1.1 through the first-party `http` package; sends only what a rule allows, with the limits of that rule |
+| `Secret.Policed(manifest)` | Gives handles, checks and counts the uses of keys, forwards to `Signer`, inspects the signature |
 | `Clock.Policed(manifest)` | Virtual time, or the time of `ClockSource` rounded down |
 | `host.WallClock` | The clock of the host, for `quantized` |
 | `ClockSource.Virtual(start_ns, tick_ns)` | A source that counts, for programs without a clock and for tests |

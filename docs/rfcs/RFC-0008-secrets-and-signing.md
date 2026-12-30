@@ -37,9 +37,9 @@ PRD section 2 defines a `Secret` effect "exposing opaque handle-based signing/au
 | `max_message_bytes` | For `sign`: default 65,536 |
 | `max_uses` | Default 1,000 |
 
-A secret with two uses needs two grants with different names. Plain `http` is refused for bearer use, except for `localhost` in tests through an embedder option.
+A secret with two uses needs two grants with different names. Plain `http` is refused for bearer use, also for a host that has an `http` rule as well. There is no exception for `localhost`, because tests use the mock transport.
 
-The use count is the only policy state. It counts the guest's own allowed calls, so it is a function of the call history and reveals nothing about the host.
+The use count is the only policy state. `Net.Policed` counts the uses of `bearer` grants and `Secret.Policed` those of `sign` grants. The counts start when the layer is provided, so an embedder provides both layers anew for each run. A denied call is not a use. An allowed one is, even if nobody answers it. The count covers the guest's own allowed calls, so it is a function of the call history and reveals nothing about the host.
 
 ### Handles
 
@@ -78,7 +78,7 @@ pub layer Vault.Empty: Vault { .. }
 
 `attach` exists so that a transport can send the credential. It is the one operation that copies secret bytes out of the vault. The purity gate allows calls to it only from `host.HttpTransport` and its tests.
 
-`Vault.Held` consumes the linear credentials when the run settles and overwrites their buffers. If the manifest has no `secret` section, `invoke` uses `Vault.Empty`, whatever the embedder supplied.
+`Vault.Held` consumes the linear credentials when the run settles and overwrites their buffers. If the manifest has no `secret` section, the policed layers use `Vault.Empty` for their scans, whatever the embedder supplied.
 
 A secret must have between 8 and 4,096 bytes and contain only visible ASCII when its use is `bearer`. Shorter values would make the scanner match ordinary data. `SecretSet.add` checks this, and refuses a 17th credential. The set has the credentials in the order of the grants.
 
