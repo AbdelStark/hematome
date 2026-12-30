@@ -136,6 +136,9 @@ jobs:
       - run: blood run parity -- conformance
       - run: blood run parity -- conformance --supplement
 
+  parity:
+    uses: ./.github/workflows/parity.yml
+
   wasm-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -3,6 +3,8 @@ namespace hematome.parity
 
 const MODEL: str = "spec/.lake/build/bin/hematome-spec"
 const FUZZ_DIR: str = ".cache/parity"
+/// After so many differences `fuzz` stops, because minimizing each of them takes a while.
+const MAX_DIFFERENT: u64 = 10
 
 /// What the traces of many runs reached.
 priv struct Coverage {
@@ -89,11 +91,11 @@ priv fn run_machine(module: [u8], args: [(hematome.wasm.ValType, u64)]) -> Outco
 @derive(std.Json)
 priv struct SpecCheck { class: str, name: str, at: u64 }
 
-/// Runs the model on the module at `path`. A crash has a class of its own and never counts as agreement.
-priv fn run_model(path: str, args: [(hematome.wasm.ValType, u64)]) -> Outcome
+/// Runs `program`, the model, on the module at `path`. A crash has a class of its own and never counts as agreement.
+priv fn run_model(program: str, path: str, args: [(hematome.wasm.ValType, u64)]) -> Outcome
 needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let output = "$path.model"
-    let command = std.sys.command(MODEL)
+    let command = std.sys.command(program)
     for a in ["trace", path.clone(), "--fuel", "$FUZZ_FUEL", "--state-hashes", "-o", output.clone()] { std.sys.arg(mut command, a) }
     for a in argument_text(args) {
         std.sys.arg(mut command, "--arg")
@@ -147,7 +149,7 @@ needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
             let b = run_machine(module, candidate.args)
             if b.class() != machine { continue }
             std.sys.Fs.write(path, module)?
-            let a = run_model(path, candidate.args)?
+            let a = run_model(MODEL, path, candidate.args)?
             if a.class() != model || difference(a, b).is_none() { continue }
             case = move candidate
             progress = true
@@ -157,9 +159,16 @@ needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     }
 }
 
+/// Writes the traces of a difference next to the module at `path`, for `diff`.
+priv fn keep_traces(path: str, model: Outcome, machine: Outcome) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if model is .Ran(trace) { std.sys.Fs.write("$path.model", trace)? }
+    if machine is .Ran(trace) { std.sys.Fs.write("$path.machine", trace)? }
+}
+
 /// Compares `count` modules with the seeds from `seed` on. Prints a report for each difference, and
-/// keeps its module and a minimized one. Returns whether there was none.
-priv fn fuzz(seed: u64, count: u64, only: Option<Mode>) -> bool
+/// keeps its module, a minimized one, and the traces of both. Returns whether there was none, and with
+/// `covered` also whether the modules reached every opcode and trap.
+priv fn fuzz(seed: u64, count: u64, only: Option<Mode>, covered: bool) -> bool
 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(FUZZ_DIR)?
     std.sys.Stdio.write_out("fuzz: $count modules from seed $seed\n")?
@@ -171,7 +180,7 @@ needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
         let path = "$FUZZ_DIR/$s.wasm"
         let Subject { mode, case, module, tree } = subject(s, only)
         std.sys.Fs.write(path, module)?
-        let model = run_model(path, case.args)?
+        let model = run_model(MODEL, path, case.args)?
         let machine = run_machine(module, case.args)
         let report = difference(model, machine)
         match machine {
@@ -186,6 +195,7 @@ needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
             continue
         }
         different += 1
+        keep_traces(path, model, machine)?
         let args = std.text.join(argument_text(case.args), " ")
         std.sys.Stdio.eprintln("seed $s: A is the model, B is the machine. $path, arguments: $args\n$text")
         if tree && difference(model, machine).is_some() {
@@ -193,10 +203,17 @@ needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
             let least = minimize(small, move case, model.class(), machine.class())?
             let bytes = encode(least.guest)
             std.sys.Fs.write(small, bytes)?
-            let again = difference(run_model(small, least.args)?, run_machine(bytes, least.args)) ?? "no difference"
+            let a = run_model(MODEL, small, least.args)?
+            let b = run_machine(bytes, least.args)
+            keep_traces(small, a, b)?
+            let again = difference(a, b) ?? "no difference"
             std.sys.Stdio.eprintln("minimized to ${instructions(least.guest)} instructions: $small\n$again")
+        }
+        if different == MAX_DIFFERENT {
+            std.sys.Stdio.eprintln("fuzz: stopped after $different differences, at seed $s")
+            break
         }
     }
     std.sys.Stdio.write_out("fuzz: $different different, $refused refused by the machine; not reached: ${std.text.join(missing(coverage), ", ")}\n")?
-    different == 0
+    different == 0 && (!covered || missing(coverage).is_empty())
 }
