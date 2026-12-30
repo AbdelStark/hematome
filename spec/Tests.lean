@@ -83,8 +83,34 @@ def readerExamples : List Example := [
   ⟨"reader: a stop past the end is harmless",
     fails (Read.byte.run' { bytes := .empty, pos := 0, stop := 9 }) 0 .unexpectedEnd⟩]
 
+/-- One page of memory with a recognizable pattern: the byte at `i` is `i mod 251`. -/
+def page : Mem := { bytes := ⟨Array.ofFn (n := pageBytes) fun i => UInt8.ofNat (i.val % 251)⟩, max := 4 }
+
+/-- A write of width `w` at `a` reads back, and leaves the bytes on both sides alone. -/
+def roundTrip (a w : Nat) : Bool :=
+  let v : UInt64 := 0xF1E2D3C4B5A69788
+  if h : a + w ≤ page.bytes.size then
+    let m := page.write a w v h
+    if h' : a + w ≤ m.bytes.size then
+      m.read a w h' == UInt64.ofNat (v.toNat % 256 ^ w) && m.bytes.size == page.bytes.size
+        && m.bytes[a + w]? == page.bytes[a + w]? && (a == 0 || m.bytes[a - 1]? == page.bytes[a - 1]?)
+    else false
+  else false
+
+def memoryExamples : List Example :=
+  ([1, 2, 4, 8].flatMap fun w => [
+    ⟨s!"memory: first address, width {w}", roundTrip 0 w⟩,
+    ⟨s!"memory: last address, width {w}", roundTrip (pageBytes - w) w⟩,
+    ⟨s!"memory: past the last address, width {w}", !roundTrip (pageBytes - w + 1) w⟩]) ++ [
+  ⟨"memory: little-endian", (if h : 0 + 4 ≤ page.bytes.size then page.read 0 4 h else 0) == 0x03020100⟩,
+  ⟨"memory: slice", (if h : 250 + 3 ≤ page.bytes.size then (page.slice 250 3 h).toList else []) == [250, 0, 1]⟩,
+  ⟨"memory: copy in", (if h : 65534 + (ByteArray.mk #[7, 8]).size ≤ page.bytes.size then
+      ((page.blit 65534 ⟨#[7, 8]⟩ h).bytes.extract 65533 65536).toList else []) == [22, 7, 8]⟩,
+  ⟨"memory: growth", (page.grow 2).pages == 3 && (page.grow 2).bytes[65535]? == page.bytes[65535]?
+    && (page.grow 2).bytes[65536]? == some 0 && (page.grow 2).bytes[3 * 65536]? == none⟩]
+
 def main : IO UInt32 := do
-  let all := sha256Examples ++ lebExamples ++ readerExamples
+  let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"

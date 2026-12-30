@@ -1,4 +1,5 @@
 import Hematome.Bytes
+import Hematome.Mem
 
 /-!
 # The hematome machine
