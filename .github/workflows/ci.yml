@@ -80,7 +80,7 @@ jobs:
           tools/fetch.sh "https://github.com/WebAssembly/wabt/releases/download/1.0.42/$archive" "$HOME/wabt"
           tar -xzf "$HOME/wabt/$archive" -C "$HOME/wabt" --strip-components 1
           echo "$HOME/wabt/bin" >> "$GITHUB_PATH"
-      - run: node --test parity/supplement.test.mjs parity/golden.test.mjs
+      - run: node --test parity/supplement.test.mjs parity/golden.test.mjs parity/mutants.test.mjs
       # The committed vectors are those of the model.
       - run: node parity/golden.mjs && git add -A parity/golden && git diff --cached --exit-code --stat
 
