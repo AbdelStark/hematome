@@ -62,3 +62,259 @@ test "random bytes never trap" (seed: u64) {
     }
     assert accepted > 100
 }
+
+priv fn leb(mut out: Vec<u8>, move n: u64) {
+    while n >= 128 {
+        out.push((n & 127).to_u8() | 128)
+        n = n >> 7
+    }
+    out.push(n.to_u8())
+}
+
+/// A section that holds `count` copies of `item`.
+priv fn vector(id: u8, count: u64, item: [u8]) -> Vec<u8> {
+    let body: Vec<u8> = []
+    leb(mut body, count)
+    for _ in 0..count { body.push_bytes(item) }
+    let out: Vec<u8> = [id]
+    leb(mut out, body.len())
+    out.push_bytes(body)
+    out
+}
+
+priv fn decoded(sections: [u8]) -> Result<Module, DecodeError> {
+    let bytes: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    bytes.push_bytes(sections)
+    try decode(bytes)
+}
+
+/// A section with these contents, right after the header, is refused at `at` within them.
+priv fn refuses(id: u8, contents: [u8], at: u64, code: DecodeCode) -> bool {
+    let bytes: Vec<u8> = [id, contents.len().to_u8()]
+    bytes.push_bytes(contents)
+    refused(decoded(bytes), 10 + at, code)
+}
+
+/// The code `ops`, as the initializer of a global, is refused at `at` within it.
+priv fn refuses_code(ops: [u8], at: u64, code: DecodeCode) -> bool {
+    let contents: Vec<u8> = [1, 0x7F, 0]
+    contents.push_bytes(ops)
+    contents.push(0x0B)
+    refuses(6, contents, 3 + at, code)
+}
+
+test "every section" {
+    let m = decoded([
+        1, 10, 2, 0x60, 0, 0, 0x60, 2, 0x7F, 0x7E, 1, 0x7F
+        2, 31, 4, 1, 0x6D, 1, 0x66, 0, 1, 1, 0x6D, 1, 0x74, 1, 0x70, 0, 1, 1, 0x6D, 1, 0x6D, 2, 1, 1, 2
+        1, 0x6D, 2, 0xC3, 0xA9, 3, 0x7E, 0
+        3, 2, 1, 0
+        4, 6, 1, 0x70, 1, 1, 0x80, 1
+        5, 3, 1, 0, 3
+        6, 6, 1, 0x7F, 1, 0x41, 0x7F, 0x0B
+        7, 16, 4, 1, 0x61, 0, 1, 1, 0x62, 1, 0, 1, 0x63, 2, 0, 0, 3, 0
+        8, 1, 1
+        9, 8, 1, 0, 0x41, 0, 0x0B, 2, 0, 1
+        10, 13, 1, 11, 3, 1, 0x7F, 0, 0x7F, 2, 0x7E, 0x20, 0, 0x1A, 0x0B
+        11, 8, 1, 0, 0x23, 0, 0x0B, 2, 0xAA, 0xBB
+    ])?
+    assert m.types[0] == FuncType { params: [], results: [] }
+    assert m.types[1] == FuncType { params: [.I32, .I64], results: [.I32] }
+    assert m.imports.len() == 4 && m.imports[0].module == "m" && m.imports[3].field == "é"
+    assert m.imports[0].kind == .Func { type: 1 }
+    assert m.imports[1].kind == .Table { bounds: Bounds { min: 1, max: .None } }
+    assert m.imports[2].kind == .Memory { bounds: Bounds { min: 1, max: .Some(2) } }
+    assert m.imports[3].kind == .Global { type: GlobalType { value: .I64, mutable: false } }
+    assert m.funcs == [0]
+    assert m.tables[0] == Bounds { min: 1, max: .Some(128) }
+    assert m.memories[0] == Bounds { min: 3, max: .None }
+    assert m.globals[0].type == GlobalType { value: .I32, mutable: true }
+    assert m.exports.len() == 4 && m.exports[1].kind == .Table && m.exports[3].name == ""
+    assert m.start == .Some(1)
+    assert m.elements[0].funcs == [0, 1]
+    // The empty group leaves no trace.
+    assert m.bodies[0].locals == [LocalGroup { end: 1, type: .I32 }, LocalGroup { end: 3, type: .I64 }]
+    assert m.data[0].bytes == b"\xAA\xBB"
+    let code = m.bodies[0].code
+    assert [m.instrs[i].op for i in code.from..code.to] == [0x20u8, 0x1A, 0x0B]
+    assert m.instrs[0] == Instr { op: 0x41, at: 75, imm: 0xFFFFFFFF }
+}
+
+test "each section refuses malformed contents" {
+    assert refuses(1, [1, 0x61, 0, 0], 1, .BadType) && refuses(1, [1, 0x60, 1, 0x40, 0], 3, .BadType)
+    assert refuses(1, [0, 0], 1, .SectionSize)
+    assert refuses(2, [1, 0, 0, 4, 0], 3, .BadFlag) && refuses(2, [1, 0, 0, 1, 0x6F, 0, 0], 4, .BadType)
+    assert refuses(2, [1, 0, 0, 3, 0x7F, 2], 5, .BadFlag) && refuses(2, [1, 0, 0, 0], 4, .UnexpectedEnd)
+    assert refuses(3, [1, 0x80, 0x80, 0x80, 0x80, 0x10], 5, .IntegerTooLarge)
+    assert refused(decoded([3, 2, 1, 0]), 12, .CodeCount)
+    assert refuses(4, [1, 0x70, 2, 0], 2, .BadFlag)
+    assert refuses(5, [1, 1, 0], 3, .UnexpectedEnd) && refuses(5, [1, 2, 0], 1, .BadFlag)
+    assert refuses(6, [1, 0x7F, 0, 0x41, 0], 5, .UnexpectedEnd)
+    assert refuses(7, [1, 0, 4, 0], 2, .BadFlag)
+    assert refuses(8, [], 0, .UnexpectedEnd) && refuses(8, [0, 0], 1, .SectionSize)
+    assert refuses(9, [1, 0, 0x0B, 1], 4, .LengthOutOfBounds)
+    assert refused(decoded([3, 2, 1, 0, 10, 1, 0]), 14, .CodeCount)
+    assert refused(decoded([3, 2, 1, 0, 10, 3, 1, 2, 0]), 16, .LengthOutOfBounds)
+    assert refused(decoded([3, 2, 1, 0, 10, 5, 1, 3, 0, 0x0B, 0x0B]), 18, .BadBody)
+    assert refused(decoded([3, 2, 1, 0, 10, 4, 1, 2, 0, 1]), 18, .UnexpectedEnd)
+    assert refuses(11, [1, 0, 0x0B, 2, 0], 4, .LengthOutOfBounds)
+}
+
+test "code refuses misplaced else, bad reserved bytes and bad block types" {
+    assert refuses_code([5], 0, .BadBody) && refuses_code([2, 0x40, 5], 2, .BadBody)
+    assert refuses_code([4, 0x40, 5, 5], 3, .BadBody) && refuses_code([4, 0x40, 2, 0x40, 5], 4, .BadBody)
+    assert refuses_code([0x11, 0, 1], 2, .BadFlag) && refuses_code([0x3F, 1], 1, .BadFlag)
+    assert refuses_code([0x40, 1], 1, .BadFlag) && refuses_code([2, 0], 1, .BadType)
+}
+
+test "every float type and opcode is refused as such" {
+    for t in [0x7Du8, 0x7C] {
+        assert refuses(1, [1, 0x60, 1, t, 0], 3, .UnsupportedFloat)
+        assert refuses(1, [1, 0x60, 0, 1, t], 4, .UnsupportedFloat)
+        assert refuses(2, [1, 0, 0, 3, t, 0], 4, .UnsupportedFloat)
+        assert refuses(6, [1, t, 0, 0x0B], 1, .UnsupportedFloat)
+        assert refuses_code([2, t], 1, .UnsupportedFloat)
+        assert refused(decoded([3, 2, 1, 0, 10, 6, 1, 4, 1, 1, t, 0x0B]), 18, .UnsupportedFloat)
+    }
+    // WebAssembly 1.0 has 172 opcodes. 68 of them use floats: 6 with immediates, 0x5B-0x66,
+    // 0x8B-0xA6, 0xA8-0xAB and 0xAE-0xBF.
+    let floats: u64 = 0
+    let unknown: u64 = 0
+    for op in 0..256u64 {
+        let code = [op.to_u8(), 0, 0, 0, 0, 0, 0, 0, 0]
+        if refuses_code(code, 0, .UnsupportedFloat) { floats += 1 }
+        if refuses_code(code, 0, .UnknownOpcode) { unknown += 1 }
+    }
+    assert floats == 68 && unknown == 256 - 172
+}
+
+test "limits on counts, at the value and one above" {
+    for (id, item, limit) in [
+        (1u8, b"\x60\x00\x00"[0..], 65536u64), (2, b"\x00\x00\x00\x00"[0..], 1024), (3, b"\x00"[0..], 65536)
+        (4, b"\x70\x00\x00"[0..], 65536), (5, b"\x00\x00"[0..], 65536), (6, b"\x7F\x00\x0B"[0..], 4096)
+        (7, b"\x00\x00\x00"[0..], 65536), (9, b"\x00\x0B\x00"[0..], 65536), (11, b"\x00\x0B\x00"[0..], 65536)
+    ] {
+        let at = decoded(vector(id, limit, item))
+        // Function declarations have no bodies here, which is noticed only at the end.
+        if id == 3 { assert refused(move at, 65551, .CodeCount) } else { assert at.is_ok() }
+        // The count follows the id and a size of three bytes.
+        let above = vector(id, limit + 1, item)
+        let start: u64 = if above.len() < 16384 + 3 { 11 } else { 12 }
+        assert refused(decoded(above), start, .Limit)
+    }
+}
+
+test "limits inside items, at the value and one above" {
+    assert decoded(vector(1, 1, params(1000)))?.types[0].params.len() == 1000
+    assert refused(decoded(vector(1, 1, params(1001))), 13, .Limit)
+    assert decoded(custom(4096))?.types.is_empty()
+    assert refused(decoded(custom(4097)), 11, .Limit)
+    assert decoded([4, 6, 1, 0x70, 0, 0x80, 0x80, 4])?.tables[0].min == 65536
+    assert refuses(4, [1, 0x70, 0, 0x81, 0x80, 4], 1, .Limit)
+    assert decoded(vector(9, 1, element(65536)))?.elements[0].funcs.len() == 65536
+    assert refused(decoded(vector(9, 1, element(65537))), 15, .Limit)
+}
+
+priv fn params(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0x60]
+    leb(mut out, n)
+    for _ in 0..n { out.push(0x7F) }
+    out.push(0)
+    out
+}
+
+priv fn custom(n: u64) -> Vec<u8> {
+    let contents: Vec<u8> = []
+    leb(mut contents, n)
+    for _ in 0..n { contents.push(0x61) }
+    let out: Vec<u8> = [0]
+    leb(mut out, contents.len())
+    out.push_bytes(contents)
+    out
+}
+
+priv fn element(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = [0, 0x0B]
+    leb(mut out, n)
+    for _ in 0..n { out.push(0) }
+    out
+}
+
+/// A module with one function whose body is `body`, which must be longer than 16,383 bytes or
+/// shorter than 126.
+priv fn with_body(body: [u8]) -> Result<Module, DecodeError> {
+    let item: Vec<u8> = []
+    leb(mut item, body.len())
+    item.push_bytes(body)
+    let bytes: Vec<u8> = [3, 2, 1, 0]
+    bytes.push_bytes(vector(10, 1, item))
+    decoded(bytes)
+}
+
+test "limits inside bodies, at the value and one above" {
+    let nops: Vec<u8> = [0]
+    for _ in 2..MAX_BODY_BYTES { nops.push(1) }
+    nops.push(0x0B)
+    assert nops.len() == MAX_BODY_BYTES
+    assert with_body(nops)?.bodies.len() == 1
+    nops[nops.len() - 1] = 1
+    nops.push(0x0B)
+    assert refused(with_body(nops), 17, .Limit)
+
+    // One local and then 8,191 or 8,192.
+    assert with_body([2, 1, 0x7F, 0xFF, 0x3F, 0x7E, 0x0B])?.bodies[0].locals[1].end == 8192
+    assert refused(with_body([2, 1, 0x7F, 0x80, 0x40, 0x7E, 0x0B]), 19, .Limit)
+    assert refused(with_body([1, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x7E, 0x0B]), 17, .Limit)
+
+    for (depth, ok) in [(1024u64, true), (1025, false)] {
+        let nested: Vec<u8> = [0]
+        for _ in 0..depth { nested.push_bytes([2, 0x40]) }
+        for _ in 0..depth + 1 { nested.push(0x0B) }
+        assert with_body(nested).is_ok() == ok
+    }
+    for (targets, ok) in [(65536u64, true), (65537, false)] {
+        let table: Vec<u8> = [0, 0x0E]
+        leb(mut table, targets)
+        for _ in 0..targets + 1 { table.push(0) }
+        table.push(0x0B)
+        assert with_body(table).is_ok() == ok
+    }
+}
+
+test "module size limit" {
+    let bytes: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    // Custom sections of eight bytes fill the rest.
+    while bytes.len() < MAX_MODULE_BYTES { bytes.push_bytes([0, 6, 0, 1, 2, 3, 4, 5]) }
+    assert decode(bytes)?.types.is_empty()
+    bytes.push(0)
+    assert refused(try decode(bytes), 0, .Limit)
+}
+
+test "a short module cannot request a large allocation" {
+    let claim = b"\x00asm\x01\x00\x00\x00\x03\x0A\xFF\xFF\xFF\xFF\x0F\x00\x00\x00\x00\x00"
+    assert claim.len() == 20
+    let before = std.perf.heap_bytes()
+    let r = try decode(claim)
+    assert std.perf.heap_bytes() - before < 65536
+    assert refused(move r, 15, .LengthOutOfBounds)
+    // Many locals in few bytes. They stay a single group.
+    let local = std.perf.heap_bytes()
+    assert with_body([1, 0x80, 0x40, 0x7E, 0x0B]).is_ok()
+    assert std.perf.heap_bytes() - local < 4096
+}
+
+// Eight seeds, so 100,000 mutations of a module with every section.
+test "mutated modules never trap" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let original = b"\x00asm\x01\x00\x00\x00\x01\x06\x01\x60\x01\x7F\x01\x7F\x03\x02\x01\x00\x04\x04\x01\x70\x00\x01\x05\x03\x01\x00\x01\x06\x06\x01\x7F\x01\x41\x07\x0B\x07\x05\x01\x01a\x00\x00\x09\x07\x01\x00\x41\x00\x0B\x01\x00\x0A\x17\x01\x15\x01\x01\x7F\x02\x7F\x41\x05\x20\x00\x0E\x02\x00\x00\x00\x0B\x04\x40\x05\x01\x0B\x0B\x0B\x07\x01\x00\x41\x00\x0B\x01a"
+    let accepted: u64 = 0
+    for _ in 0..12500u64 {
+        let bytes = original.to_vec()
+        for _ in 0..r.below(4) + 1 {
+            let i = r.below(bytes.len())
+            bytes[i] = (r.next() & 255).to_u8()
+        }
+        if (try decode(bytes)).is_ok() { accepted += 1 }
+    }
+    assert accepted > 100 && accepted < 12500
+}

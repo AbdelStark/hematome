@@ -1,0 +1,118 @@
+namespace hematome.wasm
+
+@derive(Copy, Eq, Ord, Show)
+pub enum ValType { I32, I64 }
+
+/// A function signature. Two signatures are the same type when they are equal, wherever they were
+/// declared.
+@derive(Eq, Ord)
+pub struct FuncType {
+    pub params: Vec<ValType>
+    pub results: Vec<ValType>
+}
+
+@derive(Copy, Eq)
+pub struct Bounds {
+    pub min: u32
+    pub max: Option<u32>
+}
+
+@derive(Copy, Eq)
+pub struct GlobalType {
+    pub value: ValType
+    pub mutable: bool
+}
+
+@derive(Copy, Eq)
+pub enum ImportKind {
+    Func { type: u32 }
+    Table { bounds: Bounds }
+    Memory { bounds: Bounds }
+    Global { type: GlobalType }
+}
+
+pub struct Import {
+    pub module: str
+    pub field: str
+    pub kind: ImportKind
+}
+
+@derive(Copy, Eq)
+pub enum ExportKind { Func, Table, Memory, Global }
+
+pub struct Export {
+    pub name: str
+    pub kind: ExportKind
+    pub index: u32
+}
+
+/// One decoded instruction. `imm` holds the operand:
+///
+/// - `block`, `loop`, `if`: 0 for no result, 1 for `i32`, 2 for `i64`
+/// - loads and stores: the offset, with the alignment exponent in the upper 32 bits
+/// - `br_table`: the first index into `Module.labels`, with the number of targets before the
+///   default in the upper 32 bits
+/// - constants: the bits, zero-extended
+/// - everything else with an operand: the index
+@derive(Copy, Eq, Show)
+pub struct Instr {
+    pub imm: u64
+    pub at: u32
+    pub op: u8
+}
+
+/// A run of instructions in `Module.instrs`, including the final `end`.
+@derive(Copy, Eq)
+pub struct Span {
+    pub from: u64
+    pub to: u64
+}
+
+@derive(Copy)
+pub struct Global {
+    pub type: GlobalType
+    pub init: Span
+}
+
+pub struct Element {
+    pub table: u32
+    pub offset: Span
+    pub funcs: Vec<u32>
+}
+
+pub struct Data {
+    pub memory: u32
+    pub offset: Span
+    pub bytes: Vec<u8>
+}
+
+/// A group of locals of one type. `end` counts the locals up to and including the group, without
+/// parameters. A module can declare 8,192 locals in four bytes, so they are never expanded.
+@derive(Copy, Eq, Show)
+pub struct LocalGroup {
+    pub end: u32
+    pub type: ValType
+}
+
+pub struct Body {
+    pub locals: Vec<LocalGroup>
+    pub code: Span
+}
+
+/// A well-formed module. Its contents have not been type-checked. Instructions and `br_table`
+/// labels of all expressions share two vectors.
+pub struct Module {
+    pub types: Vec<FuncType>
+    pub imports: Vec<Import>
+    pub funcs: Vec<u32>
+    pub tables: Vec<Bounds>
+    pub memories: Vec<Bounds>
+    pub globals: Vec<Global>
+    pub exports: Vec<Export>
+    pub start: Option<u32>
+    pub elements: Vec<Element>
+    pub bodies: Vec<Body>
+    pub data: Vec<Data>
+    pub instrs: Vec<Instr>
+    pub labels: Vec<u32>
+}
