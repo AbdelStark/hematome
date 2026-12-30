@@ -2,7 +2,7 @@
 
 As of 2026-12-30. The [changelog](../../CHANGELOG.md) and the [open issues](https://github.com/AbdelStark/hematome/issues) are newer than this page if they differ.
 
-There is no release. The packages have no stable interface.
+The only version is the pre-alpha `v0.1.0-alpha.0`. The packages have no stable interface.
 
 ## Works today
 

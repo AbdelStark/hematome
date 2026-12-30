@@ -1,6 +1,12 @@
 # Build from source
 
-There is no release yet. From a clone, you can run a module, build the packages, run the tests and compare the machine with the model.
+To embed the sandbox in your own package, add the pre-alpha version. Any interface can still change.
+
+```sh
+blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path sandbox --name hematome.sandbox
+```
+
+From a clone, you can run a module, build the packages, run the tests and compare the machine with the model.
 
 ## What you need
 

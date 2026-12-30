@@ -21,4 +21,4 @@ The residual exposure listed in section 06, such as covert channels in allowed r
 
 ## Supported versions
 
-Only the latest release receives fixes during 0.x. There is no release yet, so reports apply to `main`.
+Only the latest release receives fixes during 0.x. The only versions so far are pre-alpha, so reports apply to `main`.

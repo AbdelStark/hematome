@@ -63,6 +63,12 @@ provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) 
 }
 ```
 
+To embed the sandbox in your own package, add the [first pre-alpha version](https://github.com/AbdelStark/hematome/releases/tag/v0.1.0-alpha.0). `hematome.vm`, `hematome.cap` and `hematome.taint` are added the same way, with `--path vm` and so on. Any interface can still change.
+
+```sh
+blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path sandbox --name hematome.sandbox
+```
+
 ### From the command line
 
 Give a module an empty manifest and it gets nothing. This one calls itself forever:
@@ -156,7 +162,7 @@ They say nothing about the Blood code directly. Differential testing connects th
 | Decoder, validator and interpreter for integer WebAssembly | Recorded runs and offline replay |
 | Manifest, with policies for network, files, clock and secrets | Benchmarks. No speed is claimed until they exist |
 | Embedding API, and the commands `run` and `inspect` | Adapters for sibling libraries |
-| Lean model, proofs and step-by-step comparison | A release, or a stable interface |
+| Lean model, proofs and step-by-step comparison | A stable interface |
 
 Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec/00-overview.md#non-goals-for-v01). The [issues](https://github.com/AbdelStark/hematome/issues) are newer than this table.
 
@@ -196,7 +202,7 @@ node tools/links.mjs
 
 ## Citation
 
-To cite hematome, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). There is no release yet, so name the commit that you used.
+To cite hematome, use the "Cite this repository" button on GitHub, or [CITATION.cff](CITATION.cff). Name the version or the commit that you used.
 
 ## License
 
