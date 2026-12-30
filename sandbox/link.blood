@@ -1,0 +1,44 @@
+namespace hematome.sandbox
+
+/// Why a module cannot run with a manifest. No instruction of it has run.
+@derive(Copy, Eq, Show)
+pub enum LoadError {
+    /// `import` is the index of the import, and `code` is the one of a `LinkCode`.
+    Link { import: u32, code: u16 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum LinkCode { UnknownModule, UnknownImport, ImportType, NotGranted }
+
+/// Stable number for reports. The mapping does not depend on declaration order.
+pub fn LinkCode.code(c: LinkCode) -> u16 {
+    match c {
+        .UnknownModule => 1
+        .UnknownImport => 2
+        .ImportType => 3
+        .NotGranted => 4
+    }
+}
+
+/// The host functions that `module` imports, by function index, or the first import that is wrong. An
+/// import needs its grant even if the guest never calls it, so the list of imports shows the highest
+/// authority of a module.
+priv fn link(module: hematome.wasm.Module, manifest: hematome.cap.Manifest) -> Vec<HostFn> fails { LoadError } {
+    let linked: Vec<HostFn> = []
+    for i in module.imports {
+        match resolve(i, module.types, manifest) {
+            .Ok(f) => linked.push(f)
+            // The decoder allows 1,024 imports.
+            .Err(code) => fail LoadError.Link { import: linked.len().to_u32(), code: code.code() }
+        }
+    }
+    move linked
+}
+
+priv fn resolve(i: hematome.wasm.Import, types: [hematome.wasm.FuncType], manifest: hematome.cap.Manifest) -> Result<HostFn, LinkCode> {
+    if i.module != "hematome_v1" { return .Err(.UnknownModule) }
+    let f = host_fn(i.field) ?? return .Err(.UnknownImport)
+    let .Func { type } = i.kind else { return .Err(.ImportType) }
+    if types[type.to_u64()] != f.type() { return .Err(.ImportType) }
+    if f.granted(manifest) { .Ok(f) } else { .Err(.NotGranted) }
+}

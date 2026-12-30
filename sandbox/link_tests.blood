@@ -1,0 +1,116 @@
+namespace hematome.sandbox
+
+/// Each row of the table in RFC-0005: name, parameters with `i` for i32 and `I` for i64, and grant.
+priv const TABLE: [(str, str, str); 9] = [
+    ("net_send", "iiii", "net"), ("fs_read", "iiIii", "fs"), ("fs_write", "iiIiii", "fs"), ("fs_stat", "iii", "fs"), ("fs_list", "iiiii", "fs"),
+    ("clock_now", "", "clock"), ("secret_open", "ii", "secret"), ("secret_sign", "iiiii", "secret"), ("fuel_remaining", "", "fuel"),
+]
+
+/// A manifest with `sections`, in which ' stands for a double quote.
+priv fn granting(sections: str) -> hematome.cap.Manifest fails { hematome.cap.ManifestError } {
+    hematome.cap.Manifest.parse(std.bytes.of_str(std.text.replace("{'schema':'hematome.manifest/1'$sections}", "'", "\"")))?
+}
+
+priv fn section_of(grant: str) -> str { if grant == "fuel" { ",'fuel':{'readable':true}" } else { ",'$grant':{}" } }
+
+priv fn all_granted() -> hematome.cap.Manifest fails { hematome.cap.ManifestError } {
+    granting(",'net':{},'fs':{},'clock':{},'secret':{},'fuel':{'readable':true}")?
+}
+
+priv fn signature(params: str, results: str) -> hematome.wasm.FuncType {
+    let f = hematome.wasm.FuncType { params: [], results: [] }
+    for b in std.bytes.of_str(params) { f.params.push(if b == 0x69 { .I32 } else { .I64 }) }
+    for b in std.bytes.of_str(results) { f.results.push(if b == 0x69 { .I32 } else { .I64 }) }
+    move f
+}
+
+/// Links a module with these imports: module, field, parameters and results.
+priv fn link_functions(imports: [(str, str, str, str)], m: hematome.cap.Manifest) -> Result<Vec<HostFn>, LoadError> {
+    let types: Vec<hematome.wasm.FuncType> = []
+    let listed: Vec<hematome.wasm.Import> = []
+    for (module, field, params, results) in imports {
+        listed.push(hematome.wasm.Import { module: module.clone(), field: field.clone(), kind: .Func { type: types.len().to_u32() } })
+        types.push(signature(params, results))
+    }
+    try link(importing(move types, move listed), m)
+}
+
+priv fn importing(move types: Vec<hematome.wasm.FuncType>, move imports: Vec<hematome.wasm.Import>) -> hematome.wasm.Module {
+    hematome.wasm.Module {
+        types: move types, imports: move imports, funcs: [], tables: [], memories: [], globals: [], exports: [], start: .None, elements: [], bodies: [],
+        data: [], instrs: [], labels: [],
+    }
+}
+
+priv fn refused(import: u32, code: LinkCode) -> Result<Vec<HostFn>, LoadError> { .Err(.Link { import, code: code.code() }) }
+
+test "each function links with its type and its grant only" {
+    let functions = [HostFn.NetSend, .FsRead, .FsWrite, .FsStat, .FsList, .ClockNow, .SecretOpen, .SecretSign, .FuelRemaining]
+    for i in 0..TABLE.len() {
+        let (name, params, grant) = TABLE[i]
+        let m = granting(section_of(grant))?
+        assert link_functions([("hematome_v1", name.clone(), params.clone(), "I")], m) == .Ok([functions[i]])
+        // Another number of parameters or results, or another type of the result.
+        for (p, r) in [("${params}i", "I"), (params.clone(), "i"), (params.clone(), ""), (params.clone(), "II")] {
+            assert link_functions([("hematome_v1", name.clone(), p.clone(), r.clone())], m) == refused(0, .ImportType)
+        }
+        // Another type of one parameter.
+        for at in 0..params.len() {
+            let other = if params[at..at + 1] == "i" { "I" } else { "i" }
+            assert link_functions([("hematome_v1", name.clone(), "${params[..at]}$other${params[at + 1..]}", "I")], m) == refused(0, .ImportType)
+        }
+        // All grants but the one it needs.
+        let rest: Vec<str> = []
+        for g in ["net", "fs", "clock", "secret", "fuel"] { if g != grant { rest.push(section_of(g)) } }
+        assert link_functions([("hematome_v1", name.clone(), params.clone(), "I")], granting(std.text.join(rest, ""))?) == refused(0, .NotGranted)
+    }
+}
+
+test "the first import that is wrong is reported, and its first rule" {
+    let good = ("hematome_v1", "clock_now", "", "I")
+    let none = granting("")?
+    let clock = granting(",'clock':{}")?
+    for (import, code) in [
+        (("hematome_v2", "nothing", "i", ""), LinkCode.UnknownModule), (("", "clock_now", "", "I"), .UnknownModule),
+        (("hematome_v1", "nothing", "i", ""), .UnknownImport), (("hematome_v1", "Clock_now", "", "I"), .UnknownImport), (("hematome_v1", "", "", "I"), .UnknownImport),
+        (("hematome_v1", "net_send", "i", ""), .ImportType), (("hematome_v1", "net_send", "iiii", "I"), .NotGranted),
+    ] {
+        assert link_functions([import.clone()], clock) == refused(0, code)
+        assert link_functions([good.clone(), good.clone(), import.clone(), ("x", "x", "", "")], clock) == refused(2, code)
+    }
+    assert link_functions([good.clone(), ("hematome_v2", "nothing", "", "")], none) == refused(0, .NotGranted)
+    assert link_functions([], none) == .Ok([])
+}
+
+test "a memory, a table or a global cannot be imported" {
+    let m = all_granted()?
+    let bounds = hematome.wasm.Bounds { min: 0, max: .None }
+    for kind in [
+        hematome.wasm.ImportKind.Table { bounds }, .Memory { bounds },
+        .Global { type: hematome.wasm.GlobalType { value: .I64, mutable: false } },
+    ] {
+        for (field, code) in [("clock_now", LinkCode.ImportType), ("memory", .UnknownImport)] {
+            let import = hematome.wasm.Import { module: "hematome_v1", field: field.clone(), kind }
+            assert (try link(importing([], [move import]), m)) == refused(0, code)
+        }
+    }
+}
+
+test "a module whose start function is an import does not link" {
+    // Its start function has the type of no host function, and the validator takes no other type.
+    let bytes: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 2, 25, 1, 11]
+    bytes.push_bytes(std.bytes.of_str("hematome_v1"))
+    bytes.push(9)
+    bytes.push_bytes(std.bytes.of_str("clock_now"))
+    bytes.push_bytes([0, 0, 8, 1, 0])
+    let v = hematome.wasm.validate(hematome.wasm.decode(bytes)?)?
+    assert v.module().start == .Some(0)
+    assert (try link(v.module(), all_granted()?)) == refused(0, .ImportType)
+}
+
+test "the limits of a manifest and of the machine have the same defaults" {
+    let run = hematome.cap.RunLimits {}
+    let vm = hematome.vm.Limits { fuel: run.fuel }
+    assert run.max_memory_pages == vm.max_memory_pages && run.max_call_depth == vm.max_call_depth && run.max_value_slots == vm.max_value_slots
+    assert run.max_host_calls == vm.max_host_calls && run.max_transcript_bytes == vm.max_transcript_bytes
+}

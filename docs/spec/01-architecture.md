@@ -48,7 +48,7 @@ bytes ──decode──▶ Module ──validate──▶ Validated ──link(
 
 1. **Decode.** `wasm.decode` parses bytes under structural limits.
 2. **Validate.** `wasm.validate` type-checks the module and emits flat code with resolved branch targets.
-3. **Link.** `sandbox` matches each import with the guest ABI table and the manifest. An unknown, mistyped or ungranted import is a `LinkError`. No guest instruction has run at this point (INV-CAP-1).
+3. **Link.** `sandbox` matches each import with the guest ABI table and the manifest. An unknown, mistyped or ungranted import is a `LoadError.Link`. No guest instruction has run at this point (INV-CAP-1).
 4. **Instantiate.** Memory, table and globals are allocated under the run limits. Data and element segments are bounds-checked before any is copied. The start function, if present, runs on the same fuel budget.
 5. **Invoke.** The interpreter runs the named export until it returns or traps.
 6. **Settle.** The vault scrubs its credentials, the transcript is sealed, and the caller receives an `Outcome`.

@@ -122,6 +122,17 @@ Validation also reports one error only. It checks the module in this order: resu
 
 An error in a function body or a constant expression carries the offset of its instruction. Other validation errors carry offset 0.
 
+## Link codes
+
+`LoadError.Link` has the index of the first import that is wrong, and the first rule that it breaks. [RFC-0005](../rfcs/RFC-0005-guest-abi.md#linking) has the rules and the table of functions.
+
+| Code | Name | Cause |
+|---|---|---|
+| 1 | `UnknownModule` | The module name is not `hematome_v1` |
+| 2 | `UnknownImport` | No function of the table has this name |
+| 3 | `ImportType` | It is no function, or its type is not the one in the table |
+| 4 | `NotGranted` | The manifest does not have the section that grants it |
+
 ## Guest error codes
 
 Host imports return a non-negative result or one of these negative `i64` values.

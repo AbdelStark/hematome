@@ -1,0 +1,45 @@
+namespace hematome.sandbox
+
+/// The functions of the import module `hematome_v1` (RFC-0005).
+@derive(Copy, Eq, Show)
+pub enum HostFn { NetSend, FsRead, FsWrite, FsStat, FsList, ClockNow, SecretOpen, SecretSign, FuelRemaining }
+
+priv fn host_fn(field: str) -> Option<HostFn> {
+    match field {
+        "net_send" => .Some(.NetSend)
+        "fs_read" => .Some(.FsRead)
+        "fs_write" => .Some(.FsWrite)
+        "fs_stat" => .Some(.FsStat)
+        "fs_list" => .Some(.FsList)
+        "clock_now" => .Some(.ClockNow)
+        "secret_open" => .Some(.SecretOpen)
+        "secret_sign" => .Some(.SecretSign)
+        "fuel_remaining" => .Some(.FuelRemaining)
+        _ => .None
+    }
+}
+
+pub fn HostFn.type(f: HostFn) -> hematome.wasm.FuncType {
+    let params: Vec<hematome.wasm.ValType> = match f {
+        .NetSend => [.I32, .I32, .I32, .I32]
+        .FsRead => [.I32, .I32, .I64, .I32, .I32]
+        .FsWrite => [.I32, .I32, .I64, .I32, .I32, .I32]
+        .FsStat => [.I32, .I32, .I32]
+        .FsList => [.I32, .I32, .I32, .I32, .I32]
+        .SecretOpen => [.I32, .I32]
+        .SecretSign => [.I32, .I32, .I32, .I32, .I32]
+        .ClockNow | .FuelRemaining => []
+    }
+    hematome.wasm.FuncType { params: move params, results: [.I64] }
+}
+
+/// Whether the manifest has the section that grants the function.
+pub fn HostFn.granted(f: HostFn, m: hematome.cap.Manifest) -> bool {
+    match f {
+        .NetSend => m.net is .Some(_)
+        .FsRead | .FsWrite | .FsStat | .FsList => m.fs is .Some(_)
+        .ClockNow => m.clock is .Some(_)
+        .SecretOpen | .SecretSign => m.secret is .Some(_)
+        .FuelRemaining => m.fuel_readable
+    }
+}
