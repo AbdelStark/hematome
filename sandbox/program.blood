@@ -20,7 +20,8 @@ pub struct Program {
     priv code: hematome.wasm.Validated
     priv functions: Vec<HostFn>
     priv limits: hematome.vm.Limits
-    priv on_denied: hematome.cap.Denial
+    priv manifest: hematome.cap.Manifest
+    priv module_sha256: [u8; 32]
 }
 
 /// The only `which` of `LoadError.Limit`: the module starts with more memory than `max_memory_pages`.
@@ -37,7 +38,7 @@ pub fn load(bytes: [u8], config: Config) -> Program fails { LoadError } {
     for memory in code.module().memories {
         if memory.min > config.limits.max_memory_pages { fail LoadError.Limit { which: LIMIT_MEMORY_PAGES } }
     }
-    Program { code: move code, functions: move functions, limits: config.limits, on_denied: config.manifest.on_denied }
+    Program { code: move code, functions: move functions, limits: config.limits, manifest: config.manifest.clone(), module_sha256: std.crypto.sha256(bytes) }
 }
 
 /// A mistake of the caller. Nothing ran.
@@ -75,36 +76,81 @@ pub struct Outcome {
 /// fuel is what `Fuel` grants, and at most the limit of the config.
 pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outcome
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
-    p.invoke_machine(entry, args)?.0
+    let func = p.entry(entry, args)?
+    let limits = p.granted()
+    provide { hematome.trace.Recorder.Off } { p.run(func, args, limits).0 }
 }
 
-/// Like `invoke`, and returns the machine too, so that a test can search the final memory. That memory
-/// is data of the guest, which nothing has inspected.
-pub fn Program.invoke_machine(p: Program, entry: str, args: [hematome.vm.Value]) -> (Outcome, hematome.vm.Machine)
+/// Like `invoke`, and also returns the transcript, which has the replies of the host in clear text. A
+/// host call that might not fit into `max_transcript_bytes` ends the run with trap 14 before it does
+/// anything.
+pub fn Program.invoke_recorded(p: Program, entry: str, args: [hematome.vm.Value]) -> (Outcome, hematome.trace.Transcript)
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
+    let (outcome, _, transcript) = p.invoke_machine(entry, args)?
+    (move outcome, move transcript)
+}
+
+/// Like `invoke_recorded`, and returns the machine too, so that a test can search the final memory. That
+/// memory is data of the guest, which nothing has inspected.
+pub fn Program.invoke_machine(p: Program, entry: str, args: [hematome.vm.Value]) -> (Outcome, hematome.vm.Machine, hematome.trace.Transcript)
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
+    let func = p.entry(entry, args)?
+    let limits = p.granted()
+    // No ending is longer than that of a trap, so this is the size of the file without its records.
+    let t = hematome.trace.Transcript {
+        cost_table: hematome.vm.COST_TABLE_VERSION.to_u16(), module_sha256: p.module_sha256, manifest: p.manifest.clone(), limits,
+        entry: entry.clone(), args: args.to_vec(), records: [],
+        ending: .Trapped { code: .HostCallLimit, site: hematome.vm.Site { func: 0, op: 0, byte_offset: 0 } },
+        steps: 0, fuel_left: 0, memory_pages: 0, memory_sha256: [0; 32],
+    }
+    let left = limits.max_transcript_bytes.saturating_sub(t.encode().len())
+    let records: std.sync.Mutex<Vec<hematome.trace.Record>> = std.sync.Mutex.new([])
+    let (outcome, m) = provide { hematome.trace.Recorder.Memory(left, records) } { p.run(func, args, limits) }
+    t.records = std.sync.Mutex.into_inner(move records)
+    t.ending = match outcome.ending {
+        .Returned { values } => .Returned { values: values.clone() }
+        .Trapped { code, site } => .Trapped { code, site }
+    }
+    t.steps = outcome.steps
+    t.fuel_left = outcome.fuel_left
+    t.memory_pages = outcome.memory_pages
+    t.memory_sha256 = outcome.memory_sha256
+    (move outcome, move m, move t)
+}
+
+/// The function index of an export that takes `args`.
+priv fn Program.entry(p: Program, entry: str, args: [hematome.vm.Value]) -> u32 fails { InvokeError } {
     let module = p.code.module()
     let exported = module.exports.find_index({ e => e.kind == .Func && e.name == entry }) ?? fail InvokeError.UnknownEntry
     let func = module.exports[exported].index
     if func < p.code.imported() { fail InvokeError.UnknownEntry }
-    let type = module.types[p.code.signatures()[func]]
-    if type.params != [a.type() for a in args] { fail InvokeError.ArgumentTypes }
+    if module.types[p.code.signatures()[func]].params != [a.type() for a in args] { fail InvokeError.ArgumentTypes }
+    func
+}
 
-    let limit = std.num.min(hematome.cap.Fuel.grant(), p.limits.fuel)
+/// The limits of a run with the fuel that it gets.
+priv fn Program.granted(p: Program) -> hematome.vm.Limits needs { hematome.cap.Fuel } {
     let limits = p.limits
-    limits.fuel = limit
+    limits.fuel = std.num.min(hematome.cap.Fuel.grant(), p.limits.fuel)
+    limits
+}
+
+priv fn Program.run(p: Program, func: u32, args: [hematome.vm.Value], limits: hematome.vm.Limits) -> (Outcome, hematome.vm.Machine)
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel, hematome.trace.Recorder } {
     // `load` has checked the memory.
     let m = hematome.vm.Machine.new(p.code, limits, []) catch { hematome.vm.MemoryTooLarge { .. } => assert false }
-    let stop = provide { HostBus.Guest(p.functions.view_of(), p.on_denied) } {
+    let stop = provide { HostBus.Guest(p.functions.view_of(), p.manifest.on_denied) } {
         let start = m.initialize(p.code)
         if start == .Finished { m.invoke(p.code, func, [a.slot() for a in args]) } else { start }
     }
-    hematome.cap.Fuel.settle(hematome.cap.FuelReport { limit, left: m.fuel(), steps: m.steps() })
+    hematome.cap.Fuel.settle(hematome.cap.FuelReport { limit: limits.fuel, left: m.fuel(), steps: m.steps() })
+    let results = p.code.module().types[p.code.signatures()[func]].results.view_of()
     let ending: Ending = match stop {
         .Finished => {
             let values: Vec<hematome.vm.Value> = []
-            for i in 0..type.results.len() {
+            for i in 0..results.len() {
                 let slot = m.stack()[i]
-                values.push(if type.results[i] == .I32 { .I32 { bits: slot.to_u32() } } else { .I64 { bits: slot } })
+                values.push(if results[i] == .I32 { .I32 { bits: slot.to_u32() } } else { .I64 { bits: slot } })
             }
             .Returned { values: move values }
         }

@@ -154,6 +154,49 @@ test "a host call that is denied ends the run at the call" {
     provide { Offline, hematome.cap.Fuel.Fixed(1000) } { assert p.invoke("ask", [])?.ending == .Returned { values: [.I64 { bits: 0xFFFFFFFFFFFFFFFF }] } }
 }
 
+test "a transcript has the inputs, the calls and the ending of its run" {
+    let m = guest([("ask", 3, [0x10, 0])], [(2, clock_import())])
+    let c = config(1000)?
+    let p = load(m, c)?
+    let args = [hematome.vm.Value.I32 { bits: 1 }, hematome.vm.Value.I64 { bits: 2 }]
+    provide { Offline, hematome.cap.Fuel.Fixed(500) } {
+        // The virtual clock counts the calls, so each run has its own.
+        let plain = provide { hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(c.manifest) } { p.invoke("ask", args)? }
+        provide { hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(c.manifest) } {
+            let (o, t) = p.invoke_recorded("ask", args)?
+            assert o == plain && o.ending is .Returned { .. }
+            assert t.module_sha256 == std.crypto.sha256(m) && t.manifest == c.manifest && t.entry == "ask" && t.args == args.to_vec() && t.cost_table == 1
+            // The fuel is the one that the run got.
+            assert t.limits.fuel == 500 && t.limits.max_host_calls == c.limits.max_host_calls
+            assert t.records.len() == 1 && t.records[0].import == 5
+            assert t.ending == .Returned { values: [.I64 { bits: 0 }] }
+            assert t.steps == o.steps && t.fuel_left == o.fuel_left && t.memory_pages == 1 && t.memory_sha256 == o.memory_sha256
+            assert hematome.trace.Transcript.decode(t.encode())? == t
+        }
+        let (o, t) = p.invoke_recorded("ask", args)?
+        assert o.ending is .Trapped { code: .CapabilityDenied, .. } && t.ending is .Trapped { code: .CapabilityDenied, .. }
+        assert t.records[0].reason == .ClockNotGranted && t.steps == o.steps
+    }
+}
+
+test "a transcript stays within its limit" {
+    let m = guest([("ask", 0, [0x03, 0x40, 0x10, 0, 0x1A, 0x0C, 0, 0x0B])], [(2, clock_import())])
+    for limit in [0u64, 400, 1000, 1001, 1059, 1060] {
+        let c = config(100000)?
+        c.limits.max_transcript_bytes = limit
+        let p = load(m, c)?
+        provide { Offline, hematome.cap.Fuel.Fixed(100000) } {
+            provide { hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(c.manifest) } {
+                let (o, t) = p.invoke_recorded("ask", [])?
+                let size = t.encode().len()
+                assert o.ending is .Trapped { code: .HostCallLimit, .. } && t.ending is .Trapped { code: .HostCallLimit, .. }
+                // Another record would not fit.
+                assert if t.records.is_empty() { size + 60 > limit } else { size <= limit && size + 60 > limit }
+            }
+        }
+    }
+}
+
 test "a module that cannot run does not load" {
     let good = guest([("start", 0, BUMP)], [(8, [0])])
     assert refusal_of(good[..7], config(1)?) is .Some(.Decode { code: 1, .. })

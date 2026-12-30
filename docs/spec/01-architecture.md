@@ -42,7 +42,7 @@ bytes ──decode──▶ Module ──validate──▶ Validated ──link(
                                                                        │  ▲
                                                              host call │  │ reply
                                                                        ▼  │
-                      Recorded ─▶ Policed(policy, inspect) ─▶ transport or in-memory layer
+                      HostBus(record) ─▶ Policed(policy, inspect) ─▶ transport or in-memory layer
 ```
 
 1. **Decode.** `wasm.decode` parses bytes under structural limits.
@@ -59,13 +59,13 @@ The diagram and the list describe the same sequence.
 A host import runs these stages in order:
 
 1. The machine charges fuel for the call, using sizes known before the call ([RFC-0004](../rfcs/RFC-0004-fuel-metering.md)). Then it counts the call and bounds-checks each guest pointer range.
-2. `sandbox` copies the request into a `Tainted` value and calls the capability service.
-3. The `Recorded` layer opens a transcript record.
+2. If the run is recorded, `sandbox` checks that the transcript has room for the call.
+3. `sandbox` copies the request into a `Tainted` value and calls the capability service.
 4. The `Policed` layer evaluates the manifest policy. If the policy allows the request, the layer inspects it for credential material. The verdict about a denied request thus does not depend on the credentials.
 5. On approval, the base layer performs the effect using a `Cleared` value.
 6. The reply is scanned for credential bytes, then recorded, then copied into guest memory.
 
-Stages 3 to 5 are Blood layers over one service, wired as `provide { <transport>, Net.Policed, Net.Recorded }`. In Blood the last listed wrapper sits closest to the caller, so the recorder sees the guest's request first and the final reply last.
+Stages 4 and 5 are Blood layers, wired as `provide { <transport>, Net.Policed }`. The recorder sits outside of them, in the host bus of `sandbox`. It gets the request of the guest and the final reply, or the reason of a denial.
 
 ## Trust boundaries
 

@@ -1,0 +1,47 @@
+namespace hematome.trace
+
+/// A `fs_write` of `content` to `path`.
+priv fn write_call(args: [u64]) -> HostCall from { args } {
+    HostCall { import: 2, fuel_before: 500, args, first: b"path", second: b"content" }
+}
+
+/// What a recorder with `limit` keeps of calls with these reasons and replies.
+priv fn kept(limit: u64, calls: [(hematome.cap.Reason, i64, str)]) -> Vec<Record> {
+    let records: std.sync.Mutex<Vec<Record>> = std.sync.Mutex.new([])
+    provide { Recorder.Memory(limit, records) } {
+        for (reason, result, reply) in calls { Recorder.record(write_call([0, 4, 3, 4, 7, 1]), reason, result, std.bytes.of_str(reply)) }
+    }
+    std.sync.Mutex.into_inner(move records)
+}
+
+/// SHA-256 of the byte 2, the six arguments with 8 bytes each, and `pathcontent`. Another program computed it.
+const DIGEST: str = "0e1a184dc2b2cbf0c9f51b8aed391beed027e5bd7df62f0142c045d76428bb49"
+
+test "a call is kept with the digest of its request" {
+    let records = kept(1000, [(.Allowed, 7, "reply"), (.FsScope, -1, ""), (.LeakInbound, 0, "")])
+    for (i, reason, result, reply) in [(0u64, hematome.cap.Reason.Allowed, 7i64, "reply"), (1, .FsScope, -1, ""), (2, .LeakInbound, 0, "")] {
+        let r = records[i]
+        assert r.import == 2 && r.fuel_before == 500 && r.request_len == 11 && std.text.to_hex(r.request_sha256.to_vec()) == DIGEST
+        assert r.reason == reason && r.result == result && r.reply == std.bytes.of_str(reply)
+    }
+    assert records.len() == 3
+}
+
+test "a blocked request is kept with its length and without a digest" {
+    let r = kept(1000, [(.LeakOutbound, 0, "")])
+    assert r[0].reason == .LeakOutbound && r[0].request_len == 11 && r[0].request_sha256 == [0u8; 32]
+}
+
+test "a recorder has room for whole records only" {
+    let records: std.sync.Mutex<Vec<Record>> = std.sync.Mutex.new([])
+    provide { Recorder.Memory(170, records) } {
+        assert Recorder.reserve(110) && !Recorder.reserve(111) && !Recorder.reserve(0xFFFFFFFF)
+        // The reply counts with its length, and not with the size of the buffer.
+        Recorder.record(write_call([]), .Allowed, 5, b"reply")
+        assert Recorder.reserve(45) && !Recorder.reserve(46)
+        Recorder.record(write_call([]), .Allowed, 5, Vec.filled(45, 1u8))
+        assert !Recorder.reserve(0)
+    }
+    let _ = std.sync.Mutex.into_inner(move records)
+    provide { Recorder.Off } { assert Recorder.reserve(0xFFFFFFFF) }
+}

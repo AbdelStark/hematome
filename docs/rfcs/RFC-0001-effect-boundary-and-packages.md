@@ -117,7 +117,7 @@ Greenfield. The workspace, manifests and purity gate land before any implementat
 ## Testing Strategy
 
 - Refusal cases: provide `std.Unsafe` in a core-shaped package; provide the live clock; declare an `extern service`; pass `Tainted` to `NetTransport`.
-- A test that wires `NetTransport.Mock`, `Net.Policed` and `Net.Recorded` and asserts that a denied request never reaches the mock and still appears in the record.
+- A test that wires `NetTransport.Mock`, `Net.Policed` and `Recorder.Memory` and asserts that a denied request never reaches the mock and still appears in the record.
 - A self-test for the purity gate: a fixture file with each forbidden token must fail it.
 
 ## Open Questions

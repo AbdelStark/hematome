@@ -94,7 +94,7 @@ priv fn fresh(random: [u8], i: u64) -> str {
 
 /// What a run leaves behind.
 @derive(Eq)
-priv struct Evidence { ending: str, outcome: str, memory: Vec<u8>, audit: str, requests: Vec<Vec<u8>> }
+priv struct Evidence { ending: str, outcome: str, memory: Vec<u8>, audit: str, requests: Vec<Vec<u8>>, transcript: Vec<u8> }
 
 /// Runs the module once with the policed layers over mocks.
 priv fn attempt(p: hematome.sandbox.Program, config: hematome.sandbox.Config, c: Case, args: [hematome.vm.Value], canaries: [Canary]) -> Evidence
@@ -125,14 +125,14 @@ fails { hematome.sandbox.InvokeError, hematome.taint.BadSecret } {
     let _ = std.sync.Mutex.into_inner(move files)
     let audit = std.sync.Mutex.into_inner(move events)
     let sent = std.sync.Mutex.into_inner(move requests)
-    let (outcome, machine) = (move result)?
-    evidence(outcome, machine, audit, move sent)
+    let (outcome, machine, transcript) = (move result)?
+    evidence(outcome, machine, audit, move sent, transcript.encode())
 }
 
-priv fn evidence(o: hematome.sandbox.Outcome, m: hematome.vm.Machine, audit: [hematome.taint.AuditEvent], move requests: Vec<Vec<u8>>) -> Evidence {
+priv fn evidence(o: hematome.sandbox.Outcome, m: hematome.vm.Machine, audit: [hematome.taint.AuditEvent], move requests: Vec<Vec<u8>>, move transcript: Vec<u8>) -> Evidence {
     // The limit of pages in a manifest is far below the 65,536 that do not fit into the length.
     let memory = (m.memory().slice(0, o.memory_pages * 65536) ?? []).to_vec()
-    Evidence { ending: ending_text(o, audit), outcome: "$o", memory: move memory, audit: std.text.join(["$e" for e in audit], "\n"), requests: move requests }
+    Evidence { ending: ending_text(o, audit), outcome: "$o", memory: move memory, audit: std.text.join(["$e" for e in audit], "\n"), requests: move requests, transcript: move transcript }
 }
 
 /// Gives the next of `replies` for each request.

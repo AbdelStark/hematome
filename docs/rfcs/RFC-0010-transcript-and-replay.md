@@ -72,7 +72,9 @@ When a call ends in a trap, `result` is 0 and the footer holds the trap. Whether
 
 `fuel_remaining` is not recorded, because its value is computed. `clock_now` is recorded with its value in `result`.
 
-The request digest covers the import number and the canonical request bytes: arguments that are not pointers, followed by each input buffer with its length.
+The request digest covers the import number as one byte, each argument as a `u64`, and the bytes of the input buffers. The arguments contain the lengths of the buffers. `request_len` is the sum of these lengths, at most 2^32 - 1.
+
+Arguments that no request can have, such as a negative offset, are recorded like a request that does not follow its encoding: reason 0, result `INVALID` and no reply.
 
 ### Canonical form
 
@@ -108,14 +110,21 @@ The other three problems are `BadMagic`, `BadVersion` and `Checksum`. The decode
 ```blood
 namespace hematome.trace
 
+pub struct HostCall { pub import: u8, pub fuel_before: u64, pub args: [u64], pub first: [u8], pub second: [u8] }
+
 pub service Recorder {
-    fn open(import: u8, fuel_before: u64, request: [u8]) -> u64;
-    fn close(call: u64, reason: hematome.cap.Reason, result: i64, reply: [u8]) -> ();
+    fn reserve(max_reply: u32) -> bool;
+    fn record(call: HostCall, reason: hematome.cap.Reason, result: i64, reply: [u8]) -> ();
 }
-pub layer Recorder.Memory(limit: u64): Recorder { .. }
+pub layer Recorder.Off: Recorder { .. }
+pub layer Recorder.Memory(limit: u64, records: view std.sync.Mutex<Vec<Record>>): Recorder { .. }
 ```
 
-Records are kept in memory and written at the end, so a crash cannot leave a partial file that looks valid. The size limit bounds memory. The recorder computes the digest in `close`, once the reason is known, so a blocked request is never hashed.
+The layer in `sandbox` that turns imports into calls of the capability services also calls the recorder. It is the only place that knows the import, the fuel, the arguments, the reason and the result of a call. `Program.invoke_recorded` provides `Recorder.Memory` and returns a `Transcript`, and `Program.invoke` provides `Recorder.Off`.
+
+`record` runs after the reply was scanned and before the guest gets it. The reason is then known, so a request that the scanner blocked is never hashed.
+
+Records are kept in memory and written at the end, so a crash cannot leave a partial file that looks valid. `max_transcript_bytes` bounds the whole file, unless the header and the footer alone are longer. Before a call has an effect, `reserve` checks that its record would fit with a reply as long as the buffer of the guest. If not, the run ends with trap 14. An effect without a record is thus impossible, and a replay finds the same end. The limit has no influence on a run that is not recorded.
 
 ### Replay
 
@@ -153,13 +162,14 @@ Faults are injected below the policy, so a faulted run records like any other an
 | Older cost table | `ReplayError.CostTable` |
 | Guest makes more calls than recorded | Diverged, field `RecordCount` |
 | Guest makes fewer calls | Diverged at the footer |
-| Transcript limit reached while recording | Trap 14, recorded as the ending |
+| No room for the record of the next call | Trap 14 before the call has an effect, recorded as the ending |
 
 ## Alternatives Considered
 
 - **JSON lines.** Readable. Rejected as the stored form: canonicalization is harder, and binary replies grow. `hematome inspect` prints JSON for readers.
 - **Store full requests.** Better for debugging. Rejected: requests can hold sensitive guest data, and the replayed guest regenerates them anyway.
 - **Hash chain per record.** It would locate corruption. Rejected: the checksum detects it, and digests locate semantic differences.
+- **A `Recorded` layer over each capability service.** The first version of this RFC. Rejected: the services know neither the import nor the fuel, a caller could forget one of the four layers, and a replay would need four more.
 - **Compiler-derived serialization.** Rejected because the layout would follow a pre-alpha compiler ([03-data-model](../spec/03-data-model.md#binary-formats)).
 
 ## Drawbacks
