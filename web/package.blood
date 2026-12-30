@@ -1,6 +1,7 @@
 Package {
     name: "hematome.web"
     deps: [
+        Dep { name: "hematome.wasm" }
         Dep { name: "hematome.vm" }
         Dep { name: "hematome.taint" }
         Dep { name: "hematome.cap" }

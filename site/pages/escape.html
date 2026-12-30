@@ -41,6 +41,25 @@
 <p><button type="button" id="copy">Copy the link</button> <span class="small quiet" id="copied" role="status"></span></p>
 </div>
 </section>
+<section class="inspect" id="inspect" aria-label="Inspector" hidden>
+<h2>What it asked the host</h2>
+<div class="table" tabindex="0" role="region" aria-label="Host calls">
+<table class="log"><thead><tr><th scope="col">Call</th><th scope="col">Function</th><th scope="col">Verdict</th><th scope="col">Why</th><th scope="col">Request</th><th scope="col">Result</th><th scope="col">Fuel before</th></tr></thead><tbody id="calls"></tbody></table>
+</div>
+<div class="scrub">
+<h2 id="steps-title">Every step</h2>
+<div class="controls"><button type="button" id="back" aria-label="Previous step">&lt;</button><input type="range" id="step" min="0" max="0" value="0" aria-label="Step"><button type="button" id="forward" aria-label="Next step">&gt;</button></div>
+</div>
+<div class="table" tabindex="0" role="region" aria-label="Steps around the current one">
+<table class="log"><thead><tr><th scope="col">Step</th><th scope="col">Function</th><th scope="col">Instruction</th><th scope="col">Top of stack</th><th scope="col">Wrote</th><th scope="col">Fuel left</th></tr></thead><tbody id="log"></tbody></table>
+</div>
+<p class="quiet small">The page keeps only a few steps. For the others it runs the guest again, which gives the same steps each time.</p>
+<div id="place">
+<h2>Where it stopped</h2>
+<p id="where"></p>
+<p class="bytes" id="bytes"></p>
+</div>
+</section>
 <section aria-labelledby="more-title">
 <h2 id="more-title">What the page does not show</h2>
 <p>The host here answers from memory. A run on your machine has real files and a real network, and other ways to fail. <a href="docs/demo.html">Read how the demo works</a>, or <a href="docs/rfcs/RFC-0015-escape-suite-and-refusal-tests.html">what the escape suite covers</a>.</p>

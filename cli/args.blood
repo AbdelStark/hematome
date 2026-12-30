@@ -56,7 +56,7 @@ priv fn parse_command(args: [str]) -> Command fails { Failure } {
             .Replay { options: ReplayOptions { module: files[0].clone(), transcript: files[1].clone(), check_policy: flags[0], json: flags[1] } }
         }
         "help" | "--help" => .Help
-        other => fail misuse("unknown command ${shown(other)}\n$USAGE")
+        other => fail misuse("unknown command ${hematome.sandbox.json_text(other)}\n$USAGE")
     }
 }
 
@@ -66,7 +66,7 @@ priv fn parse_flags(args: [str], known: [str]) -> (Vec<str>, Vec<bool>) fails { 
     let flags = Vec.filled(known.len(), false)
     for a in args {
         if a.starts_with("--") {
-            flags[known.find_index({ k => k == a }) ?? fail misuse("unknown option ${shown(a)}")] = true
+            flags[known.find_index({ k => k == a }) ?? fail misuse("unknown option ${hematome.sandbox.json_text(a)}")] = true
         } else {
             files.push(a.clone())
         }
@@ -94,7 +94,7 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
             continue
         }
         if !["--manifest", "--entry", "--record", "--arg", "--fuel", "--mount", "--secret-env", "--secret-file"].any({ known => known == option }) {
-            fail misuse("unknown option ${shown(option)}")
+            fail misuse("unknown option ${hematome.sandbox.json_text(option)}")
         }
         if i == args.len() { fail misuse("$option needs a value") }
         let value = args[i].clone()
@@ -103,7 +103,7 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
             "--manifest" => once(mut manifest, option, value)?
             "--entry" => once(mut entry, option, value)?
             "--record" => once(mut record, option, value)?
-            "--arg" => o.args.push(hematome.vm.Value.parse(value) ?? fail misuse("--arg needs i32:NUMBER or i64:NUMBER, not ${shown(value)}"))
+            "--arg" => o.args.push(hematome.vm.Value.parse(value) ?? fail misuse("--arg needs i32:NUMBER or i64:NUMBER, not ${hematome.sandbox.json_text(value)}"))
             "--fuel" => {
                 if o.fuel is .Some(_) { fail misuse("--fuel is there twice") }
                 o.fuel = .Some(std.num.parse_u64(value) catch { _ => fail misuse("--fuel needs a number") })
@@ -136,22 +136,4 @@ priv fn parse_binding(option: str, text: str) -> (str, str) fails { Failure } {
         if text.byte(i) == 0x3D && i + 1 < text.len { return (text[..i].clone(), text[i + 1..].clone()) }
     }
     fail misuse("$option needs NAME=VALUE")
-}
-
-/// Text from a file or an argument as a JSON string of printable ASCII. Everything else is escaped, so
-/// the text cannot control the terminal, change the direction of a line or look like other text.
-priv fn shown(text: str) -> str {
-    let out = ""
-    for c in std.text.chars(std.json.encode(text.clone())) {
-        let n: u32 = c
-        if n < 0x7F {
-            std.text.push_char(mut out, c)
-        } else if n < 0x10000 {
-            out = "$out\\u${std.text.fmt_hex_u64(n.to_u64(), 4)}"
-        } else {
-            let (high, low) = (0xD800 + (n - 0x10000 >> 10), 0xDC00 + (n - 0x10000 & 0x3FF))
-            out = "$out\\u${std.text.fmt_hex_u64(high.to_u64(), 4)}\\u${std.text.fmt_hex_u64(low.to_u64(), 4)}"
-        }
-    }
-    move out
 }

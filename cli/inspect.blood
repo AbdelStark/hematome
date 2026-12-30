@@ -4,7 +4,7 @@ namespace hematome.cli
 priv fn inspect(o: InspectOptions) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let bytes = read_file(o.file)?
     if std.bytes.starts_with(bytes, b"HMTR") {
-        if o.json { print(transcript_json(bytes, o.show_replies)?)? } else { inspect_transcript(bytes, o.show_replies)? }
+        if o.json { print(hematome.sandbox.transcript_json(decoded(bytes)?, bytes, o.show_replies))? } else { inspect_transcript(bytes, o.show_replies)? }
         return
     }
     if o.show_replies { fail misuse("--show-replies is for a transcript") }
@@ -24,7 +24,7 @@ priv fn inspect_module(bytes: [u8], code: hematome.wasm.Validated) needs { std.s
             .Ok(f) => "needs ${f.grant()}"
             .Err(e) => "cannot link: ${hematome.sandbox.variant_name("$e")}"
         }
-        print("import ${shown(i.module)} ${shown(i.field)} ${kind_of(i, m)}, $need")?
+        print("import ${hematome.sandbox.json_text(i.module)} ${hematome.sandbox.json_text(i.field)} ${kind_of(i, m)}, $need")?
     }
     for e in m.exports {
         let what = match e.kind {
@@ -33,7 +33,7 @@ priv fn inspect_module(bytes: [u8], code: hematome.wasm.Validated) needs { std.s
             .Memory => "memory"
             .Global => "global"
         }
-        print("export ${shown(e.name)} $what")?
+        print("export ${hematome.sandbox.json_text(e.name)} $what")?
     }
     for b in m.memories { print("memory ${range_of(b)} pages")? }
     for b in m.tables { print("table ${range_of(b)} elements")? }
@@ -70,7 +70,7 @@ priv fn module_json(bytes: [u8], code: hematome.wasm.Validated) -> str {
             .Ok(f) => ("\"${f.grant()}\"", "null")
             .Err(e) => ("null", "\"${hematome.sandbox.variant_name("$e")}\"")
         }
-        imports.push("{\"module\":${shown(i.module)},\"name\":${shown(i.field)},\"kind\":$kind,\"needs\":$needs,\"problem\":$problem}")
+        imports.push("{\"module\":${hematome.sandbox.json_text(i.module)},\"name\":${hematome.sandbox.json_text(i.field)},\"kind\":$kind,\"needs\":$needs,\"problem\":$problem}")
     }
     for e in m.exports {
         let kind = match e.kind {
@@ -79,7 +79,7 @@ priv fn module_json(bytes: [u8], code: hematome.wasm.Validated) -> str {
             .Memory => "\"memory\""
             .Global => "\"global\""
         }
-        exports.push("{\"name\":${shown(e.name)},\"kind\":$kind}")
+        exports.push("{\"name\":${hematome.sandbox.json_text(e.name)},\"kind\":$kind}")
     }
     let parts: Vec<str> = [
         "\"schema\":\"hematome.inspect/1\",\"kind\":\"module\""

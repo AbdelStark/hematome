@@ -4,9 +4,9 @@ namespace hematome.cli
 @derive(Copy)
 priv enum Kind { Mount, Secret }
 
-priv fn needed_text(kind: Kind, names: [str], i: u64) -> str { if kind is .Mount { "the mount ${shown(names[i])}" } else { "secret.grants[$i]" } }
+priv fn needed_text(kind: Kind, names: [str], i: u64) -> str { if kind is .Mount { "the mount ${hematome.sandbox.json_text(names[i])}" } else { "secret.grants[$i]" } }
 
-priv fn given_text(kind: Kind, names: [str], i: u64) -> str { if kind is .Mount { "the mount ${shown(names[i])}" } else { "secret option ${i + 1}" } }
+priv fn given_text(kind: Kind, names: [str], i: u64) -> str { if kind is .Mount { "the mount ${hematome.sandbox.json_text(names[i])}" } else { "secret option ${i + 1}" } }
 
 /// For each of `needed`, which are names in the manifest, the index in `given` of its binding. The
 /// operator binds each name once and no other name.
@@ -29,7 +29,7 @@ priv fn open_mounts(m: hematome.cap.Manifest, given: [(str, str)]) -> hematome.h
     errdefer hematome.host.MountDirs.close(move dirs)
     for i in at {
         let path = given[i].1.clone()
-        dirs.add(path) catch { e => fail Failure { exit: 1, message: "cannot open the directory ${shown(path)}: $e" } }
+        dirs.add(path) catch { e => fail Failure { exit: 1, message: "cannot open the directory ${hematome.sandbox.json_text(path)}: $e" } }
     }
     move dirs
 }
@@ -42,7 +42,7 @@ priv fn read_secrets(m: hematome.cap.Manifest, given: [(str, SecretSource)]) -> 
     errdefer hematome.taint.SecretSet.scrub(move secrets)
     for i in 0..grants.len() {
         let bytes = match given[at[i]].1 {
-            .Env { name } => std.bytes.of_str(std.sys.Env.var(name) ?? fail misuse("the environment has no variable ${shown(name)}"))
+            .Env { name } => std.bytes.of_str(std.sys.Env.var(name) ?? fail misuse("the environment has no variable ${hematome.sandbox.json_text(name)}"))
             .File { path } => read_file(path)?
         }
         let use_for: hematome.taint.CredentialUse = if grants[i].use_for is .Bearer { .. } { .Bearer } else { .Sign }
@@ -56,5 +56,5 @@ priv fn read_secrets(m: hematome.cap.Manifest, given: [(str, SecretSource)]) -> 
 }
 
 priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
-    std.sys.Fs.read(path) catch { e => fail Failure { exit: 1, message: "cannot read ${shown(path)}: ${e.kind}" } }
+    std.sys.Fs.read(path) catch { e => fail Failure { exit: 1, message: "cannot read ${hematome.sandbox.json_text(path)}: ${e.kind}" } }
 }

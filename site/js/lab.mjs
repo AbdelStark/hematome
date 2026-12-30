@@ -1,6 +1,7 @@
 // The page escape.html: runs a scenario in the worker. A guest can choose names and other text, so
 // everything goes into the page as text.
 import { endings } from './endings.mjs'
+import { hide, inspect } from './inspector.mjs'
 import { Runner } from './runner.mjs'
 import { ALL, configOf, linkOf, parseLink, parseSeed } from './scenario.mjs'
 
@@ -70,13 +71,11 @@ function show(answer, seed) {
   const r = answer.report
   const [name, meaning] = endings[r.ending.kind === 'trapped' ? r.ending.code : 0]
   say(name, r.ending.kind !== 'trapped' && seed !== 0n ? 'The guest finished. A host call failed, as the seed planned, so it got nothing.' : meaning)
-  const { site } = r.ending
   facts([
     ['Steps', number(r.steps)],
     ['Fuel left', `${number(r.fuel.left)} of ${number(r.fuel.limit)}`],
     ['Memory', r.memory.pages === 1 ? '1 page' : `${r.memory.pages} pages`],
     ['Host calls', `${r.host_calls.allowed} allowed, ${r.host_calls.denied} denied`],
-    ...(site ? [['Stopped at', `function ${site.func}, instruction ${site.op}, byte ${site.byte_offset}`]] : []),
     ['Transcript SHA-256', r.transcript_sha256],
   ])
 }
@@ -98,12 +97,14 @@ async function run() {
     const r = await runner
     if (turn !== latest) return
     // A new choice ends the run that is still going.
-    if (!$('stop').disabled) r.close()
+    if (r.active) r.close()
     say('running', 'The guest has not ended yet.')
     facts([])
+    hide()
     busy(true)
     let paused = false
-    const answer = await r.run(guest, configOf(about, manifest, now.caps, now.seed), (m) => {
+    const config = configOf(about, manifest, now.caps, now.seed)
+    const answer = await r.run(guest, config, (m) => {
       if (m.type !== 'progress') return
       facts([['Steps', `at most ${number(m.steps)}`]])
       // A screen reader reads the verdict each time that it changes.
@@ -115,6 +116,12 @@ async function run() {
     if (turn !== latest) return
     busy(false)
     show(answer, now.seed)
+    if (answer.type === 'done') inspect(answer, guest, async (first, count) => {
+      let trace
+      const again = await r.run(guest, { ...config, trace_first: first, trace_count: count }, (m) => { if (m.type === 'trace') trace = m.trace })
+      if (again.type !== 'done') throw new Error(again.message)
+      return trace
+    })
   } catch (error) {
     if (turn !== latest) return
     busy(false)

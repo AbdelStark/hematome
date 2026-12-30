@@ -88,13 +88,13 @@ test "a session says why nothing runs" {
         (setup(",'secrets':['0123456789']"), "config", "1 secrets for 0 grants")
         (setup(",'seed':'-1'"), "config", "not a seed: -1")
         (setup(",'seed':'18446744073709551616'"), "config", "not a seed")
-        (std.bytes.of_str("{\"manifest\":\"{\\\"schema\\\":\\\"hematome.manifest/1\\\"}\"}"), "link", "does not grant the import 0")
+        (std.bytes.of_str("{\"manifest\":\"{\\\"schema\\\":\\\"hematome.manifest/1\\\"}\"}"), "link", "does not grant the import 0 of the module: hematome_v1.clock_now")
     ] {
         let session = keep(guest_work(module, config))
         assert session != 0 && advance(session, 1) == REFUSED && advance(session, 1) == REFUSED
         let e = std.json.decode<Refusal>(std.text.from_utf8_slice(lookup(session, READ_ERROR))?)?
         assert e.kind == kind && e.message.contains(message)
-        for what in [READ_REPORT, READ_TRANSCRIPT, READ_TRACE] { assert lookup(session, what).is_empty() }
+        for what in [READ_REPORT, READ_TRANSCRIPT, READ_TRACE, READ_CALLS] { assert lookup(session, what).is_empty() }
         let _ = std.hot.try_box_drop<Session>(session)
     }
     let malformed = keep(guest_work([0], setup("")))

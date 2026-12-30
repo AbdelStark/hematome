@@ -21,6 +21,8 @@ const READ_TRANSCRIPT: u32 = 1
 const READ_TRACE: u32 = 2
 /// `{"kind":..,"message":..}`
 const READ_ERROR: u32 = 3
+/// After the end of the run: the transcript as `hematome.inspect/1`, without the contents of replies.
+const READ_CALLS: u32 = 4
 
 priv struct Session { work: Work, outcome: Option<hematome.sandbox.Outcome> }
 
@@ -111,6 +113,7 @@ priv fn contents(s: Session, what: u32) -> Vec<u8> {
             denied: hematome.sandbox.denied_calls(t, o), transcript_sha256: .Some(std.crypto.sha256(t.encode()))
         }.json())
         READ_TRANSCRIPT => t.encode()
+        READ_CALLS => std.bytes.of_str(hematome.sandbox.transcript_json(t, t.encode(), false))
         _ => []
     }
 }

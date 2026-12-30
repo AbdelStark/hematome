@@ -174,7 +174,7 @@ test "text from files cannot control the terminal" {
     // Escape, delete, the one-byte form of `ESC [`, a change of direction and a character above U+FFFF.
     let name = std.text.from_utf8_slice([0x61, 0x1B, 0x5B, 0x7F, 0xC2, 0x9B, 0xE2, 0x80, 0xAE, 0xF0, 0x9F, 0x98, 0x80, 0x22])?
     let want = "\"a\\u001b[\\u007f\\u009b\\u202e\\ud83d\\ude00\\\"\""
-    assert shown(name) == want
+    assert hematome.sandbox.json_text(name) == want
     let m: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
     section(mut m, 1, [1, 0x60, 0, 0])
     section(mut m, 3, [1, 0])

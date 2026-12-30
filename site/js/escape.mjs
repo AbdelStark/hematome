@@ -1,41 +1,17 @@
 // The landing page: runs a guest in the worker and draws its step trace.
 // docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md defines the trace format.
 import { endings } from './endings.mjs'
+import { effect, opcode, records } from './trace.mjs'
 
 const $ = (id) => document.getElementById(id)
 const limits = { memory: 256, slots: 65536, depth: 1024 }
 const maxFuel = 1000000
 
-const relations = ['eq', 'ne', 'lt_s', 'lt_u', 'gt_s', 'gt_u', 'le_s', 'le_u', 'ge_s', 'ge_u']
-const operators = ['clz', 'ctz', 'popcnt', 'add', 'sub', 'mul', 'div_s', 'div_u', 'rem_s', 'rem_u', 'and', 'or', 'xor', 'shl', 'shr_s', 'shr_u', 'rotl', 'rotr']
-const loads = ['i32.load', 'i64.load', '', '', 'i32.load8_s', 'i32.load8_u', 'i32.load16_s', 'i32.load16_u', 'i64.load8_s', 'i64.load8_u', 'i64.load16_s', 'i64.load16_u', 'i64.load32_s', 'i64.load32_u', 'i32.store', 'i64.store', '', '', 'i32.store8', 'i32.store16', 'i64.store8', 'i64.store16', 'i64.store32']
-const plain = { 0x00: 'unreachable', 0x01: 'nop', 0x0c: 'br', 0x0d: 'br_if', 0x0e: 'br_table', 0x0f: 'return', 0x10: 'call', 0x11: 'call_indirect', 0x1a: 'drop', 0x1b: 'select', 0x20: 'local.get', 0x21: 'local.set', 0x22: 'local.tee', 0x23: 'global.get', 0x24: 'global.set', 0x3f: 'memory.size', 0x40: 'memory.grow', 0x41: 'i32.const', 0x42: 'i64.const', 0x45: 'i32.eqz', 0x50: 'i64.eqz', 0xa7: 'i32.wrap_i64', 0xac: 'i64.extend_i32_s', 0xad: 'i64.extend_i32_u',
-  // The flat code has these two in place of if and else.
-  0x104: 'if', 0x105: 'else' }
-function opcode(code) {
-  if (plain[code]) return plain[code]
-  if (code >= 0x28 && code <= 0x3e) return loads[code - 0x28]
-  if (code >= 0x46 && code <= 0x4f) return `i32.${relations[code - 0x46]}`
-  if (code >= 0x51 && code <= 0x5a) return `i64.${relations[code - 0x51]}`
-  if (code >= 0x67 && code <= 0x78) return `i32.${operators[code - 0x67]}`
-  if (code >= 0x79 && code <= 0x8a) return `i64.${operators[code - 0x79]}`
-  return `op ${code}`
-}
-
 function parse(trace) {
-  const view = new DataView(trace.buffer)
   const steps = []
   let pages = 0
-  for (let at = 40; at < trace.length; at += 64) {
-    const kind = view.getBigUint64(at, true)
-    if (kind === 0xfffffffffffffffen) continue
-    const step = {
-      func: view.getUint32(at + 8, true), op: view.getUint32(at + 12, true), code: view.getUint16(at + 16, true),
-      wrote: view.getUint16(at + 18, true), slots: view.getUint32(at + 20, true), fuel: Number(view.getBigUint64(at + 24, true)),
-      value: view.getBigUint64(at + 32, true), at: view.getBigUint64(at + 40, true), written: view.getBigUint64(at + 48, true),
-      width: view.getUint32(at + 56, true), depth: view.getUint32(at + 60, true),
-    }
-    if (kind === 0xffffffffffffffffn) return { steps, end: { ...step, ending: step.code, result: step.value, pages: Number(step.at) } }
+  for (const step of records(trace)) {
+    if (step.number === 0xffffffffffffffffn) return { steps, end: { ...step, ending: step.code, result: step.value, pages: Number(step.at) } }
     if (step.wrote === 4) pages = Number(step.at)
     steps.push({ ...step, grown: pages })
   }
@@ -114,8 +90,7 @@ function show(index) {
       row.append(text('td', 'end'), cell)
     } else {
       const s = steps[i]
-      const wrote = { 0: '', 1: `memory[${s.at}] = ${s.written}`, 2: `local ${s.at} = ${s.written}`, 3: `global ${s.at} = ${s.written}`, 4: `${s.at} pages`, 5: `reply at ${s.at}` }[s.wrote]
-      row.append(text('td', number(i + 1)), text('td', opcode(s.code)), text('td', `${s.value}`), text('td', wrote), text('td', number(s.fuel)))
+      row.append(text('td', number(i + 1)), text('td', opcode(s.code)), text('td', `${s.value}`), text('td', effect(s)), text('td', number(s.fuel)))
     }
     rows.push(row)
   }
