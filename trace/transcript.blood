@@ -1,0 +1,263 @@
+/// The transcript file. RFC-0010 defines the format. A transcript has exactly one encoding, and
+/// `Transcript.decode` accepts nothing else.
+namespace hematome.trace
+
+const MAGIC: str = "HMTR"
+const VERSION: u16 = 1
+const RECORD: u8 = 1
+const FOOTER: u8 = 2
+const CHECKSUM_BYTES: u64 = 32
+/// The row of `fuel_remaining` in the table of RFC-0005, the last one. It is computed and never recorded.
+const FUEL_REMAINING: u8 = 8
+
+/// The inputs of a run, each reply of the host and the ending. The replies are in clear text.
+@derive(Eq, Show)
+pub struct Transcript {
+    /// A replay needs a machine with the same cost table. `decode` accepts any.
+    pub cost_table: u16
+    pub module_sha256: [u8; 32]
+    pub manifest: hematome.cap.Manifest
+    /// The limits of the run, which can differ from those in the manifest.
+    pub limits: hematome.vm.Limits
+    pub entry: str
+    pub args: Vec<hematome.vm.Value>
+    pub records: Vec<Record>
+    pub ending: RecordedEnding
+    pub steps: u64
+    pub fuel_left: u64
+    pub memory_pages: u32
+    pub memory_sha256: [u8; 32]
+}
+
+/// A host call.
+@derive(Eq, Show)
+pub struct Record {
+    /// The row in the function table of RFC-0005, from 0.
+    pub import: u8
+    pub reason: hematome.cap.Reason
+    /// Before the call was charged.
+    pub fuel_before: u64
+    pub request_len: u32
+    /// Zeros for `LeakOutbound`, because a digest of a request with a secret says something about the
+    /// secret.
+    pub request_sha256: [u8; 32]
+    /// 0 if the call ended the run.
+    pub result: i64
+    /// Empty unless `reason` is `Allowed`.
+    pub reply: Vec<u8>
+}
+
+@derive(Eq, Show)
+pub enum RecordedEnding {
+    Returned { values: Vec<hematome.vm.Value> }
+    Trapped { code: hematome.vm.Trap, site: hematome.vm.Site }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TranscriptProblem {
+    /// The file ends too early, or a length is greater than the rest of the file.
+    Truncated
+    BadMagic
+    BadVersion
+    Checksum
+    /// The manifest is not valid, not in canonical form, or does not have the digest of the header.
+    BadManifest
+    /// The tag is neither that of a record nor that of the footer.
+    BadTag
+    /// The format does not allow the value of a field.
+    BadValue
+    /// A denied call has a reply, or a blocked request has a digest.
+    NotRedacted
+    RecordCount
+    TrailingData
+}
+
+/// `at` is the byte offset of the item that is wrong.
+@derive(Copy, Eq, Show)
+pub struct TranscriptError {
+    pub at: u64
+    pub problem: TranscriptProblem
+}
+
+pub fn Transcript.encode(t: Transcript) -> Vec<u8> {
+    let out = std.bytes.of_str(MAGIC)
+    out.push_u16_le(VERSION)
+    out.push_u16_le(t.cost_table)
+    out.push_bytes(t.module_sha256)
+    let manifest = t.manifest.canonical()
+    out.push_bytes(std.crypto.sha256(manifest))
+    put_bytes(mut out, manifest)
+    out.push_u64_le(t.limits.fuel)
+    out.push_u32_le(t.limits.max_memory_pages)
+    out.push_u32_le(t.limits.max_call_depth)
+    out.push_u32_le(t.limits.max_value_slots)
+    out.push_u32_le(t.limits.max_host_calls)
+    out.push_u64_le(t.limits.max_transcript_bytes)
+    put_bytes(mut out, std.bytes.of_str(t.entry))
+    out.push_u16_le(t.args.len().to_u16())
+    for v in t.args { put_value(mut out, v) }
+    for r in t.records {
+        out.push(RECORD)
+        out.push(r.import)
+        out.push_u16_le(r.reason.code())
+        out.push_u64_le(r.fuel_before)
+        out.push_u32_le(r.request_len)
+        out.push_bytes(r.request_sha256)
+        out.push_u64_le(r.result.to_u64())
+        put_bytes(mut out, r.reply)
+    }
+    out.push(FOOTER)
+    out.push_u64_le(t.records.len())
+    match t.ending {
+        .Returned { values } => {
+            out.push(0)
+            out.push(values.len().to_u8())
+            for v in values { put_value(mut out, v) }
+        }
+        .Trapped { code, site } => {
+            out.push(1)
+            out.push_u16_le(code.code())
+            out.push_u32_le(site.func)
+            out.push_u32_le(site.op)
+            out.push_u32_le(site.byte_offset)
+        }
+    }
+    out.push_u64_le(t.steps)
+    out.push_u64_le(t.fuel_left)
+    out.push_u32_le(t.memory_pages)
+    out.push_bytes(t.memory_sha256)
+    let checksum = std.crypto.sha256(out)
+    out.push_bytes(checksum)
+    move out
+}
+
+priv fn put_bytes(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_u32_le(bytes.len().to_u32())
+    out.push_bytes(bytes)
+}
+
+priv fn put_value(mut out: Vec<u8>, v: hematome.vm.Value) {
+    out.push(if v.type() == .I32 { 0x7F } else { 0x7E })
+    out.push_u64_le(v.slot())
+}
+
+/// Reads a file that anyone can have written. The checksum finds damage. It does not show who wrote the
+/// file. Whether the content fits a module is for the replay to find out.
+pub fn Transcript.decode(bytes: [u8]) -> Transcript fails { TranscriptError } {
+    let whole = std.bytes.Reader.new(bytes)
+    if take(mut whole, 4)? != std.bytes.of_str(MAGIC) { fail TranscriptError { at: 0, problem: .BadMagic } }
+    if get_u16(mut whole)? != VERSION { fail TranscriptError { at: 4, problem: .BadVersion } }
+    if whole.remaining() < CHECKSUM_BYTES { fail TranscriptError { at: whole.pos(), problem: .Truncated } }
+    let end = bytes.len() - CHECKSUM_BYTES
+    if std.crypto.sha256(bytes[0..end]) != bytes[end..bytes.len()] { fail TranscriptError { at: end, problem: .Checksum } }
+
+    let r = std.bytes.Reader.new(bytes[0..end])
+    let _ = take(mut r, 6)?
+    let cost_table = get_u16(mut r)?
+    let module_sha256 = get_digest(mut r)?
+    let at = r.pos()
+    let manifest_sha256 = get_digest(mut r)?
+    let text = get_bytes(mut r)?
+    let manifest = try { hematome.cap.Manifest.parse(text)? } catch {
+        hematome.cap.ManifestError { .. } => fail TranscriptError { at, problem: .BadManifest }
+    }
+    if std.crypto.sha256(text) != manifest_sha256 || manifest.canonical() != text { fail TranscriptError { at, problem: .BadManifest } }
+    let limits = hematome.vm.Limits {
+        fuel: get_u64(mut r)?, max_memory_pages: get_u32(mut r)?, max_call_depth: get_u32(mut r)?, max_value_slots: get_u32(mut r)?,
+        max_host_calls: get_u32(mut r)?, max_transcript_bytes: get_u64(mut r)?,
+    }
+    let at = r.pos()
+    let entry = try { std.text.from_utf8_slice(get_bytes(mut r)?)?.clone() } catch {
+        std.Malformed { .. } => fail TranscriptError { at, problem: .BadValue }
+        TranscriptError { at, problem } => fail TranscriptError { at, problem }
+    }
+    let args: Vec<hematome.vm.Value> = []
+    for _ in 0..get_u16(mut r)?.to_u64() { args.push(get_value(mut r)?) }
+
+    let records: Vec<Record> = []
+    loop {
+        let at = r.pos()
+        match get_u8(mut r)? {
+            RECORD => records.push(get_record(mut r)?)
+            FOOTER => break
+            _ => fail TranscriptError { at, problem: .BadTag }
+        }
+    }
+    let at = r.pos()
+    if get_u64(mut r)? != records.len() { fail TranscriptError { at, problem: .RecordCount } }
+    let ending = get_ending(mut r)?
+    let t = Transcript {
+        cost_table, module_sha256, manifest: move manifest, limits, entry: move entry, args: move args, records: move records,
+        ending: move ending, steps: get_u64(mut r)?, fuel_left: get_u64(mut r)?, memory_pages: get_u32(mut r)?,
+        memory_sha256: get_digest(mut r)?,
+    }
+    if !r.is_empty() { fail TranscriptError { at: r.pos(), problem: .TrailingData } }
+    move t
+}
+
+priv fn get_record(mut r: std.bytes.Reader) -> Record fails { TranscriptError } {
+    let at = r.pos()
+    let import = get_u8(mut r)?
+    if import >= FUEL_REMAINING { fail TranscriptError { at, problem: .BadValue } }
+    let at = r.pos()
+    let reason = hematome.cap.Reason.from_code(get_u16(mut r)?) ?? fail TranscriptError { at, problem: .BadValue }
+    let fuel_before = get_u64(mut r)?
+    let request_len = get_u32(mut r)?
+    let at = r.pos()
+    let request_sha256 = get_digest(mut r)?
+    if reason == .LeakOutbound && request_sha256 != [0u8; 32] { fail TranscriptError { at, problem: .NotRedacted } }
+    let result = get_u64(mut r)?.to_i64()
+    let at = r.pos()
+    let reply = get_bytes(mut r)?
+    if reason != .Allowed && !reply.is_empty() { fail TranscriptError { at, problem: .NotRedacted } }
+    Record { import, reason, fuel_before, request_len, request_sha256, result, reply: reply.to_vec() }
+}
+
+priv fn get_ending(mut r: std.bytes.Reader) -> RecordedEnding fails { TranscriptError } {
+    let at = r.pos()
+    match get_u8(mut r)? {
+        0 => {
+            let values: Vec<hematome.vm.Value> = []
+            for _ in 0..get_u8(mut r)?.to_u64() { values.push(get_value(mut r)?) }
+            .Returned { values: move values }
+        }
+        1 => {
+            let at = r.pos()
+            let code = hematome.vm.Trap.from_code(get_u16(mut r)?) ?? fail TranscriptError { at, problem: .BadValue }
+            .Trapped { code, site: hematome.vm.Site { func: get_u32(mut r)?, op: get_u32(mut r)?, byte_offset: get_u32(mut r)? } }
+        }
+        _ => fail TranscriptError { at, problem: .BadValue }
+    }
+}
+
+priv fn get_value(mut r: std.bytes.Reader) -> hematome.vm.Value fails { TranscriptError } {
+    let at = r.pos()
+    let type = get_u8(mut r)?
+    let bits = get_u64(mut r)?
+    match type {
+        0x7F if bits <= 0xFFFFFFFF => .I32 { bits: bits.to_u32() }
+        0x7E => .I64 { bits }
+        _ => fail TranscriptError { at, problem: .BadValue }
+    }
+}
+
+priv fn get_digest(mut r: std.bytes.Reader) -> [u8; 32] fails { TranscriptError } {
+    let from = take(mut r, 32)?
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = from[i] }
+    out
+}
+
+/// The length is checked against the rest of the file, and nothing is copied.
+priv fn get_bytes(mut r: std.bytes.Reader) -> [u8] from { r } fails { TranscriptError } {
+    let n = get_u32(mut r)?
+    take(mut r, n.to_u64())?
+}
+
+priv fn take(mut r: std.bytes.Reader, n: u64) -> [u8] from { r } fails { TranscriptError } { r.take(n) ?? fail short(r) }
+priv fn get_u8(mut r: std.bytes.Reader) -> u8 fails { TranscriptError } { r.u8() ?? fail short(r) }
+priv fn get_u16(mut r: std.bytes.Reader) -> u16 fails { TranscriptError } { r.u16_le() ?? fail short(r) }
+priv fn get_u32(mut r: std.bytes.Reader) -> u32 fails { TranscriptError } { r.u32_le() ?? fail short(r) }
+priv fn get_u64(mut r: std.bytes.Reader) -> u64 fails { TranscriptError } { r.u64_le() ?? fail short(r) }
+
+priv fn short(r: std.bytes.Reader) -> TranscriptError { TranscriptError { at: r.pos(), problem: .Truncated } }

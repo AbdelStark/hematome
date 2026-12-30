@@ -39,6 +39,26 @@ pub fn Trap.code(t: Trap) -> u16 {
     }
 }
 
+pub fn Trap.from_code(code: u16) -> Option<Trap> {
+    match code {
+        1 => .Some(.Unreachable)
+        2 => .Some(.IntegerDivideByZero)
+        3 => .Some(.IntegerOverflow)
+        4 => .Some(.MemoryOutOfBounds)
+        5 => .Some(.TableOutOfBounds)
+        6 => .Some(.UninitializedElement)
+        7 => .Some(.IndirectCallTypeMismatch)
+        8 => .Some(.OutOfFuel)
+        9 => .Some(.CallDepthExceeded)
+        10 => .Some(.ValueStackExceeded)
+        11 => .Some(.MemoryLimitExceeded)
+        12 => .Some(.CapabilityDenied)
+        13 => .Some(.ExfiltrationBlocked)
+        14 => .Some(.HostCallLimit)
+        _ => .None
+    }
+}
+
 /// How a run ended. A trap leaves the machine as it was before the instruction that trapped.
 @derive(Copy, Eq, Show)
 pub enum Stop { Finished, Trapped { code: Trap } }

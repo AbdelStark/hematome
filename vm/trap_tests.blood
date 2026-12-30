@@ -1,0 +1,9 @@
+namespace hematome.vm
+
+test "each trap code belongs to one trap" {
+    for code in 0u32..65536 {
+        let trap = Trap.from_code(code.to_u16())
+        assert trap is .Some(_) == (code >= 1 && code <= 14)
+        if trap is .Some(t) { assert t.code() == code.to_u16() }
+    }
+}
