@@ -97,6 +97,18 @@ With the same variables and the converted corpus, `node parity/wasm/run.mjs` com
 
 CI downloads the compilers with `tools/fetch.sh`, which refuses an archive that does not match `tools/downloads.sha256`.
 
+## Deployment
+
+Each commit on `main` publishes the website, if all jobs of `ci.yml` pass. Nobody starts it by hand, and a pull request never publishes. The job `deploy` needs every other job except `spec-lock`, which only compares pull requests. A new job has to be added to its list, and `tools/ci.test.mjs` fails if you forget.
+
+The published `hematome.wasm` is the file that the job `wasm-build` tested. The footer of the website shows its SHA-256, and `deploy` fails if the published file has another one. To check it yourself:
+
+```sh
+curl -s https://abdelstark.github.io/hematome/hematome.wasm | shasum -a 256
+```
+
+To take back a bad deployment, revert the commit on `main` with a pull request.
+
 ## Core rules
 
 `wasm`, `vm`, `taint`, `cap`, `trace` and `sandbox` are the core. They run the same way everywhere and cannot reach the host by themselves. [RFC-0001](docs/rfcs/RFC-0001-effect-boundary-and-packages.md#the-hole-that-caps-leaves) gives the reasons. In these packages:

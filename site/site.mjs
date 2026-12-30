@@ -1,5 +1,6 @@
 // What build.mjs needs to know about this project.
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { benchmarks, proofs } from './figures.mjs'
 
@@ -18,12 +19,16 @@ const optional = (path) => (existsSync(file(path)) ? [readFileSync(file(path), '
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: file('.'), encoding: 'utf8' }).trim()
 const reports = ['native', 'wasm32'].flatMap((target) => optional(`bench/results/${target}.json`)).map((text) => JSON.parse(text))
 
+// The build fails with a better message if the module is missing.
+const module = existsSync(file('hematome.wasm')) ? createHash('sha256').update(readFileSync(file('hematome.wasm'))).digest('hex') : ''
+
 export default {
   name: 'hematome',
   description: 'A deterministic WebAssembly sandbox written in Blood and checked against a Lean 4 model. Run small modules in your browser and watch them hit their limits.',
   ground: 'ink',
   warning: ['Pre-alpha. Not a security boundary.', 'Do not use hematome to isolate hostile code.'],
-  status: 'pre-alpha',
+  // The footer of each page shows this next to the commit.
+  status: `pre-alpha, with the module <code>${module}</code> (SHA-256)`,
   nav: [['Escape', 'escape.html'], ['Docs', 'docs/index.html'], ['Status', 'docs/status.html']],
   copy: [
     ['site/demo/out/hematome-site.wasm', 'demo/hematome-site.wasm'],

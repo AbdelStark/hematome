@@ -252,6 +252,8 @@ jobs:
   wasm-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      sha256: ${{ steps.hash.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,10 +280,17 @@ jobs:
       - run: node tools/wasm-size.mjs hematome.wasm
       - run: node web/test.mjs
       - run: node --test 'site/*.test.mjs'
+      # This file is the one that the site publishes.
+      - id: hash
+        run: echo "sha256=$(sha256sum hematome.wasm | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hematome.wasm
+          path: hematome.wasm
 
   # Builds the site on pull requests too, and checks its links.
   site:
-    needs: [spec]
+    needs: [spec, wasm-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -302,12 +311,13 @@ jobs:
       - run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends clang-18 lld-18
-      - run: |
-          site/demo/build.sh
-          blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
+      - run: site/demo/build.sh
         env:
           BLOOD_CC: /usr/bin/clang-18
           BLOOD_WASM_LD: /usr/bin/wasm-ld-18
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hematome.wasm
       - run: node --test escapes/escape.test.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -362,7 +372,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [core-purity, docs, spec, blood, corpus, parity, refusals, escapes, replay, wasm-build, site, bench]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       pages: write
       id-token: write
@@ -375,3 +385,15 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # The published module is the tested one. A cache can hold the old one for some minutes.
+      - run: |
+          for _ in $(seq 40); do
+            published=$(curl -fsS "${URL}hematome.wasm?$TESTED" | sha256sum | cut -d ' ' -f 1) || true
+            if [ "$published" = "$TESTED" ]; then echo "published: $published"; exit 0; fi
+            sleep 15
+          done
+          echo "the published module has the hash $published, and the tested one $TESTED"
+          exit 1
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+          TESTED: ${{ needs.wasm-build.outputs.sha256 }}
