@@ -119,7 +119,7 @@ To take back a bad deployment, revert the commit on `main` with a pull request.
 
 Nobody sees the draft before that, except those with write access. If something is wrong, delete the draft and the tag, and start again at step 1. Do not move a tag after its release is published.
 
-`tools/archive.sh 0.0.0 out` builds the archive for your own platform and tests it. The command needs macOS 15 or later, or a Linux with the glibc of Ubuntu 24.04 or later. It runs on any x86-64 or arm64 processor.
+`tools/archive.sh 0.0.0 out` builds the archive for your own platform and tests it. The command needs macOS 15 or later, or a Linux with glibc 2.34 or later, such as Ubuntu 22.04. It runs on any x86-64 or arm64 processor.
 
 ## Core rules
 

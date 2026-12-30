@@ -65,7 +65,7 @@ jobs:
           [ -n "$run" ] || { echo "ci.yml has not passed on main for $commit"; exit 1; }
           gh run download "$run" --name hematome.wasm --dir out
           (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS && [ "$(wc -l < SHA256SUMS)" = 4 ])
-          sed "s|RUN|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run|; s|COMMIT|$commit|" .github/release-checklist.md > notes.md
+          sed "s/RUN/$run/; s/COMMIT/$commit/" .github/release-checklist.md > notes.md
           if gh release view "$TAG" > /dev/null 2>&1; then echo "there is a release or a draft for $TAG"; exit 1; fi
           case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "$TAG" --draft --verify-tag $pre --title "$TAG" --notes-file notes.md out/*

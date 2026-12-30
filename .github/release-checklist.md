@@ -1,6 +1,6 @@
 Finish this list, replace it with the section of the changelog, and publish the release.
 
-[This run](RUN) passed on `main` for COMMIT. Its jobs check the [success criteria](https://github.com/AbdelStark/hematome/blob/main/docs/spec/00-overview.md#success-criteria):
+[This run](https://github.com/AbdelStark/hematome/actions/runs/RUN) passed on `main` for COMMIT. Its jobs check the [success criteria](https://github.com/AbdelStark/hematome/blob/main/docs/spec/00-overview.md#success-criteria):
 
 | Criterion | Jobs |
 |---|---|
