@@ -61,7 +61,10 @@ priv fn prepare(module: [u8], config: [u8]) -> Guest fails { Refusal } {
         hematome.cap.ManifestError { at, problem } => fail refused("manifest", "the manifest is wrong at $at: ${hematome.sandbox.variant_name("$problem")}")
     }
     let settings = hematome.sandbox.Config.new(move manifest)
-    let program = hematome.sandbox.load(module, settings) catch { e => fail refused(if e is .Link { .. } { "link" } else { "module" }, e.message()) }
+    let program = hematome.sandbox.load(module, settings) catch {
+        hematome.sandbox.LoadError.Link { import, code } => fail refused("link", "${hematome.sandbox.LoadError.Link { import, code }.message()}: ${import_text(module, import)}")
+        e => fail refused("module", e.message())
+    }
     let args: Vec<hematome.vm.Value> = []
     for a in c.args { args.push(hematome.vm.Value.parse(a) ?? fail refused("config", "not an argument: $a")) }
     let grants: u64 = if settings.manifest.secret is .Some(s) { s.len() } else { 0 }
@@ -85,6 +88,12 @@ priv fn prepare(module: [u8], config: [u8]) -> Guest fails { Refusal } {
         files: [hematome.cap.MemoryFile { mount: f.mount, path: std.bytes.of_str(f.path), bytes: std.bytes.of_str(f.contents) } for f in c.files]
         replies: move replies, next_reply: 0, seed, faults: c.faults, faultable: Faultable { net: 0, fs: 0 }
     }
+}
+
+/// The names of an import of a module that decodes.
+priv fn import_text(module: [u8], index: u32) -> str {
+    let m = hematome.wasm.decode(module) catch { hematome.wasm.DecodeError { .. } => return "" }
+    "${m.imports[index].module}.${m.imports[index].field}"
 }
 
 priv fn refused(kind: str, message: str) -> Refusal { Refusal { kind: kind.clone(), message: message.clone() } }

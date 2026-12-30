@@ -26,3 +26,10 @@
   .landing main > .bench { grid-template-columns: minmax(0, 1fr); }
   .facts div { grid-template-columns: minmax(0, 1fr); }
 }
+.landing main > .inspect { padding-block: 0 3rem; }
+.inspect h2 { font-size: 1.25rem; margin: 2.5rem 0 .5rem; }
+.inspect .scrub { margin-top: 2.5rem; }
+.inspect .scrub h2 { margin: 0; }
+.inspect > .small { margin-top: 1rem; }
+#where, .bytes { font: 400 .875rem/1.6 var(--font-mono); }
+.bytes mark { background: var(--bruise-3); color: var(--paper); padding: .15rem .35rem; }

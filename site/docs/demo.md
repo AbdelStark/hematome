@@ -27,6 +27,12 @@ The page runs the modules of the [escape suite](../../escapes/README.md) in `hem
 
 The files, the network and the clock are in memory. Nothing that a guest does leaves the page.
 
+**The inspector** is below the result. It has three parts.
+
+- *What it asked the host*: each host call, whether the policy allowed it, and why not. The guest never gets the reason.
+- *Every step*: the instructions that completed. Move with the slider, the buttons or the arrow keys. The page keeps only the steps around the current one. When you leave them, it runs the guest again up to there. That is exact, because a run is deterministic.
+- *Where it stopped*: the instruction that did not complete, and its bytes in the module.
+
 ## The drawing on the front page
 
 `site/demo/site.blood` is a small shim around the packages `wasm` and `vm`. It is compiled to `hematome-site.wasm`, which has no imports, so the module can compute and cannot act. The page starts it in a Web Worker, with a new instance for each run. Your browser does not execute the guest: it executes hematome, and hematome interprets the guest.
@@ -58,4 +64,4 @@ The page computes the SHA-256 of the whole trace. If you keep the original argum
 
 ## What is missing
 
-The page has no step inspector, no replay of a transcript, and does not take your own modules yet. [RFC-0013](../../docs/rfcs/RFC-0013-browser-build-and-demo.md) describes them. For your own module, use `node escapes/escape.mjs guest.wasm` in the repository.
+The page has no replay of a transcript, and does not take your own modules yet. [RFC-0013](../../docs/rfcs/RFC-0013-browser-build-and-demo.md) describes them. For your own module, use `node escapes/escape.mjs guest.wasm` in the repository.

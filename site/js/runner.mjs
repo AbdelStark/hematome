@@ -1,14 +1,15 @@
 // The page's side of the protocol in docs/rfcs/RFC-0013-browser-build-and-demo.md#worker-protocol.
 // A run ends with `done` or `failed`, also if the worker hangs or dies. The next one gets a new worker then.
 
+const isObject = (x) => typeof x === 'object' && x !== null
 const kinds = {
   ready: () => true,
   progress: (m) => Number.isSafeInteger(m.steps) && typeof m.paused === 'boolean',
   trace: (m) => m.trace instanceof Uint8Array,
-  done: (m) => typeof m.report === 'object' && m.report !== null && m.transcript instanceof Uint8Array,
+  done: (m) => isObject(m.report) && isObject(m.inspection) && m.transcript instanceof Uint8Array,
   failed: (m) => typeof m.kind === 'string' && typeof m.message === 'string',
 }
-const isAnswer = (m) => typeof m === 'object' && m !== null && Object.hasOwn(kinds, m.type) && kinds[m.type](m)
+const isAnswer = (m) => isObject(m) && Object.hasOwn(kinds, m.type) && kinds[m.type](m)
 
 const browser = () => new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' })
 
@@ -35,6 +36,8 @@ export class Runner {
   // guest, so show it only as text.
   run(guest, config, listener) { return this.#begin({ type: 'run', guest, config: JSON.stringify(config) }, listener) }
   replay(guest, transcript, listener) { return this.#begin({ type: 'replay', guest, transcript }, listener) }
+
+  get active() { return this.#run !== undefined }
 
   // These two do nothing without a run.
   pause(on) {

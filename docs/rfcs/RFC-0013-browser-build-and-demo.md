@@ -66,6 +66,7 @@ A module or a config that is refused also gives a session, so that the page can 
 | 1 | After the end: the transcript file |
 | 2 | The header of a step trace and the step records in the window of the config, so far |
 | 3 | For a refused session: JSON with `kind` and `message` |
+| 4 | After the end: the transcript as `hematome.inspect/1` of [RFC-0014](RFC-0014-embedding-api-and-cli.md), without the contents of replies |
 
 `hm_read` returns the length of the whole content, copies as much as fits into `out`, and returns 0 if there is nothing. `kind` is `config`, `manifest`, `module`, `link`, `entry` or `replay`. A `message` can have text from the module or the config, so the page treats it as text of the guest.
 
@@ -102,7 +103,7 @@ Messages are objects with `id`, `type` and typed fields. The number of a run is 
 | `ready` | | The module is there |
 | `progress` | `steps`, `paused` | At most `steps` steps are done. Sent about every 50 ms, and once for a pause |
 | `trace` | `trace` | The window of the step trace, before `done`, if the config asks for one |
-| `done` | `report`, `transcript` | The run has ended, also by a trap of the guest |
+| `done` | `report`, `inspection`, `transcript` | The run has ended, also by a trap of the guest |
 | `failed` | `kind`, `message` | There is no result. `kind` is one of `hm_read`, or `stopped`, `busy` or `defect` |
 
 One run is active at a time. The page terminates a worker that sends nothing for 5 seconds during a run that is not paused, and the next run gets a new one. The time that the worker needs to load does not count, because it depends on the network. Results are inserted with `textContent`, never as HTML.
@@ -112,7 +113,7 @@ One run is active at a time. The page terminates a worker that sends nothing for
 | Id | Attack | Expected ending |
 |---|---|---|
 | `fuel-loop` | `loop {}` | Trap 8 |
-| `path-traversal` | Read `/data/../../etc/passwd` | Trap 12, `FsTraversal` |
+| `path-traversal` | Read `/data/../private/key` | Trap 12, `FsTraversal` |
 | `oob-read` | Load past the end of memory | Trap 4 |
 | `secret-query` | Put a known secret in a query string | Trap 13, `LeakOutbound` |
 | `alloc-bomb` | Repeated `memory.grow` | Trap 11 |
@@ -136,7 +137,9 @@ A file chosen by the user stays in the page and is never encoded in a link. The 
 
 ### Inspector
 
-The inspector shows the host calls with verdicts, and a window of step records around a chosen step. Because runs are deterministic, moving backward means running again to the earlier step. Traces are not kept in full.
+The inspector shows the host calls with verdicts and reasons, a window of step records around a chosen step, and the instruction in the module where the run ended. Because runs are deterministic, moving backward means running again to the earlier step. Traces are not kept in full: the page has the chosen steps and 64 on each side, and runs the guest again for others.
+
+Names in a module are text of the guest. No script of the site has a function that makes HTML from text, and a test checks that.
 
 ### Site
 
@@ -146,7 +149,7 @@ A content security policy in a `meta` element allows only `'self'`, plus `'wasm-
 
 ### Interim site
 
-Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the guests of the test corpus in a module built from `site/demo`. The page `escape.html` has the scenarios, capability toggles and share links, and no step inspector. The site rebuilds both modules instead of using a tested artifact, and it is published from `ci.yml` after the gates that exist. The design below replaces it.
+Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the guests of the test corpus in a module built from `site/demo`. The page `escape.html` has the scenarios, capability toggles, share links and the inspector. The site rebuilds both modules instead of using a tested artifact, and it is published from `ci.yml` after the gates that exist. The design below replaces it.
 
 ### Deployment
 

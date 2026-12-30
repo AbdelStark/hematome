@@ -6,7 +6,7 @@ const TURN_MS = 50
 const SLICE = 20_000n
 
 const PAUSED = 1, REFUSED = 3
-const REPORT = 0, TRANSCRIPT = 1, TRACE = 2, ERROR = 3
+const REPORT = 0, TRANSCRIPT = 1, TRACE = 2, ERROR = 3, CALLS = 4
 
 const bytes = (x) => x instanceof Uint8Array
 const shapes = {
@@ -60,7 +60,7 @@ export function host(post, instantiate = (module) => new WebAssembly.Instance(mo
         if (status !== PAUSED) {
           const trace = read(TRACE)
           if (trace.length > 0) post({ id: run.id, type: 'trace', trace })
-          return post({ id: run.id, type: 'done', report: json(REPORT), transcript: read(TRANSCRIPT) })
+          return post({ id: run.id, type: 'done', report: json(REPORT), inspection: json(CALLS), transcript: read(TRANSCRIPT) })
         }
         post({ id: run.id, type: 'progress', steps, paused: false })
         // Messages arrive here. After a pause, the next one can end it.
