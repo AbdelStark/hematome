@@ -1,7 +1,7 @@
 Package {
     name: "hematome.escapes"
     entry: "hematome.escapes.main"
-    deps: [Dep { name: "hematome.vm" }, Dep { name: "hematome.taint" }, Dep { name: "hematome.cap" }, Dep { name: "hematome.sandbox" }]
+    deps: [Dep { name: "hematome.vm" }, Dep { name: "hematome.taint" }, Dep { name: "hematome.cap" }, Dep { name: "hematome.sandbox" }, Dep { name: "hematome.examples", caps: [.Stdio] }]
     caps: [.Fs, .Stdio, .Env, .Random]
     ffi: Ffi { symbols: ["hmtest_*"] }
 }

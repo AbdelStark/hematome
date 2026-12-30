@@ -2,7 +2,7 @@
 namespace hematome.examples
 
 /// Exports `age(born: i64) -> i64`, which subtracts its argument from `hematome_v1.clock_now`.
-const PLUGIN: [u8; 71] = [
+pub const PLUGIN: [u8; 71] = [
     0, 0x61, 0x73, 0x6D, 1, 0, 0, 0
     1, 10, 2, 0x60, 0, 1, 0x7E, 0x60, 1, 0x7E, 1, 0x7E
     2, 25, 1, 11, 0x68, 0x65, 0x6D, 0x61, 0x74, 0x6F, 0x6D, 0x65, 0x5F, 0x76, 0x31, 9, 0x63, 0x6C, 0x6F, 0x63, 0x6B, 0x5F, 0x6E, 0x6F, 0x77, 0, 0
@@ -11,7 +11,7 @@ const PLUGIN: [u8; 71] = [
     10, 9, 1, 7, 0, 0x10, 0, 0x20, 0, 0x7D, 0x0B
 ]
 
-const MANIFEST: str = "{\"schema\":\"hematome.manifest/1\",\"clock\":{\"mode\":\"virtual\",\"start_ns\":1000,\"tick_ns\":1}}"
+pub const MANIFEST: str = "{\"schema\":\"hematome.manifest/1\",\"clock\":{\"mode\":\"virtual\",\"start_ns\":1000,\"tick_ns\":1}}"
 
 /// The endings of both runs.
 priv fn demo() -> Vec<hematome.sandbox.Ending>

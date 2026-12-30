@@ -1,13 +1,36 @@
-/// The runner as an export, for `wasm.mjs`.
+/// The runner as exports, for `wasm.mjs` and `replay.mjs`. Each copies its result to `out` and returns the
+/// length, which can be greater than `out`.
 namespace hematome.escapes
 
-/// Copies the lines about a case to `out` and returns their length, which can be greater than `out`.
+/// The lines about a case.
 @export("hmtest_case")
 pub fn export_case(name: [u8], case: [u8], module: [u8], manifest: [u8], random: [u8], mut out: [u8]) -> u64 {
     let lines = try { report(std.text.from_utf8_slice(name)?, run_case(std.text.from_utf8_slice(case)?, module, manifest, random)) } catch {
         std.Malformed { .. } => "a case.json is no UTF-8\n"
     }
-    let bytes = std.bytes.of_str(lines)
+    copy(std.bytes.of_str(lines), mut out)
+}
+
+/// The transcript of a case. `skew` is how wrong the clock is.
+@export("hmtest_record")
+pub fn export_record(case: [u8], module: [u8], manifest: [u8], skew: u64, mut out: [u8]) -> u64 {
+    let transcript = try { case_transcript(std.text.from_utf8_slice(case)?, module, manifest, skew) } catch {
+        std.Malformed { .. } => std.bytes.of_str("a case.json is no UTF-8\n")
+    }
+    copy(transcript, mut out)
+}
+
+/// The transcript of the example.
+@export("hmtest_example")
+pub fn export_example(granted: u64, skew: u64, mut out: [u8]) -> u64 {
+    copy(example_transcript(granted == 1, skew), mut out)
+}
+
+/// How the replay of a transcript ended.
+@export("hmtest_replay")
+pub fn export_replay(module: [u8], transcript: [u8], mut out: [u8]) -> u64 { copy(std.bytes.of_str(replayed(module, transcript)), mut out) }
+
+priv fn copy(bytes: [u8], mut out: [u8]) -> u64 {
     for i in 0..std.num.min(bytes.len(), out.len()) { out[i] = bytes[i] }
     bytes.len()
 }

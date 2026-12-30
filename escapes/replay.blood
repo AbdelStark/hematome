@@ -1,0 +1,43 @@
+/// Transcripts that `replay.mjs` makes on one target and replays on the other.
+namespace hematome.escapes
+
+/// The transcript of a case, which is empty if the module does not load. The secrets are fixed, so that
+/// each target gives the same bytes. A case with a problem gives the problem.
+priv fn case_transcript(case: str, module: [u8], manifest: [u8], skew: u64) -> Vec<u8> {
+    let random: Vec<u8> = [(i % 251).to_u8() for i in 0u64..hematome.taint.MAX_SECRETS * CANARY_BYTES]
+    let (r, transcript) = record_case(case, module, manifest, random, skew) catch { r => (move r, Vec<u8>.new()) }
+    if r.problems.is_empty() { move transcript } else { std.bytes.of_str(report("case", r)) }
+}
+
+/// The transcript of the example, with the clock that its manifest grants or without any capability.
+priv fn example_transcript(granted: bool, skew: u64) -> Vec<u8> {
+    record_example(granted, skew) catch { r => std.bytes.of_str(report("example", r)) }
+}
+
+priv fn record_example(granted: bool, skew: u64) -> Vec<u8> fails { CaseResult } {
+    let manifest = hematome.cap.Manifest.parse(std.bytes.of_str(hematome.examples.MANIFEST)) catch { e => fail broken("$e") }
+    let config = hematome.sandbox.Config.new(move manifest)
+    let plugin = hematome.sandbox.load(hematome.examples.PLUGIN, config) catch { e => fail broken("$e") }
+    let born = [hematome.vm.Value.I64 { bits: 958 }]
+    let result = provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) } {
+        if granted {
+            provide { hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(config.manifest) } {
+                provide { Skewed(skew) } { try plugin.invoke_recorded("age", born) }
+            }
+        } else {
+            try plugin.invoke_recorded("age", born)
+        }
+    }
+    match result {
+        .Ok((_, transcript)) => transcript.encode()
+        .Err(e) => fail broken("$e")
+    }
+}
+
+/// How a replay ended, or why there is none.
+priv fn replayed(module: [u8], transcript: [u8]) -> str {
+    match try hematome.sandbox.replay(module, transcript, true) {
+        .Ok(o) => "$o"
+        .Err(e) => "$e"
+    }
+}

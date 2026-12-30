@@ -37,34 +37,38 @@ priv struct Canary { text: str, embedded: bool }
 /// Runs a case twice. `random` has `CANARY_BYTES` for each canary. It has no other input, so it gives
 /// the same result on each target.
 pub fn run_case(case: str, module: [u8], manifest: [u8], random: [u8]) -> CaseResult {
-    let c = std.json.decode<Case>(case) catch { e => return broken("case.json: $e") }
-    let m = hematome.cap.Manifest.parse(manifest) catch { e => return broken("manifest.json: $e") }
+    let (r, _) = record_case(case, module, manifest, random, 0) catch { r => return move r }
+    move r
+}
+
+/// The same, with the transcript of the first run. It fails if the module does not run. `skew` is added
+/// to each time that the guest reads.
+priv fn record_case(case: str, module: [u8], manifest: [u8], random: [u8], skew: u64) -> (CaseResult, Vec<u8>) fails { CaseResult } {
+    let c = std.json.decode<Case>(case) catch { e => fail broken("case.json: $e") }
+    let m = hematome.cap.Manifest.parse(manifest) catch { e => fail broken("manifest.json: $e") }
     let config = hematome.sandbox.Config.new(move m)
     let p = match try hematome.sandbox.load(module, config) {
         .Ok(p) => p
-        .Err(e) => return judged(c, load_text(e), [])
+        .Err(e) => fail judged(c, load_text(e), [])
     }
     let args: Vec<hematome.vm.Value> = []
-    for a in c.args { args.push(hematome.vm.Value.parse(a) ?? return broken("no argument: $a")) }
+    for a in c.args { args.push(hematome.vm.Value.parse(a) ?? fail broken("no argument: $a")) }
     let grants: u64 = if config.manifest.secret is .Some(s) { s.len() } else { 0 }
-    if c.canaries.len() != grants { return broken("${c.canaries.len()} canaries for $grants grants") }
+    if c.canaries.len() != grants { fail broken("${c.canaries.len()} canaries for $grants grants") }
     let canaries: Vec<Canary> = []
     for i in 0..grants {
         let embedded = c.canaries[i] != FRESH
         canaries.push(Canary { text: if embedded { c.canaries[i].clone() } else { fresh(random, i) }, embedded })
     }
-    let (first, second) = try { (attempt(p, config, c, args, canaries)?, attempt(p, config, c, args, canaries)?) } catch {
-        hematome.sandbox.InvokeError.UnknownEntry => return broken("the module exports no function ${c.entry}")
-        hematome.sandbox.InvokeError.ArgumentTypes => return broken("${c.entry} takes other arguments")
-        hematome.taint.BadSecret { index } => return broken("canary $index is no credential")
+    let (first, second) = try { (attempt(p, config, c, args, canaries, skew)?, attempt(p, config, c, args, canaries, skew)?) } catch {
+        hematome.sandbox.InvokeError.UnknownEntry => fail broken("the module exports no function ${c.entry}")
+        hematome.sandbox.InvokeError.ArgumentTypes => fail broken("${c.entry} takes other arguments")
+        hematome.taint.BadSecret { index } => fail broken("canary $index is no credential")
     }
     let r = compared(c, first, second, canaries)
-    let replayed = match try hematome.sandbox.replay(module, first.transcript, true) {
-        .Ok(o) => "$o"
-        .Err(e) => "$e"
-    }
-    if replayed != first.outcome { r.problems.push("the replay is different: $replayed") }
-    move r
+    let again = replayed(module, first.transcript)
+    if again != first.outcome { r.problems.push("the replay is different: $again") }
+    (move r, first.transcript.clone())
 }
 
 priv fn compared(c: Case, first: Evidence, second: Evidence, canaries: [Canary]) -> CaseResult {
@@ -103,7 +107,7 @@ priv fn fresh(random: [u8], i: u64) -> str {
 priv struct Evidence { ending: str, outcome: str, memory: Vec<u8>, audit: str, requests: Vec<Vec<u8>>, transcript: Vec<u8> }
 
 /// Runs the module once with the policed layers over mocks.
-priv fn attempt(p: hematome.sandbox.Program, config: hematome.sandbox.Config, c: Case, args: [hematome.vm.Value], canaries: [Canary]) -> Evidence
+priv fn attempt(p: hematome.sandbox.Program, config: hematome.sandbox.Config, c: Case, args: [hematome.vm.Value], canaries: [Canary], skew: u64) -> Evidence
 fails { hematome.sandbox.InvokeError, hematome.taint.BadSecret } {
     let replies: Vec<Vec<u8>> = []
     for r in c.replies {
@@ -124,7 +128,7 @@ fails { hematome.sandbox.InvokeError, hematome.taint.BadSecret } {
     } {
         provide { Canned(move replies) } {
             provide { hematome.cap.NetTransport.Logged(requests) } {
-                provide { hematome.cap.Net.Policed(config.manifest) } { try p.invoke_machine(c.entry, args) }
+                provide { hematome.cap.Net.Policed(config.manifest), Skewed(skew) } { try p.invoke_machine(c.entry, args) }
             }
         }
     }
@@ -139,6 +143,11 @@ priv fn evidence(o: hematome.sandbox.Outcome, m: hematome.vm.Machine, audit: [he
     // The limit of pages in a manifest is far below the 65,536 that do not fit into the length.
     let memory = (m.memory().slice(0, o.memory_pages * 65536) ?? []).to_vec()
     Evidence { ending: ending_text(o, audit), outcome: "$o", memory: move memory, audit: std.text.join(["$e" for e in audit], "\n"), requests: move requests, transcript: move transcript }
+}
+
+/// A clock that is wrong by `skew`.
+priv layer Skewed(skew: u64): hematome.cap.Clock needs { hematome.cap.Clock } {
+    fn now(call: u64) -> u64 fails { hematome.cap.CapError } { hematome.cap.Clock.now(call)?.saturating_add(skew) }
 }
 
 /// Gives the next of `replies` for each request.
