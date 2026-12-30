@@ -140,6 +140,43 @@ Most traps end a run early and hide the code after them, so the grammar makes th
 
 A change of the grammar changes the module of every seed. A test in `fuzz_tests.blood` has the hash of the first 100 modules, which must be the same on every platform.
 
+## Planted bugs
+
+```sh
+tools/pinned-model.sh
+node parity/mutants.mjs                               # all 20, in about 13 minutes
+node parity/mutants.mjs 'i32.le_s excludes equal'     # one of them
+```
+
+A parity suite that finds nothing looks the same as one that works. The script plants one bug at a time in a copy of the repository, runs the golden vectors and the 2,000 modules of a pull request, and fails if neither notices. The copy has to pass without a bug first, and a bug that does not compile is an error.
+
+The numbers are the vectors and modules that differ. `fuzz` stops after 10.
+
+| Bug | Golden | Fuzz |
+|---|---|---|
+| `i32.lt_s` compares unsigned | 2 | 10 or more |
+| `i32.le_s` excludes equal | none | 10 or more |
+| `i64.gt_u` compares signed | 1 | 6 |
+| `i32.shr_s` shifts in zeros | 2 | 10 or more |
+| `i64` shift counts are modulo 32 | 1 | 10 or more |
+| `i32.rem_s` traps for MIN / -1 | 1 | 9 |
+| `i64.div_s` wraps for MIN / -1 | 1 | 6 |
+| `i64.extend_i32_s` does not extend the sign | 1 | 10 or more |
+| `i32.load8_s` does not extend the sign | 1 | 4 |
+| `i64.store32` writes 8 bytes | 2 | 10 or more |
+| The last byte of the memory is out of bounds | 1 | 10 or more |
+| Addresses wrap at 32 bits | none | 2 |
+| `memory.grow` cannot reach the maximum | 2 | 10 or more |
+| The price of locals rounds down | 1 | 10 or more |
+| Locals are not zeroed | none | 10 or more |
+| One frame more than the limit | 1 | 10 or more |
+| `call_indirect` does not check the type | 1 | crash |
+| `br_table` uses the default for the last entry | 1 | 10 or more |
+| A branch over one operand loses its value | none | 10 or more |
+| A call that cannot be paid for costs its step | none | 2 |
+
+The bugs are text replacements in [`mutants.mjs`](mutants.mjs). A test in CI fails if one of them no longer applies, and then the replacement has to follow the source.
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.
