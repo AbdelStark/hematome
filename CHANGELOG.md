@@ -6,6 +6,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 
 ### Added
 
+- Apache License 2.0
 - Website with a landing page, a demo in the browser and guides, published from `main`
 - Specification corpus, RFCs 0001 to 0016 and the implementation tracker
 - Blood workspace with the package graph of section 01
