@@ -13,9 +13,7 @@ pub layer Net.Policed(manifest: view Manifest): Net needs { NetTransport, hemato
             .Denied { reason } => fail deny(move request, call, NET, reason)
             .Allowed { max_reply: of_rule } => std.num.min(of_rule, max_reply)
         }
-        let reply = NetTransport.send(clear(move request, call, NET, .LeakOutbound)?, limit)?
-        if reply.len() > limit.to_u64() { fail CapError.TooLarge }
-        released(move reply, call, NET)?
+        released(NetTransport.send(clear(move request, call, NET, .LeakOutbound)?, limit)?, limit, call, NET)?
     }
 }
 
@@ -47,8 +45,9 @@ needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
     try { hematome.taint.inspect(move data, event)? } catch { hematome.taint.Leak {} => fail CapError.Denied { reason } }
 }
 
-/// A reply of the host for the guest, if it has no credential in it.
-priv fn released(move reply: Vec<u8>, call: u64, capability: u8) -> Vec<u8> needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
+/// A reply of the host for the guest, if it is within `limit` and has no credential in it.
+priv fn released(move reply: Vec<u8>, limit: u32, call: u64, capability: u8) -> Vec<u8> needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
+    if reply.len() > limit.to_u64() { fail CapError.TooLarge }
     let cleared = clear(hematome.taint.Tainted.from_guest(move reply), call, capability, .LeakInbound)?
     let bytes = cleared.view().to_vec()
     cleared.finish()

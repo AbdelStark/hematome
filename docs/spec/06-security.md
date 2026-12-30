@@ -65,6 +65,7 @@ Blood documents that its ownership checker still accepts some unsafe programs, a
 ## Residual exposure
 
 - **Arbitrary encodings.** A guest that somehow obtained secret material could encrypt or split it, and the scanner would miss it. The control that matters is that no import returns secret material.
+- **Credentials in mounted files or replies.** The scanner compares each answer on its own. A guest that reads a file in parts shorter than a credential gets the credential past it. An embedder must not mount a directory that holds a credential of the run.
 - **Granted signing.** A guest with a signing grant can obtain signatures on any message within its size limit. The manifest bounds count and size, not meaning.
 - **Covert channels.** A guest can encode data it was allowed to read in the timing, order or content of allowed requests.
 - **Side channels.** Microarchitectural leakage is out of scope.

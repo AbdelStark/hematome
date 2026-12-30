@@ -41,6 +41,8 @@ A path with a `..` component gives `FsTraversal`, even if it also breaks another
 
 A mount maps a guest directory to a named source. The path must equal the mount path or continue it at a component boundary; otherwise the reason is `FsScope`. Mounts may not nest, and that is checked when the manifest loads. A write to a mount with `write: false` gives `FsWrite`. A write that ends past `max_file_bytes` gives `FsSize`. A read past the end returns 0.
 
+`check_fs` gives the first of these reasons that applies: grant, path syntax, scope, write flag, size. `Fs.Policed` then compares the path and the written data with the credentials, calls the store, and compares the answer of `read` and `list`. The numbers of `stat` are not compared.
+
 The manifest holds a source name, not a host path. The embedder binds names to directories, and the CLI does so with `--mount fixtures=./dir`. A manifest from an untrusted plugin therefore cannot choose a host path.
 
 ### Store service
@@ -56,9 +58,9 @@ pub service FsStore {
 }
 ```
 
-`path` is relative to the mount and already checked.
+`path` is relative to the mount and already checked. It is empty for the mount itself.
 
-- `FsStore.Memory` holds a sorted vector of paths and contents. The browser and the tests use it. It has no symlinks.
+- `FsStore.Memory(files)` keeps paths and contents in a vector of the embedder, who finds the files there after the run. The browser and the tests use it. It has no symlinks and no empty directories. All its files together have at most 64 MiB, and a write beyond that is `IO`, because one byte at a high offset would otherwise fill the memory of the host.
 - `host.DirStore` holds one directory descriptor per mount.
 
 ### Live walk
@@ -77,7 +79,9 @@ A symlink in any position gives reason `FsSymlink`, even when its target is insi
 |---|---|
 | Missing file in an allowed mount | `NOT_FOUND` |
 | Reading a directory | `IS_DIR` |
-| Listing a file | `NOT_DIR` |
+| Listing a file, or a path that continues after a file | `NOT_DIR` |
+| Creating a file in a directory that does not exist | `NOT_FOUND` |
+| Writing nothing beyond the end | Success; the file does not grow |
 | Disk full or I/O error | `IO` |
 | Creating a file that exists, with create flag | Success; the flag means create if missing |
 
@@ -101,7 +105,7 @@ Writes are not atomic. A run that ends in a trap leaves earlier writes in place.
 
 ## Testing Strategy
 
-- A shared suite runs against `Memory` and `DirStore`.
+- A shared suite in `host`, the one package that sees both, runs against `Memory` and `DirStore`.
 - Path table: `../../etc/passwd`, `/data/../x`, `/data//x`, `/data/./x`, `/data\x`, `/database/x` against mount `/data`, an embedded NUL, and a 4,097-byte path.
 - `DirStore` with a link to `/etc`, a link to a sibling inside the mount, a link as the last component, a dangling link and a FIFO.
 - Non-interference test: run one guest against two hosts that differ only outside the mount, and require equal transcripts and memory hashes.

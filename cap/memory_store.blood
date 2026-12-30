@@ -1,0 +1,123 @@
+namespace hematome.cap
+
+/// A file of `FsStore.Memory`. `path` is relative to the mount. Its directories exist because the file
+/// does.
+@derive(Eq, Show)
+pub struct MemoryFile {
+    pub mount: u32
+    pub path: Vec<u8>
+    pub bytes: Vec<u8>
+}
+
+/// Bytes in all files of a store in memory. A write beyond that is `Io`, like a full disk. A guest can
+/// otherwise make a file of any size that its mount allows with one byte at a high offset.
+pub const MEMORY_STORE_BYTES: u64 = 67108864
+
+/// Keeps `files` in memory, where the embedder finds them after the run.
+pub layer FsStore.Memory(files: view std.sync.Mutex<Vec<MemoryFile>>): FsStore {
+    fn read(mount: u32, path: hematome.taint.Cleared, offset: u64, max: u32) -> Vec<u8> fails { CapError } {
+        files.with { mut all =>
+            let i = find_node(all, mount, path.view())? ?? fail CapError.IsDir
+            let bytes = all[i].bytes.view_of()
+            let from = std.num.min(offset, bytes.len())
+            bytes[from..std.num.min(from + max.to_u64(), bytes.len())].to_vec()
+        }
+    }
+    fn write(mount: u32, path: hematome.taint.Cleared, offset: u64, move data: hematome.taint.Cleared, how: WriteHow) -> u32 fails { CapError } {
+        defer data.finish()
+        files.with { mut all => write_file(mut all, mount, path.view(), offset, data.view(), how)? }
+    }
+    fn stat(mount: u32, path: hematome.taint.Cleared) -> FileInfo fails { CapError } {
+        files.with { mut all =>
+            match find_node(all, mount, path.view())? {
+                .Some(i) => FileInfo { size: all[i].bytes.len(), kind: .File }
+                .None => FileInfo { size: 0, kind: .Directory }
+            }
+        }
+    }
+    fn list(mount: u32, path: hematome.taint.Cleared, start: u32, max: u32) -> Vec<u8> fails { CapError } {
+        files.with { mut all => encode_entries(entries_of(all, mount, path.view())?, start, max)? }
+    }
+}
+
+/// The index of a file, or `None` for a directory.
+priv fn find_node(files: [MemoryFile], mount: u32, path: [u8]) -> Option<u64> fails { CapError } {
+    let is_directory = path.is_empty()
+    let below_file = false
+    for i in 0..files.len() {
+        if files[i].mount != mount { continue }
+        let other = files[i].path.view_of()
+        if other == path { return .Some(i) }
+        if is_within(other, path) { is_directory = true }
+        if is_within(path, other) { below_file = true }
+    }
+    if is_directory { return .None }
+    fail if below_file { CapError.NotDir } else { CapError.NotFound }
+}
+
+priv fn write_file(mut files: Vec<MemoryFile>, mount: u32, path: [u8], offset: u64, data: [u8], how: WriteHow) -> u32 fails { CapError } {
+    let found: Option<u64> = try { .Some(find_node(files, mount, path)? ?? fail CapError.IsDir) } catch {
+        CapError.NotFound => .None
+        e => fail e
+    }
+    if found is .None {
+        if !how.create { fail CapError.NotFound }
+        // No call makes a directory, so the parent has to be there.
+        let _ = find_node(files, mount, parent(path))?
+    }
+    let old = if found is .Some(i) { files[i].bytes.len() } else { 0 }
+    let kept = if how.truncate { 0 } else { old }
+    let size = if data.is_empty() { kept } else { std.num.max(kept, offset.saturating_add(data.len())) }
+    let others = 0u64
+    for f in files { others += f.bytes.len() }
+    if size > MEMORY_STORE_BYTES || others - old + size > MEMORY_STORE_BYTES { fail CapError.Io }
+    let i = found ?? files.len()
+    if found is .None { files.push(MemoryFile { mount, path: path.to_vec(), bytes: [] }) }
+    files[i].bytes.truncate(kept)
+    files[i].bytes.resize_u8(size, 0)
+    if !data.is_empty() { files[i].bytes.copy_from_slice(offset, data, 0, data.len()) }
+    data.len().to_u32()
+}
+
+priv fn parent(path: [u8]) -> [u8] from { path } {
+    let end = 0u64
+    for i in 0..path.len() { if path[i] == 0x2F { end = i } }
+    path[..end]
+}
+
+priv fn entries_of(files: [MemoryFile], mount: u32, directory: [u8]) -> Vec<(Vec<u8>, FileKind)> fails { CapError } {
+    if find_node(files, mount, directory)? is .Some(_) { fail CapError.NotDir }
+    let skip = if directory.is_empty() { 0 } else { directory.len() + 1 }
+    let entries: Vec<(Vec<u8>, FileKind)> = []
+    for f in files {
+        if f.mount != mount || !(directory.is_empty() || is_within(f.path, directory)) { continue }
+        let rest = f.path[skip..]
+        let end = rest.find_index { b => b == 0x2F }
+        let name = rest[..end ?? rest.len()]
+        entries.push((name.to_vec(), if end is .Some(_) { .Directory } else { .File }))
+    }
+    // A directory is there once for each file in it.
+    std.slice.sort_by(mut entries, { a, b => a.0.cmp(b.0) })
+    let once: Vec<(Vec<u8>, FileKind)> = []
+    for i in 0..entries.len() { if i == 0 || entries[i].0 != entries[i - 1].0 { once.push(entries[i].clone()) } }
+    move once
+}
+
+/// The answer of `list` in the encoding of RFC-0005, from the names in a directory: in byte order,
+/// without the first `start`, and as many whole entries as fit into `max`. If there is a next entry and
+/// it does not fit, the answer is `TooLarge`, because no bytes mean the end of the list.
+pub fn encode_entries(move entries: Vec<(Vec<u8>, FileKind)>, start: u32, max: u32) -> Vec<u8> fails { CapError } {
+    std.slice.sort_by(mut entries, { a, b => a.0.cmp(b.0) })
+    let out: Vec<u8> = []
+    for i in start.to_u64()..std.num.max(start.to_u64(), entries.len()) {
+        let name = entries[i].0.view_of()
+        if out.len() + 3 + name.len() > max.to_u64() {
+            if out.is_empty() { fail CapError.TooLarge }
+            break
+        }
+        out.push(if entries[i].1 == .File { 1 } else { 2 })
+        out.push_u16_le(name.len().to_u16())
+        out.push_bytes(name)
+    }
+    move out
+}

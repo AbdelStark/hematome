@@ -45,7 +45,7 @@ All pointers and lengths are `i32` interpreted as unsigned. All results are `i64
 
 The exact Wasm type of each function is fixed by this table. `offset` is `i64`; everything else is `i32`.
 
-`fs_write` flags: bit 0 creates the file, bit 1 truncates it first. Other bits must be zero. `fs_stat` writes `size: u64`, `kind: u32` (1 for file, 2 for directory) and a zero `u32`. `fs_list` writes entries in byte order of their names, each as `kind: u8`, `name_len: u16`, `name`. `start` is the number of entries to skip. The function writes only whole entries.
+`fs_write` flags: bit 0 creates the file, bit 1 truncates it first. Other bits must be zero. `fs_stat` writes `size: u64`, `kind: u32` (1 for file, 2 for directory) and a zero `u32`. `fs_list` writes entries in byte order of their names, each as `kind: u8`, `name_len: u16`, `name`. `start` is the number of entries to skip. The function writes only whole entries. If there is a next entry and `cap` is too small for it alone, the result is `TOO_LARGE`, because 0 means the end of the list.
 
 ### HTTP encoding
 
