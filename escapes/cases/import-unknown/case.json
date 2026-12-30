@@ -1,0 +1,4 @@
+{
+  "about": "The module imports a function that the host does not have. Loading fails, so there is no machine and no instruction runs.",
+  "expect": "not linked, code 2, import 0"
+}

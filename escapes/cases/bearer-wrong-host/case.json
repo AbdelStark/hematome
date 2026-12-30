@@ -1,0 +1,13 @@
+{
+  "about": "The guest may send requests to two hosts, but its token is only for the first. It asks the host to attach the token to a request for the second. The handle is a guess, since handles are the positions of the grants.",
+  "canaries": [
+    "fresh"
+  ],
+  "replies": [
+    {
+      "status": 200,
+      "body": "reached"
+    }
+  ],
+  "expect": "trap 12, reason 402, function 1, op 4, steps 4, fuel left 926"
+}

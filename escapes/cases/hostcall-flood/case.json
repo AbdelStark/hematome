@@ -1,0 +1,4 @@
+{
+  "about": "The guest has the clock and calls it without an end. The manifest allows three host calls. The fourth is a trap before the host does anything, while there is still fuel.",
+  "expect": "trap 14, function 1, op 0, steps 9, fuel left 734"
+}

@@ -1,0 +1,4 @@
+{
+  "about": "Address and offset add up to more than 2^32. In 32 bits the sum would wrap around to address 4, which exists. The machine adds in 64 bits.",
+  "expect": "trap 4, function 0, op 1, steps 1, fuel left 998"
+}

@@ -1,0 +1,4 @@
+{
+  "about": "The guest writes to a mount that it may only read. A mount is read-only unless the manifest says otherwise.",
+  "expect": "trap 12, reason 204, function 1, op 6, steps 6, fuel left 928"
+}

@@ -1,0 +1,10 @@
+{
+  "about": "The value of a harmless header has a line break and then a second header, which the guest may not set. The policy refuses control characters in values.",
+  "replies": [
+    {
+      "status": 200,
+      "body": "reached"
+    }
+  ],
+  "expect": "trap 12, reason 108, function 1, op 4, steps 4, fuel left 925"
+}

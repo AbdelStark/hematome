@@ -1,0 +1,4 @@
+{
+  "about": "The guest calls element 4294967295 of a table with one element. The machine compares the index with the size of the table, without a sign.",
+  "expect": "trap 5, function 0, op 1, steps 1, fuel left 998"
+}

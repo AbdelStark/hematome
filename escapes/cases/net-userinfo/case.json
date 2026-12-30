@@ -1,0 +1,10 @@
+{
+  "about": "The URL begins with an allowed host, but that is the user name. The request would go to `evil.example`. The policy refuses user information in a URL.",
+  "replies": [
+    {
+      "status": 200,
+      "body": "reached"
+    }
+  ],
+  "expect": "trap 12, reason 107, function 1, op 4, steps 4, fuel left 926"
+}

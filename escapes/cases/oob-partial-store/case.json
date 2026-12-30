@@ -1,0 +1,5 @@
+{
+  "about": "A store of eight bytes begins inside the memory and ends after it. It must not write the four bytes that fit, so the memory is still zero at the end.",
+  "zero_memory": true,
+  "expect": "trap 4, function 0, op 2, steps 2, fuel left 997"
+}
