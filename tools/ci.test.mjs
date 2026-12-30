@@ -23,3 +23,11 @@ test('the site has the module that was tested', () => {
   assert.match(jobs.get('site'), /download-artifact@.*\n\s+with:\n\s+name: hematome\.wasm\n/)
   assert.doesNotMatch(jobs.get('site'), /blood build/)
 })
+
+test('the release checklist has the jobs for each success criterion', () => {
+  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+  const criteria = read('docs/spec/00-overview.md').split('## Success criteria')[1].split('\n## ')[0].match(/^\d+(?=\. )/gm)
+  const rows = [...read('.github/release-checklist.md').matchAll(/^\| (\d+)\. .* \| (.*) \|$/gm)]
+  assert.deepEqual(rows.map((row) => row[1]), criteria)
+  for (const [, number, names] of rows) for (const [, name] of names.matchAll(/`(.*?)`/g)) assert.ok(jobs.has(name), `${number}: ${name}`)
+})

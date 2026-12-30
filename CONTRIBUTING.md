@@ -109,6 +109,18 @@ curl -s https://abdelstark.github.io/hematome/hematome.wasm | shasum -a 256
 
 To take back a bad deployment, revert the commit on `main` with a pull request.
 
+## Release
+
+1. With a pull request, move the entries of `CHANGELOG.md` from "Unreleased" to a section for the version. [Section 09](docs/spec/09-release-and-versioning.md#milestones) has the versions.
+2. Wait until `ci.yml` has passed on `main` for the merged commit.
+3. Push a signed tag on that commit: `git tag -s v0.1.0 -m v0.1.0 && git push origin v0.1.0`.
+4. `release.yml` makes a draft with an archive for Linux x86-64, Linux arm64 and macOS arm64, `hematome.wasm` and `SHA256SUMS`. It fails if `ci.yml` has not passed on `main` for the commit. A tag with a hyphen, such as `v0.1.0-alpha.1`, makes a pre-release.
+5. Finish the [checklist](.github/release-checklist.md) in the draft, replace it with the section of the changelog, and publish.
+
+Nobody sees the draft before that, except those with write access. If something is wrong, delete the draft and the tag, and start again at step 1. Do not move a tag after its release is published.
+
+`tools/archive.sh 0.0.0 out` builds the archive for your own platform and tests it. The command needs macOS 15 or later, or a Linux with the glibc of Ubuntu 24.04 or later. It runs on any x86-64 or arm64 processor.
+
 ## Core rules
 
 `wasm`, `vm`, `taint`, `cap`, `trace` and `sandbox` are the core. They run the same way everywhere and cannot reach the host by themselves. [RFC-0001](docs/rfcs/RFC-0001-effect-boundary-and-packages.md#the-hole-that-caps-leaves) gives the reasons. In these packages:

@@ -47,8 +47,10 @@ A deprecated API carries a doc comment naming its replacement, a changelog entry
 1. Every deployment gate passes on the release commit.
 2. `CHANGELOG.md` moves entries from "Unreleased" to the version.
 3. A maintainer pushes a signed tag.
-4. CI builds CLI archives for Linux x86-64, Linux arm64 and macOS arm64, plus `hematome.wasm`, and publishes them with `SHA256SUMS`.
-5. The site redeploys from the same commit.
+4. `release.yml` builds CLI archives for Linux x86-64, Linux arm64 and macOS arm64, and runs two modules with each. It puts them in a draft of the release with `SHA256SUMS` and the `hematome.wasm` that the gates tested. It refuses a commit whose gates did not pass on `main`.
+5. A maintainer finishes the [checklist](../../.github/release-checklist.md) in the draft and publishes it.
+
+The site is already deployed from the same commit, because its deployment is one of the gates.
 
 ## Contribution workflow
 
