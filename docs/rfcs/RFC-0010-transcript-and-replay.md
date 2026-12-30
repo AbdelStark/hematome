@@ -76,7 +76,32 @@ The request digest covers the import number and the canonical request bytes: arg
 
 ### Canonical form
 
-The decoder rejects trailing data, unknown tags, a nonzero digest on a `LeakOutbound` record, a reply on a denied record, a `record_count` that does not match, and a bad checksum. It checks each length against the remaining input before allocating.
+```blood
+pub struct Transcript { .. }        // the fields of the format, with the manifest parsed
+pub struct Record { .. }
+pub enum RecordedEnding {
+    Returned { values: Vec<hematome.vm.Value> }
+    Trapped { code: hematome.vm.Trap, site: hematome.vm.Site }
+}
+pub struct TranscriptError { pub at: u64, pub problem: TranscriptProblem }
+
+pub fn Transcript.encode(t: Transcript) -> Vec<u8>
+pub fn Transcript.decode(bytes: [u8]) -> Transcript fails { TranscriptError }
+```
+
+The decoder checks each length against the remaining input before it copies anything. It looks at the magic, the version and the checksum first, and then rejects:
+
+| Problem | Cause |
+|---|---|
+| `Truncated` | The file ends too early, or a length is greater than the rest |
+| `BadManifest` | The manifest is not valid, not in canonical form, or does not have the digest of the header |
+| `BadTag` | A tag that is not 1 or 2 |
+| `BadValue` | An entry that is not UTF-8, an unknown value type, an `i32` with more than 32 bits, an import above 7, or an unknown reason, ending or trap code |
+| `NotRedacted` | A nonzero digest on a `LeakOutbound` record, or a reply on a denied record |
+| `RecordCount` | `record_count` is not the number of records |
+| `TrailingData` | Bytes after the footer |
+
+The other three problems are `BadMagic`, `BadVersion` and `Checksum`. The decoder accepts any `cost_table`, so that the replay can report an old one.
 
 ### Recorder
 

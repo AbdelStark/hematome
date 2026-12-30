@@ -1,0 +1,175 @@
+namespace hematome.trace
+
+// The bytes of `sample`, written by hand from the tables of RFC-0010.
+const HEADER: str = "484d5452010001001111111111111111111111111111111111111111111111111111111111111111bb7924576033af9a8bfb2b1e96652bc8a1227437adc7df419497f127425db2fe"
+const MANIFEST: str = "{'clock':{'mode':'virtual','start_ns':0,'tick_ns':1000000},'fuel':{'readable':false},'limits':{'fuel':9,'max_call_depth':1024,'max_host_calls':10000,'max_memory_pages':256,'max_transcript_bytes':67108864,'max_value_slots':65536},'on_denied':'trap','schema':'hematome.manifest/1'}"
+const LIMITS_ENTRY_ARGS: str = "070000000000000002000000030000000400000005000000060000000000000002000000c3a902007fffffffff000000007efeffffffffffffff"
+const CLOCK: str = "010500008403000000000000000000002222222222222222222222222222222222222222222222222222222222222222feffffffffffffff00000000"
+const NET: str = "0100000020030000000000000300000033333333333333333333333333333333333333333333333333333333333333330200000000000000020000006f6b"
+const LEAK: str = "0100f401bc02000000000000280000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+const FOOTER_TRAPPED: str = "020300000000000000010d000100000002000000630000000a000000000000005802000000000000010000004444444444444444444444444444444444444444444444444444444444444444"
+const SHA256: str = "925beede7b0152798d0d0715e3bcd3b6459bdcea18c98e303c145e0a884fd8a8"
+
+priv fn sample() -> Transcript fails { hematome.cap.ManifestError } {
+    Transcript {
+        cost_table: 1
+        module_sha256: [0x11; 32]
+        manifest: hematome.cap.Manifest.parse(std.bytes.of_str(MANIFEST.replace("'", "\"")))?
+        limits: hematome.vm.Limits {
+            fuel: 7, max_memory_pages: 2, max_call_depth: 3, max_value_slots: 4, max_host_calls: 5, max_transcript_bytes: 6,
+        }
+        entry: "é"
+        args: [.I32 { bits: 0xFFFFFFFF }, .I64 { bits: 0xFFFFFFFFFFFFFFFE }]
+        records: [
+            Record { import: 5, reason: .Allowed, fuel_before: 900, request_len: 0, request_sha256: [0x22; 32], result: -2, reply: [] }
+            Record { import: 0, reason: .Allowed, fuel_before: 800, request_len: 3, request_sha256: [0x33; 32], result: 2, reply: std.bytes.of_str("ok") }
+            Record { import: 0, reason: .LeakOutbound, fuel_before: 700, request_len: 40, request_sha256: [0; 32], result: 0, reply: [] }
+        ]
+        ending: .Trapped { code: .ExfiltrationBlocked, site: hematome.vm.Site { func: 1, op: 2, byte_offset: 99 } }
+        steps: 10
+        fuel_left: 600
+        memory_pages: 1
+        memory_sha256: [0x44; 32]
+    }
+}
+
+/// The error, or `.None` if the file is accepted.
+priv fn refused(bytes: [u8]) -> Option<TranscriptError> {
+    try {
+        let _ = Transcript.decode(bytes)?
+        return .None
+    } catch { TranscriptError { at, problem } => .Some(TranscriptError { at, problem }) }
+}
+
+/// The file with a new checksum, as an editor of transcripts would write it.
+priv fn sealed(move body: Vec<u8>) -> Vec<u8> {
+    let checksum = std.crypto.sha256(body)
+    body.push_bytes(checksum)
+    move body
+}
+
+/// `file` with other bytes from `at`, and with a new checksum.
+priv fn edited(file: [u8], at: u64, bytes: [u8]) -> Vec<u8> {
+    let body = file[0..file.len() - 32].to_vec()
+    for i in 0..bytes.len() { body[at + i] = bytes[i] }
+    sealed(move body)
+}
+
+test "a file has the layout of the RFC" {
+    let expected = std.text.from_hex(HEADER)?
+    expected.push_u32_le(MANIFEST.len().to_u32())
+    expected.push_bytes(std.bytes.of_str(MANIFEST.replace("'", "\"")))
+    for part in [LIMITS_ENTRY_ARGS, CLOCK, NET, LEAK, FOOTER_TRAPPED, SHA256] { expected.push_bytes(std.text.from_hex(part)?) }
+    let t = sample()?
+    assert t.encode() == expected
+    assert Transcript.decode(expected)? == t
+    t.ending = .Returned { values: [.I64 { bits: 5 }] }
+    t.args = []
+    t.records = []
+    assert Transcript.decode(t.encode())? == t
+}
+
+test "each change of one byte is refused" {
+    let file = sample()?.encode()
+    for at in 0..file.len() {
+        let original = file[at]
+        for mask in 1u32..256 {
+            file[at] = original ^ mask.to_u8()
+            assert refused(file) is .Some(_)
+        }
+        file[at] = original
+    }
+    assert refused(file) is .None
+}
+
+test "an edited file with a new checksum must still have the only encoding" {
+    let file = sample()?.encode()
+    let cases: Vec<(u64, Vec<u8>, u64, TranscriptProblem)> = [
+        (0, [0x68], 0, .BadMagic)
+        (4, [2], 4, .BadVersion)
+        // Another digest, a manifest with an unknown key, and one with a space for a digit.
+        (40, [0], 40, .BadManifest)
+        (78, [0x78], 40, .BadManifest)
+        (72, [0xFF, 0xFF, 0xFF, 0xFF], 76, .Truncated)
+        (391, [0xFF], 387, .BadValue)
+        (395, [0x7D], 395, .BadValue)
+        // An i32 with more than 32 bits.
+        (400, [1], 395, .BadValue)
+        (413, [3], 413, .BadTag)
+        // `fuel_remaining` is not recorded.
+        (414, [8], 414, .BadValue)
+        (415, [1], 415, .BadValue)
+        (469, [0xFF, 0xFF, 0xFF, 0xFF], 473, .Truncated)
+        // The reply `ok` on a denied call, and a digest of a blocked request.
+        (475, [100], 529, .NotRedacted)
+        (582, [1], 551, .NotRedacted)
+        (596, [2], 596, .RecordCount)
+        (604, [2], 604, .BadValue)
+        (605, [0], 605, .BadValue)
+        (605, [15], 605, .BadValue)
+    ]
+    for (at, bytes, wrong, problem) in cases {
+        assert refused(edited(file, at, bytes)) == .Some(TranscriptError { at: wrong, problem })
+    }
+    let longer = file[0..file.len() - 32].to_vec()
+    longer.push(0)
+    assert refused(sealed(move longer)) == .Some(TranscriptError { at: 671, problem: .TrailingData })
+}
+
+test "the manifest must be in canonical form" {
+    let t = sample()?
+    let file = t.encode()
+    let text = std.bytes.of_str(" ")
+    text.push_bytes(t.manifest.canonical())
+    assert hematome.cap.Manifest.parse(text)? == t.manifest
+    let body = file[0..40].to_vec()
+    body.push_bytes(std.crypto.sha256(text))
+    body.push_u32_le(text.len().to_u32())
+    body.push_bytes(text)
+    body.push_bytes(file[355..file.len() - 32])
+    assert refused(sealed(move body)) == .Some(TranscriptError { at: 40, problem: .BadManifest })
+}
+
+test "a file that ends early is refused at each length" {
+    let file = sample()?.encode()
+    for n in 0..file.len() {
+        assert refused(file[0..n]) is .Some(_)
+        if n < file.len() - 32 { assert refused(sealed(file[0..n].to_vec())) is .Some(_) }
+    }
+}
+
+test "arbitrary bytes are refused, or are the encoding of what they decode to" {
+    let rng = std.rand.seeded(68)
+    let file = sample()?.encode()
+    let accepted = 0u64
+    for _ in 0..20000 {
+        let body = if rng.below(4) == 0 {
+            let start = file[0..rng.below(file.len() - 31)].to_vec()
+            for _ in 0..rng.below(200) { start.push(rng.below(256).to_u8()) }
+            move start
+        } else {
+            // The manifest stays, because nearly each change there is refused.
+            let start = file[0..file.len() - 32].to_vec()
+            for _ in 0..1 + rng.below(3) { start[355 + rng.below(start.len() - 355)] = rng.below(256).to_u8() }
+            move start
+        }
+        let bytes = sealed(move body)
+        if refused(bytes) is .Some(_) { continue }
+        accepted += 1
+        assert Transcript.decode(bytes)?.encode() == bytes
+    }
+    assert accepted > 1000
+}
+
+test "a thousand calls with replies of 64 bytes fit the budget of section 08" {
+    let t = sample()?
+    let empty = { t.records = []; t.encode().len() }
+    for i in 0u64..1000 {
+        t.records.push(Record {
+            import: 1, reason: .Allowed, fuel_before: i, request_len: 20, request_sha256: [1; 32], result: 64, reply: Vec.filled(64, 7u8),
+        })
+    }
+    let file = t.encode()
+    assert file.len() - empty == 124000 && file.len() <= 160000
+    assert Transcript.decode(file)? == t
+}

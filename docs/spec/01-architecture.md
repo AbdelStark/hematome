@@ -10,7 +10,7 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `vm/` | Interpreter, memory, tables, fuel register, traps | `wasm` | `[]` | no |
 | `taint/` | `Credential`, `Tainted`, `Cleared`, scanner, vault, audit sink | none | `[]` | no |
 | `cap/` | Capability services, manifest, policy, in-memory layers | `taint` | `[]` | no |
-| `trace/` | Transcript codec, recorder, replayer, fault layers | `cap`, `taint` | `[]` | no |
+| `trace/` | Transcript codec, recorder, replayer, fault layers | `vm`, `cap`, `taint` | `[]` | no |
 | `sandbox/` | Embedding facade; binds guest imports to `cap` services | all above | `[]` | no |
 | `host/` | Live adapters: directory-backed `Fs`, HTTP transport, OS clock | `cap`, `taint`, `http`, `tls`, `sandbox` (test) | `[.Fs, .Net, .Clock, .Random, .Process, .Scheduler]` | `std.os.Libc` only |
 | `cli/` | `hematome run`, `inspect`, `replay` | `wasm`, `vm`, `taint`, `cap`, `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio, .Env, .Process, .Scheduler]` | `std.os.Libc` only |
