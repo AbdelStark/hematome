@@ -1,11 +1,23 @@
 /// Runs the adversarial modules in `cases/`. `README.md` describes them, and RFC-0015 has the design.
+/// `record DIR` and `replay DIR` are for `replay.mjs`.
 namespace hematome.escapes
 
 const CASES: str = "escapes/cases"
 
 /// Prints a line for each case and returns 1 if one of them escaped, or if there is none.
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } {
-    let why = try { return if run_all()? { 0 } else { 1 } } catch {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Env } {
+    let args = std.os.args()
+    let why = try {
+        if args.len() == 2 && args[0] == "record" {
+            record_all(args[1])?
+            return 0
+        }
+        if args.len() == 2 && args[0] == "replay" {
+            replay_all(args[1])?
+            return 0
+        }
+        return if run_all()? { 0 } else { 1 }
+    } catch {
         std.sys.IoError { kind, .. } => "cannot read a case: $kind"
         std.Malformed { .. } => "a case.json is no UTF-8"
         std.os.Errno { .. } => "there are no random bytes"
@@ -26,4 +38,26 @@ priv fn run_all() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fa
     }
     std.sys.Stdio.write_out("${names.len()} cases, $failed failed\n")?
     failed == 0 && !names.is_empty()
+}
+
+/// Writes a module and its transcript for each case, and for the example, which `replay.mjs` puts there.
+priv fn record_all(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for e in std.sys.Fs.list(CASES)? {
+        let module = std.sys.Fs.read("$CASES/${e.name}/guest.wasm")?
+        std.sys.Fs.write("$dir/${e.name}.hmtr", case_transcript(std.sys.Fs.read_text("$CASES/${e.name}/case.json")?, module, std.sys.Fs.read("$CASES/${e.name}/manifest.json")?, 0))?
+        std.sys.Fs.write("$dir/${e.name}.wasm", module)?
+    }
+    let (module, manifest) = (std.sys.Fs.read("$dir/example.wasm")?, std.sys.Fs.read("$dir/example.json")?)
+    std.sys.Fs.write("$dir/example.hmtr", example_transcript(module, manifest, true, 0))?
+    std.sys.Fs.write("$dir/example-denied.hmtr", example_transcript(module, manifest, false, 0))?
+    std.sys.Fs.write("$dir/example-denied.wasm", module)?
+}
+
+/// Replays each transcript in `dir` and writes how it ended.
+priv fn replay_all(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        if !e.name.ends_with(".hmtr") { continue }
+        let name = e.name[..e.name.len - 5]
+        std.sys.Fs.write("$dir/$name.outcome", std.bytes.of_str(replayed(std.sys.Fs.read("$dir/$name.wasm")?, std.sys.Fs.read("$dir/${e.name}")?)))?
+    }
 }

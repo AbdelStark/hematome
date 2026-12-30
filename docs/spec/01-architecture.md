@@ -16,7 +16,7 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `cli/` | `hematome run`, `inspect`, `replay` | `wasm`, `vm`, `taint`, `cap`, `trace`, `sandbox`, `host` | `[.Fs, .Net, .Clock, .Random, .Stdio, .Env, .Process, .Scheduler]` | `std.os.Libc` only |
 | `web/` | `@export` surface of `hematome.wasm` | `sandbox` | `[]` | exports only |
 | `bridge/` | Optional signer and fault-plan adapters for sibling libraries | `cap`, `trace` | `[]` | no |
-| `escapes/` | Adversarial modules and refusal cases | `vm`, `taint`, `cap`, `sandbox` | `[.Fs, .Stdio, .Env, .Random]` | exports only |
+| `escapes/` | Adversarial modules and refusal cases, cross-target replay | `vm`, `taint`, `cap`, `sandbox` | `[.Fs, .Stdio, .Env, .Random]` | exports only |
 | `parity/` | Conformance runner, module generator, trace comparison | `wasm`, `vm`, `sandbox` | `[.Fs, .Stdio, .Env, .Process]` | no |
 | `examples/` | A program that embeds hematome | `sandbox`, `vm`, `cap`, `taint` | `[.Stdio]` | no |
 | `bench/` | Benchmark harness and JSON reporter | `sandbox` | `[.Fs, .Stdio]` | no |
