@@ -28,34 +28,42 @@ priv fn is_octet(label: [u8]) -> bool {
 }
 
 /// The path of a URL. An escape may not stand for a separator, a dot or a control byte, and no
-/// segment is `.` or `..`.
+/// segment is `.` or `..`. Parameters after a semicolon do not count, because some servers remove
+/// them before they resolve the dots.
 priv fn is_url_path(path: [u8]) -> bool {
     if path.is_empty() || path[0] != 0x2F { return false }
+    if !is_url_text(path, is_path_byte, { b => b >= 0x20 && b != 0x7F && b != 0x2F && b != 0x5C && b != 0x2E }) { return false }
+    split(path, 0x2F).all { segment =>
+        let name = split(segment, 0x3B)[0]
+        name != [0x2E] && name != [0x2E, 0x2E]
+    }
+}
+
+/// The query of a URL with its question mark, or nothing.
+priv fn is_query(query: [u8]) -> bool { is_url_text(query, { b => is_path_byte(b) || b == 0x3F }, { _ => true }) }
+
+/// Whether each byte is `allowed`, or part of an escape that stands for a byte that is `plain`.
+priv fn is_url_text(text: [u8], allowed: u8 -> bool, plain: u8 -> bool) -> bool {
     let i = 0u64
-    while i < path.len() {
-        if path[i] == 0x25 {
-            if i + 2 >= path.len() { return false }
-            if std.enc.hex_nibble(path[i + 1]) is .Some(high) && std.enc.hex_nibble(path[i + 2]) is .Some(low) {
-                let b = high << 4 | low
-                if b < 0x20 || b == 0x7F || b == 0x2F || b == 0x5C || b == 0x2E { return false }
-            } else {
-                return false
-            }
-            i += 3
+    while i < text.len() {
+        if text[i] != 0x25 {
+            if !allowed(text[i]) { return false }
+            i += 1
             continue
         }
-        if !is_path_byte(path[i]) { return false }
-        i += 1
+        if i + 2 >= text.len() { return false }
+        let high = std.enc.hex_nibble(text[i + 1]) ?? return false
+        let low = std.enc.hex_nibble(text[i + 2]) ?? return false
+        if !plain(high << 4 | low) { return false }
+        i += 3
     }
-    split(path, 0x2F).all { segment => !is_dots(segment) }
+    true
 }
 
 /// `pchar` of RFC 3986 without the percent sign, and the separator.
 priv fn is_path_byte(b: u8) -> bool {
     is_lower(b) || is_upper(b) || is_digit(b) || std.bytes.of_str("/-._~!$&'()*+,;=:@").contains(b)
 }
-
-priv fn is_dots(segment: [u8]) -> bool { segment == [0x2E] || segment == [0x2E, 0x2E] }
 
 /// `Allowed` for a path of the virtual file system, or the reason against it.
 priv fn guest_path(path: [u8]) -> Reason {
@@ -66,6 +74,11 @@ priv fn guest_path(path: [u8]) -> Reason {
     if path.len() == 1 { return .Allowed }
     let named = components[1..]
     if named.any({ c => c.is_empty() || c.len() > 255 || c == [0x2E] }) { .FsPathSyntax } else { .Allowed }
+}
+
+/// Whether `path` is `base` or continues it at a component boundary.
+priv fn is_within(path: [u8], base: [u8]) -> bool {
+    path.starts_with(base) && (path.len() == base.len() || base.ends_with([0x2F]) || path[base.len()] == 0x2F)
 }
 
 /// Name of a mount source or a secret. The command line writes `NAME=VALUE`.

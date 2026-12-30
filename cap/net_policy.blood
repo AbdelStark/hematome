@@ -1,0 +1,106 @@
+/// Decides about requests to the network. Nothing here reads host state. See RFC-0006.
+namespace hematome.cap
+
+/// A request in the encoding of RFC-0005, taken apart. Its bytes still belong to the encoding.
+pub struct NetRequest {
+    pub method: Method
+    pub url: [u8]
+    pub headers: Vec<Header>
+    /// Length of the encoding, which is what `max_request_bytes` limits.
+    pub size: u64
+}
+
+@derive(Copy)
+pub struct Header {
+    pub name: [u8]
+    pub value: [u8]
+}
+
+/// The parts of a URL that `Url.parse` accepts.
+@derive(Copy)
+pub struct Url {
+    pub scheme: Scheme
+    pub host: [u8]
+    pub port: u16
+    pub path: [u8]
+    /// With its question mark, or empty.
+    pub query: [u8]
+}
+
+/// Names that only the host may set, because they decide where a request ends, who sends it, or what
+/// happens to the connection.
+priv const RESERVED: [str; 11] = [
+    "host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "authorization", "cookie", "te", "trailer", "upgrade",
+    "expect",
+]
+
+/// Accepts the grammar of RFC-0006 and nothing else. The text is not changed, so the URL that was
+/// checked is the one that is sent.
+pub fn Url.parse(url: [u8]) -> Option<Url> from { url } {
+    let https = std.bytes.of_str("https://")
+    let http = std.bytes.of_str("http://")
+    let (scheme, rest) = if url.starts_with(https) {
+        (Scheme.Https, url[https.len()..])
+    } else if url.starts_with(http) {
+        (Scheme.Http, url[http.len()..])
+    } else {
+        return .None
+    }
+    let slash = rest.find_index({ b => b == 0x2F })
+    let at = slash ?? return .None
+    let authority = rest[..at]
+    let target = rest[at..]
+    let colon = authority.find_index({ b => b == 0x3A }) ?? authority.len()
+    let port = if colon == authority.len() { default_port(scheme) } else { read_port(authority[colon + 1..]) ?? return .None }
+    let mark = target.find_index({ b => b == 0x3F }) ?? target.len()
+    let parts = Url { scheme, host: authority[..colon], port, path: target[..mark], query: target[mark..] }
+    if is_host(parts.host) && is_url_path(parts.path) && is_query(parts.query) { .Some(parts) } else { .None }
+}
+
+priv fn default_port(scheme: Scheme) -> u16 { if scheme == .Https { 443 } else { 80 } }
+
+/// 1 to 65535 without leading zeros.
+priv fn read_port(digits: [u8]) -> Option<u16> {
+    if digits.is_empty() || digits.len() > 5 || digits[0] == 0x30 || !digits.all({ b => is_digit(b) }) { return .None }
+    let port = 0u32
+    for b in digits { port = port * 10 + (b - 0x30).to_u32() }
+    if port <= 65535 { .Some(port.to_u16()) } else { .None }
+}
+
+/// The verdict about a request. The first check that fails gives the reason, and a check fails if no
+/// rule passes it and all checks before it.
+pub fn check_net(m: Manifest, request: NetRequest) -> Reason {
+    let rules = if m.net is .Some(net) { net.allow.view_of() } else { return .NetNotGranted }
+    let url = Url.parse(request.url) ?? return .NetUrl
+    let passed = 0u32
+    let fits = false
+    for r in rules {
+        let checks = [
+            r.scheme == url.scheme, std.bytes.of_str(r.host) == url.host, r.port == url.port, r.methods.contains(request.method),
+            is_within(url.path, std.bytes.of_str(r.path_prefix)),
+        ]
+        let n = 0u32
+        while n < 5 && checks[n.to_u64()] { n += 1 }
+        passed = std.num.max(passed, n)
+        fits = fits || n == 5 && request.size <= r.max_request_bytes.to_u64()
+    }
+    match passed {
+        0 => .NetScheme
+        1 => .NetHost
+        2 => .NetPort
+        3 => .NetMethod
+        4 => .NetPath
+        _ => if !request.headers.all({ h => is_header(h) }) { .NetHeader } else if fits { .Allowed } else { .NetRequestSize }
+    }
+}
+
+/// A header that the guest may set. The name is an HTTP token, and the value has no line break.
+priv fn is_header(h: Header) -> bool {
+    let name: Vec<u8> = []
+    for b in h.name {
+        if !(is_lower(b) || is_upper(b) || is_digit(b) || std.bytes.of_str("!#$%&'*+-.^_`|~").contains(b)) { return false }
+        name.push(if is_upper(b) { b | 0x20 } else { b })
+    }
+    if name.is_empty() || RESERVED.any({ r => std.bytes.of_str(r) == name }) { return false }
+    h.value.all { b => b >= 0x20 && b < 0x7F || b == 0x09 }
+}

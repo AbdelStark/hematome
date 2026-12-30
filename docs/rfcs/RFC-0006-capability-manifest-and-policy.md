@@ -72,15 +72,17 @@ The URL parser accepts a narrow grammar and rejects everything else with `NetUrl
 
 - `http` or `https`, in lowercase.
 - A host of lowercase ASCII letters, digits, `-` and `.`, or an IPv4 dotted quad with no leading zeros. No user information, no trailing dot, no empty label. Internationalized names must arrive in ASCII form. A label has at most 63 bytes and a host 253. If the last label is a number or starts with `0x`, the host must be a dotted quad, because a resolver may read `127.1` as an address. IPv6 literals are not supported in v0.1.
-- An optional decimal port from 1 to 65535.
-- A path that starts with `/` and has only the characters that RFC 3986 allows in a path. Percent escapes must be well formed. An escape that decodes to `/`, `\`, `.` or a control byte is rejected, and so is any `.` or `..` segment. No normalization happens, so the checked path is the sent path.
-- An optional query. No fragment.
+- An optional decimal port from 1 to 65535, without leading zeros.
+- A path that starts with `/` and has only the characters that RFC 3986 allows in a path. Percent escapes must be well formed. An escape that decodes to `/`, `\`, `.` or a control byte is rejected, and so is any `.` or `..` segment, also with parameters, as in `..;a=b`, because some servers remove parameters before they resolve the dots. No normalization happens, so the checked path is the sent path.
+- An optional query with the characters that RFC 3986 allows and well-formed escapes. No fragment.
 
 A rule matches when scheme, host, port and method are equal and the path starts with `path_prefix`. A prefix must begin with `/`. It matches at a segment boundary: `/v1` matches `/v1` and `/v1/x`, not `/v10`. Host matching is exact; wildcards are not supported.
 
-Header names must be HTTP tokens, and values must be visible ASCII, space or tab. The guest may not set `host`, `content-length`, `transfer-encoding`, `connection`, `proxy-authorization`, `authorization`, `cookie`, `te`, `trailer`, `upgrade` or `expect`; these give `NetHeader`.
+Header names must be HTTP tokens, and values must be visible ASCII, space or tab. The guest may not set `host`, `content-length`, `transfer-encoding`, `connection`, `proxy-authorization`, `authorization`, `cookie`, `te`, `trailer`, `upgrade` or `expect`; these give `NetHeader`, in uppercase and lowercase.
 
-Checks run in this order, and the first failure is the verdict: URL grammar, scheme, host, port, method, path, headers, request size.
+Checks run in this order, and the first failure is the verdict: URL grammar, scheme, host, port, method, path, headers, request size. With several rules, a check fails if no rule passes it together with all checks before it. A request is allowed if one rule passes all checks.
+
+A path is compared as it was sent. `/%761` does not match the prefix `/v1`, although a server may read it as the same path.
 
 ### Host-side network checks
 

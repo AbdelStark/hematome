@@ -1,0 +1,213 @@
+namespace hematome.cap
+
+priv fn rules() -> Manifest fails { ManifestError } {
+    Manifest.parse(with("'net':{'allow':[{'scheme':'https','host':'api.example.com','methods':['GET','POST'],'path_prefix':'/v1','max_request_bytes':100},{'scheme':'https','host':'api.example.com','methods':['GET'],'path_prefix':'/files/','max_request_bytes':200},{'scheme':'http','host':'10.0.0.1','port':8080,'methods':['GET'],'path_prefix':'/'}]}"))?
+}
+
+priv fn judge(m: Manifest, method: Method, url: [u8], size: u64) -> Reason { check_net(m, NetRequest { method, url, headers: [], size }) }
+
+test "each URL has its verdict" {
+    let m = rules()?
+    let label = "a".repeat(64)
+    let table = [
+        // Allowed.
+        ("https://api.example.com/v1", Reason.Allowed),
+        ("https://api.example.com/v1/", .Allowed),
+        ("https://api.example.com/v1/x", .Allowed),
+        ("https://api.example.com:443/v1/x", .Allowed),
+        ("https://api.example.com/v1?q=1&r=%2e%2e/%2f?", .Allowed),
+        ("https://api.example.com/v1/a%20b;c=d", .Allowed),
+        ("https://api.example.com/v1/...", .Allowed),
+        ("https://api.example.com/v1//x", .Allowed),
+        ("https://api.example.com/files/", .Allowed),
+        ("https://api.example.com/files/a", .Allowed),
+        ("http://10.0.0.1:8080/", .Allowed),
+        ("http://10.0.0.1:8080/any/path", .Allowed),
+        // The path.
+        ("https://api.example.com/", .NetPath),
+        ("https://api.example.com/v10", .NetPath),
+        ("https://api.example.com/v1x/y", .NetPath),
+        ("https://api.example.com/V1", .NetPath),
+        ("https://api.example.com/v", .NetPath),
+        ("https://api.example.com//v1", .NetPath),
+        ("https://api.example.com/v1;a/x", .NetPath),
+        ("https://api.example.com/%761/x", .NetPath),
+        ("https://api.example.com/files", .NetPath),
+        ("https://api.example.com/x?/v1", .NetPath),
+        // The port, the host and the scheme.
+        ("https://api.example.com:444/v1", .NetPort),
+        ("https://api.example.com:80/v1", .NetPort),
+        ("http://10.0.0.1/", .NetPort),
+        ("https://example.com/v1", .NetHost),
+        ("https://xapi.example.com/v1", .NetHost),
+        ("https://api.example.com.evil.net/v1", .NetHost),
+        ("https://api.example.co/v1", .NetHost),
+        ("http://api.example.com/v1", .NetHost),
+        ("https://10.0.0.1:8080/", .NetHost),
+        ("http://127.0.0.1:8080/", .NetHost),
+        ("http://169.254.169.254/latest/meta-data", .NetHost),
+        // Not in the grammar.
+        ("", .NetUrl),
+        ("/v1", .NetUrl),
+        ("api.example.com/v1", .NetUrl),
+        ("//api.example.com/v1", .NetUrl),
+        ("HTTPS://api.example.com/v1", .NetUrl),
+        ("https:/api.example.com/v1", .NetUrl),
+        ("https:///v1", .NetUrl),
+        ("ftp://api.example.com/v1", .NetUrl),
+        ("file:///etc/passwd", .NetUrl),
+        (" https://api.example.com/v1", .NetUrl),
+        ("https://api.example.com", .NetUrl),
+        ("https://api.example.com?/v1", .NetUrl),
+        ("https://API.example.com/v1", .NetUrl),
+        ("https://api.example.com./v1", .NetUrl),
+        ("https://.example.com/v1", .NetUrl),
+        ("https://api..example.com/v1", .NetUrl),
+        ("https://api.example.com:/v1", .NetUrl),
+        ("https://api.example.com:0/v1", .NetUrl),
+        ("https://api.example.com:0443/v1", .NetUrl),
+        ("https://api.example.com:65536/v1", .NetUrl),
+        ("https://api.example.com:+443/v1", .NetUrl),
+        ("https://api.example.com:443:443/v1", .NetUrl),
+        ("https://user@api.example.com/v1", .NetUrl),
+        ("https://api.example.com:443@evil.net/v1", .NetUrl),
+        ("https://api.example.com\\@evil.net/v1", .NetUrl),
+        ("https://api%2eexample.com/v1", .NetUrl),
+        ("https://\u{430}pi.example.com/v1", .NetUrl),
+        ("https://$label.com/v1", .NetUrl),
+        ("https://[::1]/v1", .NetUrl),
+        ("http://127.1:8080/", .NetUrl),
+        ("http://10.1:8080/", .NetUrl),
+        ("http://167772161:8080/", .NetUrl),
+        ("http://0x0a000001:8080/", .NetUrl),
+        ("http://012.0.0.1:8080/", .NetUrl),
+        ("https://api.example.com/v1/../admin", .NetUrl),
+        ("https://api.example.com/v1/..", .NetUrl),
+        ("https://api.example.com/v1/./x", .NetUrl),
+        ("https://api.example.com/v1/..;/admin", .NetUrl),
+        ("https://api.example.com/v1/..;a=b/admin", .NetUrl),
+        ("https://api.example.com/v1/%2e%2e/admin", .NetUrl),
+        ("https://api.example.com/v1/.%2E/admin", .NetUrl),
+        ("https://api.example.com/v1%2fx", .NetUrl),
+        ("https://api.example.com/v1/%5c..", .NetUrl),
+        ("https://api.example.com/v1\\x", .NetUrl),
+        ("https://api.example.com/v1/%0d%0aHost:%20x", .NetUrl),
+        ("https://api.example.com/v1/%zz", .NetUrl),
+        ("https://api.example.com/v1/%4", .NetUrl),
+        ("https://api.example.com/v1#x", .NetUrl),
+        ("https://api.example.com/v1?a#x", .NetUrl),
+        ("https://api.example.com/v1?a b", .NetUrl),
+        ("https://api.example.com/v1?a%", .NetUrl),
+        ("https://api.example.com/v1\r\nHost: evil.net", .NetUrl),
+        ("https://api.example.com/v1 HTTP/1.1", .NetUrl),
+    ]
+    assert table.len() >= 60
+    for (url, expected) in table { assert "$url ${judge(m, .Get, std.bytes.of_str(url), 0)}" == "$url $expected" }
+}
+
+test "the first check that fails gives the reason" {
+    let m = rules()?
+    let v1 = std.bytes.of_str("https://api.example.com/v1")
+    let files = std.bytes.of_str("https://api.example.com/files/")
+    assert judge(m, .Post, v1, 100) == .Allowed && judge(m, .Post, v1, 101) == .NetRequestSize
+    assert judge(m, .Delete, v1, 101) == .NetMethod
+    assert judge(m, .Get, files, 200) == .Allowed && judge(m, .Get, files, 201) == .NetRequestSize
+    // The rule with this path has another method, and the rule with this method has another path.
+    assert judge(m, .Post, files, 0) == .NetPath
+    assert judge(m, .Get, std.bytes.of_str("https://api.example.com/v1/../x"), 101) == .NetUrl
+    let https_only = Manifest.parse(with("'net':{'allow':[{'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/'}]}"))?
+    assert judge(https_only, .Get, std.bytes.of_str("http://a/"), 0) == .NetScheme
+    assert judge(Manifest.parse(with("'net':{}"))?, .Get, v1, 0) == .NetScheme
+    assert judge(Manifest.parse(with("'fuel':{}"))?, .Get, v1, 0) == .NetNotGranted
+    // Headers come after the path and before the size.
+    let bad = Header { name: std.bytes.of_str("Host"), value: [] }
+    assert check_net(m, NetRequest { method: .Get, url: v1, headers: [bad], size: 101 }) == .NetHeader
+    assert check_net(m, NetRequest { method: .Get, url: std.bytes.of_str("https://api.example.com/"), headers: [bad], size: 0 }) == .NetPath
+}
+
+test "two rules for one place allow what either allows" {
+    let m = Manifest.parse(with("'net':{'allow':[{'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/','max_request_bytes':9},{'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/big','max_request_bytes':99}]}"))?
+    assert judge(m, .Get, std.bytes.of_str("https://a/big"), 99) == .Allowed
+    assert judge(m, .Get, std.bytes.of_str("https://a/small"), 10) == .NetRequestSize
+}
+
+test "the guest cannot set the headers of the host, or end a header" {
+    for (name, value, ok) in [
+        ("accept", "text/html", true), ("X-Api_Version", "1\t2 ~", true), ("!#$%&'*+-.^_`|~", "", true), ("hosts", "a", true), ("x-host", "a", true),
+        ("host", "a", false), ("Host", "a", false), ("Content-Length", "1", false), ("TRANSFER-ENCODING", "chunked", false),
+        ("connection", "close", false), ("proxy-authorization", "a", false), ("Authorization", "a", false), ("cookie", "a", false),
+        ("te", "a", false), ("trailer", "a", false), ("upgrade", "a", false), ("expect", "100-continue", false),
+        ("", "a", false), ("a b", "a", false), ("a:", "a", false), ("host ", "a", false), ("a\n", "a", false), ("\u{E9}", "a", false),
+        ("a", "b\r\nhost: c", false), ("a", "b\n", false), ("a", "b\r", false), ("a", "\0", false), ("a", "\u{7F}", false), ("a", "\u{E9}", false),
+    ] {
+        assert "$name ${is_header(Header { name: std.bytes.of_str(name), value: std.bytes.of_str(value) })}" == "$name $ok"
+    }
+}
+
+/// A second opinion that shares no code with the policy: it writes down each origin that a rule
+/// allows as text, and compares paths as lists of components.
+priv fn reference(m: Manifest, method: Method, url: str) -> bool {
+    let grant = if m.net is .Some(net) { net.allow.view_of() } else { return false }
+    for r in grant {
+        let scheme = if r.scheme == .Https { "https" } else { "http" }
+        let origins = ["$scheme://${r.host}:${r.port}/"]
+        let standard = "$scheme://${r.host}/"
+        for origin in [origins[0].clone(), standard] {
+            let short = !origin.contains(":${r.port}/")
+            if short && r.port != (if scheme == "https" { 443 } else { 80 }) || !url.starts_with(origin) || !r.methods.contains(method) { continue }
+            let target = std.text.split(url[origin.len()..].clone(), "?")
+            if !escapes_ok(target[0], true) || !target[1..].all({ part => escapes_ok(part, false) }) { continue }
+            let path = std.text.split(target[0], "/")
+            if path.any({ c => std.text.split(c, ";")[0] == "." || std.text.split(c, ";")[0] == ".." }) { continue }
+            let prefix = std.text.split(r.path_prefix[1..].clone(), "/")
+            // An empty last component means that something, also nothing, has to follow a separator.
+            let fixed = if prefix[prefix.len() - 1] == "" { prefix.len() - 1 } else { prefix.len() }
+            if path.len() < prefix.len() { continue }
+            let same = true
+            for i in 0..fixed { same = same && path[i] == prefix[i] }
+            if same { return true }
+        }
+    }
+    false
+}
+
+priv fn escapes_ok(text: str, in_path: bool) -> bool {
+    let parts = std.text.split(text, "%")
+    for i in 0..parts.len() {
+        let rest = if i == 0 { parts[0] } else {
+            if parts[i].len() < 2 { return false }
+            let byte = try { std.enc.hex_decode_vec(std.text.from_utf8_slice(std.bytes.of_str(parts[i])[..2])?)?[0] } catch { std.Malformed { .. } => return false }
+            if in_path && (byte < 32 || byte == 127 || "./\\".contains(std.text.from_utf8_slice([byte]) ?? "x")) { return false }
+            parts[i][2..]
+        }
+        for b in std.bytes.of_str(rest) {
+            if !std.bytes.of_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/").contains(b) { return false }
+        }
+    }
+    true
+}
+
+test "the policy allows what an independent matcher allows" {
+    let rng = std.rand.seeded(49)
+    let m = rules()?
+    let starts = [
+        "https://api.example.com/v1/x", "https://api.example.com:443/v1", "https://api.example.com/files/a?b=c", "http://10.0.0.1:8080/a/b", "http://10.0.0.1/",
+    ]
+    let pieces = [
+        "/", "//", ".", "..", "/..", "/../", ";", "..;", "%2e", "%2f", "%5C", "%41", "%", "%2", "?", "#", ":", ":443", ":8080", "@", "\\", " ", "v1", "1", "files", "x", "A", "~",
+    ]
+    let allowed = 0u64
+    for _ in 0..200000 {
+        let url = starts[rng.below(starts.len())].clone()
+        for _ in 0..rng.below(4) {
+            let at = rng.below(url.len() + 1)
+            let end = if rng.below(2) == 0 { at } else { std.num.min(at + 1 + rng.below(3), url.len()) }
+            url = "${url[..at]}${pieces[rng.below(pieces.len())]}${url[end..]}"
+        }
+        let method = [Method.Get, .Post, .Put][rng.below(3)]
+        let expected = reference(m, method, url)
+        assert "$url $method ${judge(m, method, std.bytes.of_str(url), 0) == .Allowed}" == "$url $method $expected"
+        if expected { allowed += 1 }
+    }
+    assert allowed > 20000 && allowed < 150000
+}
