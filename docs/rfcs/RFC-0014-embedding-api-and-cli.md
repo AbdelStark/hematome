@@ -35,7 +35,8 @@ let program = hematome.sandbox.load(bytes, config)?
 let outcome = provide {
     hematome.taint.Vault.Empty, hematome.taint.Audit.Discard,
     hematome.cap.NetTransport.Mock(move fixtures), hematome.cap.Net.Policed(config.manifest),
-    hematome.cap.Fs.DenyAll, hematome.cap.Clock.Virtual, hematome.cap.Secret.DenyAll,
+    hematome.cap.Fs.DenyAll, hematome.cap.Secret.DenyAll,
+    hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(config.manifest),
     hematome.cap.Fuel.Fixed(config.limits.fuel)
 } {
     program.invoke("run", [.I32 { bits: 7 }])?

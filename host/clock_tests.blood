@@ -1,0 +1,10 @@
+namespace hematome.host
+
+test "the clock of the host is a wall clock in nanoseconds" {
+    provide { std.sys.Clock.Live, WallClock } {
+        let before = std.sys.Clock.wall().ns.to_u64()
+        let now = hematome.cap.ClockSource.now()
+        // 2025 in nanoseconds, to notice another unit or start.
+        assert now >= before && now > 1735689600000000000 && now - before < 60000000000
+    }
+}

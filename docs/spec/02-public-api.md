@@ -35,8 +35,8 @@ The caller chooses behavior by providing layers. The same `invoke` runs live, in
 | Purpose | Layers |
 |---|---|
 | Deny everything | `Net.DenyAll`, `Fs.DenyAll`, `Clock.DenyAll`, `Secret.DenyAll`, `Fuel.Fixed` |
-| Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Virtual` |
-| Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore` |
+| Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Policed` over `ClockSource.Virtual` |
+| Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore`, `Clock.Policed` over `host.WallClock` |
 | Record | Any of the above, wrapped by the `Recorded` layers |
 | Replay | The `Replayed` layers alone |
 
