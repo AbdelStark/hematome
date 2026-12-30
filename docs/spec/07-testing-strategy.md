@@ -27,7 +27,7 @@ The scope excludes floating point, so each command is classified mechanically:
 | Float-bearing | Its module contains one | Load fails with `UnsupportedFloat` |
 | Text-only | `assert_malformed` on quoted text | Skipped: hematome has no text parser |
 
-A survey of the corpus at that commit counted 18,438 assertions: 3,837 in float-free modules, of which 430 are text-only, and 14,601 float-bearing. The runner writes its own counts to a committed manifest, and any change to those counts fails CI. This prevents a classifier bug from silently shrinking coverage.
+A survey of the corpus at that commit counted 18,438 assertions: 3,837 in float-free modules, of which 430 are text-only, and 14,601 float-bearing. The converted corpus has the same counts. [`parity/corpus.json`](../../parity/corpus.json) records them for each file, and any change to them fails CI. This prevents a classifier bug from silently shrinking coverage.
 
 Fifteen corpus files retain nothing, among them `left-to-right`, `unwind`, `unreachable` and `memory_redundancy`. Integer-only equivalents of the control-flow cases in those files are written by hand and stored in `parity/supplement/`.
 
@@ -50,6 +50,7 @@ The same runner executes conformance, golden vectors and replay on native code a
 | `core-purity`: no FFI, no `std.Unsafe`, `caps: []`, no ambient system access and no floats in core | yes | yes |
 | `docs`: relative links and heading anchors resolve | yes | yes |
 | `unit`: unit and property tests on Linux and macOS | yes | yes |
+| `corpus`: the class of every assertion is the recorded one | yes | yes |
 | `conformance`: native and Wasm | yes | yes |
 | `parity`: golden vectors and fuzz budget | yes | yes |
 | `refusals`: expected compiler diagnostics | yes | yes |

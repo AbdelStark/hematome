@@ -39,6 +39,13 @@ node spec/gate/gate.mjs
 node --test 'spec/gate/*.test.mjs'
 ```
 
+The conformance corpus needs `wast2json` and `wasm-objdump` from WABT 1.0.42. [parity/README.md](parity/README.md) explains it:
+
+```sh
+node parity/corpus.mjs
+node --test parity/corpus.test.mjs
+```
+
 The Wasm build needs a Clang with the `wasm32` backend and a `wasm-ld` of the same major version, LLVM 18 or later. Apple Clang has no such backend. On macOS:
 
 ```sh
