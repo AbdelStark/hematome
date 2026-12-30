@@ -27,6 +27,20 @@ theorem run_halts : ∀ (cfg : Config) (env : Env) (s : State),
     ∃ n, n ≤ s.fuel ∧ ∃ r, Halted r ∧ iterate cfg env n s = r ∧ run cfg env s = r :=
   fun _ _ _ => Hematome.run_halts
 
+/-- T3. A step touches guest memory only inside its bounds, and every byte that it does not write
+keeps its value.
+
+`accesses` lists the ranges that an instruction reads or writes, and `Written` is the range it
+changes. The theorem would be weaker than it looks if `accesses` left something out. It matches on
+the instruction as `step` does, and independently of it no memory primitive accepts a range without
+a proof that it is in bounds. T3 says nothing about tables, globals or the stack, and nothing about
+whether a guest may read a byte: all of its memory is its own. -/
+theorem step_mem_safe : ∀ (cfg : Config) (env : Env) (s t : State),
+    step cfg env s = .next t →
+      (∀ a ∈ accesses cfg s, a.addr + a.len ≤ s.mem.bytes.size) ∧
+      (∀ i, i < s.mem.bytes.size → ¬ Written cfg env s i → t.mem.bytes[i]? = s.mem.bytes[i]?) :=
+  fun _ _ _ _ => Hematome.step_mem_safe
+
 /-!
 ## Instances
 
@@ -72,6 +86,38 @@ theorem loop_returns : ∃ t, run cfg silent (start 2 12) = .done t ∧ t.slots 
 /-- With less, the same run stops at an exact instruction. -/
 theorem loop_runs_out : ∃ t, run cfg silent (start 2 8) = .trap .outOfFuel t ∧ t.op = 3 ∧ t.fuel = 0 :=
   ⟨_, run_eq_iterate (n := 8) trivial, rfl, rfl⟩
+
+/-- One instruction of each kind that accesses memory. -/
+def memoryCfg (i : Instr) : Config where
+  funcs := #[.guest { type := { params := [], results := [] }, locals := 0, height := 5, code := #[i] },
+    .host .fsStat]
+
+/-- Eight bytes of memory, with `slots` on the stack. -/
+def eight (slots : Array UInt64) : State :=
+  { start 0 100 with slots, mem := { bytes := ⟨#[1, 2, 3, 4, 5, 6, 7, 8]⟩, max := 1 } }
+
+/-- A load at the last valid address reads one range. -/
+theorem load_in_bounds :
+    let cfg := memoryCfg (.load .w32 4 false 1)
+    ∃ t, step cfg silent (eight #[3]) = .next t ∧ accesses cfg (eight #[3]) = [{ addr := 4, len := 4 }]
+      ∧ t.slots = #[0x08070605] :=
+  ⟨_, rfl, rfl, rfl⟩
+
+/-- A store changes the bytes that it writes, so `Written` is not empty. -/
+theorem store_writes :
+    let cfg := memoryCfg (.store .w32 2 0)
+    ∃ t, step cfg silent (eight #[2, 0xBBAA]) = .next t ∧ Written cfg silent (eight #[2, 0xBBAA]) 3
+      ∧ t.mem.bytes = ⟨#[1, 2, 0xAA, 0xBB, 5, 6, 7, 8]⟩ :=
+  ⟨_, rfl, ⟨by decide, by decide⟩, rfl⟩
+
+/-- A host reply of two bytes into a buffer of sixteen writes two bytes. -/
+theorem reply_writes :
+    let env : Env := fun _ _ => { result := 0, bytes := ⟨#[0xAA, 0xBB]⟩ }
+    let s := { eight #[0, 1, 2] with mem := { bytes := ⟨.replicate 20 7⟩, max := 1 } }
+    let cfg := memoryCfg (.call 1)
+    (∃ t, step cfg env s = .next t) ∧ writes cfg env s = { addr := 2, len := 2 } ∧
+      accesses cfg s = [{ addr := 2, len := 16 }, { addr := 0, len := 1 }] :=
+  ⟨⟨_, rfl⟩, rfl, rfl⟩
 
 end Instances
 end Statements
