@@ -1,0 +1,87 @@
+/// Grammars for the names and paths in manifests and requests (RFC-0006 and RFC-0007). They accept
+/// few forms and change nothing, so the text that was checked is the text that is used.
+namespace hematome.cap
+
+priv fn is_digit(b: u8) -> bool { b >= 0x30 && b <= 0x39 }
+priv fn is_lower(b: u8) -> bool { b >= 0x61 && b <= 0x7A }
+priv fn is_upper(b: u8) -> bool { b >= 0x41 && b <= 0x5A }
+
+/// A host name in lowercase, or an IPv4 address as four decimal numbers. Other forms of an address,
+/// such as `127.1` or `0x7f000001`, are refused, because a resolver may accept them.
+priv fn is_host(host: [u8]) -> bool {
+    if host.is_empty() || host.len() > 253 { return false }
+    let labels = split(host, 0x2E)
+    for label in labels {
+        if label.is_empty() || label.len() > 63 { return false }
+        if !label.all({ b => is_lower(b) || is_digit(b) || b == 0x2D }) { return false }
+    }
+    let last = labels[labels.len() - 1]
+    let number = last.all { b => is_digit(b) } || last.len() >= 2 && last[0] == 0x30 && last[1] == 0x78
+    !number || labels.len() == 4 && labels.all { label => is_octet(label) }
+}
+
+priv fn is_octet(label: [u8]) -> bool {
+    if label.len() > 3 || !label.all({ b => is_digit(b) }) || label.len() > 1 && label[0] == 0x30 { return false }
+    let value = 0u32
+    for b in label { value = value * 10 + (b - 0x30).to_u32() }
+    value <= 255
+}
+
+/// The path of a URL. An escape may not stand for a separator, a dot or a control byte, and no
+/// segment is `.` or `..`.
+priv fn is_url_path(path: [u8]) -> bool {
+    if path.is_empty() || path[0] != 0x2F { return false }
+    let i = 0u64
+    while i < path.len() {
+        if path[i] == 0x25 {
+            if i + 2 >= path.len() { return false }
+            if std.enc.hex_nibble(path[i + 1]) is .Some(high) && std.enc.hex_nibble(path[i + 2]) is .Some(low) {
+                let b = high << 4 | low
+                if b < 0x20 || b == 0x7F || b == 0x2F || b == 0x5C || b == 0x2E { return false }
+            } else {
+                return false
+            }
+            i += 3
+            continue
+        }
+        if !is_path_byte(path[i]) { return false }
+        i += 1
+    }
+    split(path, 0x2F).all { segment => !is_dots(segment) }
+}
+
+/// `pchar` of RFC 3986 without the percent sign, and the separator.
+priv fn is_path_byte(b: u8) -> bool {
+    is_lower(b) || is_upper(b) || is_digit(b) || std.bytes.of_str("/-._~!$&'()*+,;=:@").contains(b)
+}
+
+priv fn is_dots(segment: [u8]) -> bool { segment == [0x2E] || segment == [0x2E, 0x2E] }
+
+/// `Allowed` for a path of the virtual file system, or the reason against it.
+priv fn guest_path(path: [u8]) -> Reason {
+    let components = split(path, 0x2F)
+    if components.any({ c => c == [0x2E, 0x2E] }) { return .FsTraversal }
+    if path.is_empty() || path.len() > 4096 || path[0] != 0x2F || !std.bytes.is_valid_utf8(path) { return .FsPathSyntax }
+    if path.any({ b => b < 0x20 || b == 0x7F || b == 0x5C }) { return .FsPathSyntax }
+    if path.len() == 1 { return .Allowed }
+    let named = components[1..]
+    if named.any({ c => c.is_empty() || c.len() > 255 || c == [0x2E] }) { .FsPathSyntax } else { .Allowed }
+}
+
+/// Name of a mount source or a secret. The command line writes `NAME=VALUE`.
+priv fn is_name(name: [u8]) -> bool {
+    !name.is_empty() && name.len() <= 255 && name.all { b => b > 0x20 && b < 0x7F && b != 0x3D }
+}
+
+priv fn split(text: [u8], separator: u8) -> Vec<[u8]> from { text } {
+    let parts: Vec<[u8]> = []
+    let start = 0u64
+    for i in 0..text.len() {
+        if text[i] == separator {
+            parts.push(text[start..i])
+            start = i + 1
+        }
+    }
+    parts.push(text[start..])
+    move parts
+}

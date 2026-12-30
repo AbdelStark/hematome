@@ -1,0 +1,425 @@
+/// The manifest: everything that a run may use. See RFC-0006, and section 03 for the fields.
+namespace hematome.cap
+
+@derive(Eq, Show)
+pub struct Manifest {
+    pub on_denied: Denial = .Trap
+    pub limits: RunLimits = RunLimits {}
+    /// An absent section grants nothing, and an import that needs it does not link.
+    pub net: Option<NetGrant> = .None
+    pub fs: Option<Vec<Mount>> = .None
+    pub clock: Option<ClockMode> = .None
+    pub secret: Option<Vec<SecretGrant>> = .None
+    /// Whether the guest may import `fuel_remaining`.
+    pub fuel_readable: bool = false
+}
+
+/// What the guest gets when the policy denies a call.
+@derive(Copy, Eq, Show)
+pub enum Denial { Trap, Errno }
+
+/// The fields of `hematome.vm.Limits`, which this package cannot name. Here `fuel` has a default too.
+@derive(Copy, Eq, Show)
+pub struct RunLimits {
+    pub fuel: u64 = 100000000
+    pub max_memory_pages: u32 = 256
+    pub max_call_depth: u32 = 1024
+    pub max_value_slots: u32 = 65536
+    pub max_host_calls: u32 = 10000
+    pub max_transcript_bytes: u64 = 67108864
+}
+
+@derive(Eq, Show)
+pub struct NetGrant {
+    pub allow: Vec<NetRule>
+    pub allow_private_addresses: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Scheme { Http, Https }
+
+/// In byte order of the names, which is the order in a rule.
+@derive(Copy, Eq, Show)
+pub enum Method { Delete, Get, Head, Patch, Post, Put }
+
+@derive(Eq, Show)
+pub struct NetRule {
+    pub scheme: Scheme
+    pub host: str
+    pub port: u16
+    pub methods: Vec<Method>
+    pub path_prefix: str
+    pub max_request_bytes: u32
+    pub max_reply_bytes: u32
+    pub timeout_ms: u32
+}
+
+@derive(Eq, Show)
+pub struct Mount {
+    pub guest: str
+    pub source: str
+    pub write: bool
+    pub max_file_bytes: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum ClockMode {
+    Virtual { start_ns: u64, tick_ns: u64 }
+    Quantized { quantum_ns: u64 }
+}
+
+@derive(Eq, Show)
+pub struct SecretGrant {
+    pub name: str
+    pub use_for: SecretUse
+    pub max_uses: u32
+}
+
+@derive(Eq, Show)
+pub enum SecretUse {
+    /// Sent as a bearer token to these hosts.
+    Bearer { hosts: Vec<str> }
+    Sign { max_message_bytes: u32 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ManifestProblem {
+    TooLarge
+    Syntax
+    MissingField
+    UnknownField
+    DuplicateField
+    /// Another JSON type, or a number that is not an integer from 0 to 2^64 - 1.
+    WrongType
+    OutOfRange
+    /// The text does not follow the grammar of the field.
+    BadValue
+    /// The list or the section has this value already.
+    Repeated
+    /// The mount contains another mount, or is inside of one.
+    NestedMount
+    /// No `https` rule of `net` has this host.
+    HostNotInNet
+}
+
+/// `at` is a JSON path such as `$.net.allow[0].port`, or `byte 17` for a syntax error.
+@derive(Eq, Show)
+pub struct ManifestError {
+    pub at: str
+    pub problem: ManifestProblem
+}
+
+priv const MAX_BYTES: u64 = 1048576
+priv const MAX_I64: u64 = 9223372036854775807
+priv const MAX_U32: u64 = 4294967295
+
+pub fn Manifest.parse(bytes: [u8]) -> Manifest fails { ManifestError } {
+    if bytes.len() > MAX_BYTES { fail ManifestError { at: "$", problem: .TooLarge } }
+    let options = std.json.ParseOptions { max_depth: 8, surrogates: .Reject }
+    let doc = try { std.json.Doc.parse_bytes_with(bytes, options)? } catch {
+        std.json.Bad { at, .. } => fail ManifestError { at: "byte $at", problem: .Syntax }
+    }
+    let root = Section { node: doc.root(), path: "$" }
+    root.allow(["schema", "on_denied", "limits", "net", "fs", "clock", "secret", "fuel"])?
+    if root.text("schema")? != "hematome.manifest/1" { fail root.bad("schema", .BadValue) }
+    let on_denied = match root.text_or("on_denied", "trap")? {
+        "trap" => Denial.Trap
+        "errno" => Denial.Errno
+        _ => fail root.bad("on_denied", .BadValue)
+    }
+    let limits = if root.section("limits") is .Some(s) { read_limits(s)? } else { RunLimits {} }
+    let net: Option<NetGrant> = if root.section("net") is .Some(s) { .Some(read_net(s)?) } else { .None }
+    let fs: Option<Vec<Mount>> = if root.section("fs") is .Some(s) { .Some(read_fs(s)?) } else { .None }
+    let clock: Option<ClockMode> = if root.section("clock") is .Some(s) { .Some(read_clock(s)?) } else { .None }
+    let secret: Option<Vec<SecretGrant>> = if root.section("secret") is .Some(s) { .Some(read_secret(s, net)?) } else { .None }
+    let fuel_readable = if root.section("fuel") is .Some(s) {
+        s.allow(["readable"])?
+        s.flag_or("readable", false)?
+    } else { false }
+    Manifest { on_denied, limits, net: move net, fs: move fs, clock, secret: move secret, fuel_readable }
+}
+
+/// An object of the file and its JSON path.
+priv struct Section { node: std.json.DocNode, path: str }
+
+priv fn Section.bad(s: Section, key: str, problem: ManifestProblem) -> ManifestError {
+    ManifestError { at: "${s.path}.$key", problem }
+}
+
+/// Refuses anything but an object with these keys, each at most once. All keys are read here, because
+/// the JSON library returns the first of two equal keys.
+priv fn Section.allow(s: Section, keys: [str]) fails { ManifestError } {
+    if !s.node.is_object() { fail ManifestError { at: s.path.clone(), problem: .WrongType } }
+    let seen: Vec<str> = []
+    let fields = s.node.fields()
+    while fields.next(s.node) is .Some(field) {
+        let key = field.key_str()
+        let problem = if !keys.any({ k => k == key }) { ManifestProblem.UnknownField } else { ManifestProblem.DuplicateField }
+        if problem == .UnknownField || seen.contains(key) {
+            fail ManifestError { at: "${s.path}[${std.json.encode(key)}]", problem }
+        }
+        seen.push(move key)
+    }
+}
+
+priv fn Section.section(s: Section, key: str) -> Option<Section> from { s } {
+    if s.node.get(key) is .Some(node) { .Some(Section { node, path: "${s.path}.$key" }) } else { .None }
+}
+
+priv fn Section.required(s: Section, key: str) -> std.json.DocNode from { s } fails { ManifestError } {
+    if s.node.get(key) is .Some(node) { return node }
+    fail s.bad(key, .MissingField)
+}
+
+priv fn Section.text(s: Section, key: str) -> str fails { ManifestError } {
+    if s.required(key)?.as_str() is .Some(text) { return text }
+    fail s.bad(key, .WrongType)
+}
+
+priv fn Section.text_or(s: Section, key: str, default: str) -> str fails { ManifestError } {
+    if s.node.get(key) is .None { default.clone() } else { s.text(key)? }
+}
+
+/// A text that satisfies `ok`.
+priv fn Section.checked(s: Section, key: str, ok: [u8] -> bool) -> str fails { ManifestError } {
+    let text = s.text(key)?
+    if !ok(std.bytes.of_str(text)) { fail s.bad(key, .BadValue) }
+    text
+}
+
+priv fn Section.flag_or(s: Section, key: str, default: bool) -> bool fails { ManifestError } {
+    if s.node.get(key) is .Some(node) {
+        if node.as_bool() is .Some(flag) { return flag }
+        fail s.bad(key, .WrongType)
+    }
+    default
+}
+
+priv fn Section.number_or(s: Section, key: str, default: u64, low: u64, high: u64) -> u64 fails { ManifestError } {
+    if s.node.get(key) is .Some(node) {
+        if node.as_u64() is .Some(n) {
+            if n < low || n > high { fail s.bad(key, .OutOfRange) }
+            return n
+        }
+        fail s.bad(key, .WrongType)
+    }
+    default
+}
+
+priv fn Section.u32_or(s: Section, key: str, default: u32) -> u32 fails { ManifestError } {
+    s.number_or(key, default.to_u64(), 0, MAX_U32)?.to_u32()
+}
+
+/// The elements of a list.
+priv fn Section.elements(s: Section) -> Vec<Section> from { s } fails { ManifestError } {
+    if !s.node.is_array() { fail ManifestError { at: s.path.clone(), problem: .WrongType } }
+    let out: Vec<Section> = []
+    let items = s.node.elems()
+    while items.next(s.node) is .Some(item) { out.push(Section { node: item, path: "${s.path}[${out.len()}]" }) }
+    move out
+}
+
+/// A set of texts, which is not empty, in byte order.
+priv fn Section.set(s: Section, key: str, ok: [u8] -> bool) -> Vec<str> fails { ManifestError } {
+    let list = Section { node: s.required(key)?, path: "${s.path}.$key" }
+    let out: Vec<str> = []
+    for element in list.elements()? {
+        if element.node.as_str() is .Some(text) {
+            if !ok(std.bytes.of_str(text)) { fail ManifestError { at: element.path.clone(), problem: .BadValue } }
+            out.push(move text)
+        } else {
+            fail ManifestError { at: element.path.clone(), problem: .WrongType }
+        }
+    }
+    if out.is_empty() { fail s.bad(key, .BadValue) }
+    out.sort()
+    for i in 1..out.len() { if out[i] == out[i - 1] { fail s.bad(key, .Repeated) } }
+    move out
+}
+
+priv fn read_limits(s: Section) -> RunLimits fails { ManifestError } {
+    s.allow(["fuel", "max_memory_pages", "max_call_depth", "max_value_slots", "max_host_calls", "max_transcript_bytes"])?
+    let d = RunLimits {}
+    RunLimits {
+        fuel: s.number_or("fuel", d.fuel, 0, std.u64.MAX)?
+        max_memory_pages: s.number_or("max_memory_pages", d.max_memory_pages.to_u64(), 0, 65536)?.to_u32()
+        max_call_depth: s.u32_or("max_call_depth", d.max_call_depth)?
+        max_value_slots: s.u32_or("max_value_slots", d.max_value_slots)?
+        max_host_calls: s.u32_or("max_host_calls", d.max_host_calls)?
+        max_transcript_bytes: s.number_or("max_transcript_bytes", d.max_transcript_bytes, 0, std.u64.MAX)?
+    }
+}
+
+priv fn read_net(s: Section) -> NetGrant fails { ManifestError } {
+    s.allow(["allow", "allow_private_addresses"])?
+    let rules: Vec<NetRule> = []
+    if s.section("allow") is .Some(list) {
+        for r in list.elements()? { rules.push(read_rule(r)?) }
+    }
+    NetGrant { allow: move rules, allow_private_addresses: s.flag_or("allow_private_addresses", false)? }
+}
+
+priv fn read_rule(s: Section) -> NetRule fails { ManifestError } {
+    s.allow(["scheme", "host", "port", "methods", "path_prefix", "max_request_bytes", "max_reply_bytes", "timeout_ms"])?
+    let scheme = match s.text("scheme")? {
+        "http" => Scheme.Http
+        "https" => Scheme.Https
+        _ => fail s.bad("scheme", .BadValue)
+    }
+    let host = s.checked("host", is_host)?
+    let methods: Vec<Method> = []
+    for name in s.set("methods", { name => method_of(name) is .Some(_) })? {
+        if method_of(std.bytes.of_str(name)) is .Some(m) { methods.push(m) }
+    }
+    NetRule {
+        scheme
+        host: move host
+        port: s.number_or("port", if scheme == .Https { 443 } else { 80 }, 1, 65535)?.to_u16()
+        methods: move methods
+        path_prefix: s.checked("path_prefix", is_url_path)?
+        max_request_bytes: s.u32_or("max_request_bytes", 65536)?
+        max_reply_bytes: s.u32_or("max_reply_bytes", 1048576)?
+        timeout_ms: s.number_or("timeout_ms", 10000, 1, MAX_U32)?.to_u32()
+    }
+}
+
+priv fn method_of(name: [u8]) -> Option<Method> {
+    for m in [Method.Delete, .Get, .Head, .Patch, .Post, .Put] { if std.bytes.of_str(m.name()) == name { return .Some(m) } }
+    .None
+}
+
+priv fn Method.name(m: Method) -> str {
+    match m {
+        .Delete => "DELETE"
+        .Get => "GET"
+        .Head => "HEAD"
+        .Patch => "PATCH"
+        .Post => "POST"
+        .Put => "PUT"
+    }
+}
+
+priv fn read_fs(s: Section) -> Vec<Mount> fails { ManifestError } {
+    s.allow(["mounts"])?
+    let mounts: Vec<Mount> = []
+    // Each path with a separator at the end, so that a mount comes right before the first one in it.
+    let order: Vec<(str, u64)> = []
+    if s.section("mounts") is .Some(list) {
+        for m in list.elements()? {
+            m.allow(["guest", "source", "write", "max_file_bytes"])?
+            let guest = m.checked("guest", { path => guest_path(path) == .Allowed })?
+            order.push((if guest == "/" { "/" } else { "$guest/" }, mounts.len()))
+            mounts.push(Mount {
+                guest: move guest
+                source: m.checked("source", is_name)?
+                write: m.flag_or("write", false)?
+                max_file_bytes: m.number_or("max_file_bytes", 1048576, 0, std.u64.MAX)?
+            })
+        }
+    }
+    order.sort()
+    for i in 1..order.len() {
+        if order[i].0.starts_with(order[i - 1].0) {
+            fail ManifestError { at: "${s.path}.mounts[${order[i].1}].guest", problem: .NestedMount }
+        }
+    }
+    move mounts
+}
+
+priv fn read_clock(s: Section) -> ClockMode fails { ManifestError } {
+    match s.text_or("mode", "virtual")? {
+        "virtual" => {
+            s.allow(["mode", "start_ns", "tick_ns"])?
+            // `clock_now` returns an i64.
+            .Virtual {
+                start_ns: s.number_or("start_ns", 0, 0, MAX_I64)?
+                tick_ns: s.number_or("tick_ns", 1000000, 0, MAX_I64)?
+            }
+        }
+        "quantized" => {
+            s.allow(["mode", "quantum_ns"])?
+            .Quantized { quantum_ns: s.number_or("quantum_ns", 1000000, 1000000, MAX_I64)? }
+        }
+        _ => fail s.bad("mode", .BadValue)
+    }
+}
+
+priv fn read_secret(s: Section, net: Option<NetGrant>) -> Vec<SecretGrant> fails { ManifestError } {
+    s.allow(["grants"])?
+    let reachable: Set<str> = Set.new()
+    if net is .Some(n) { for r in n.allow { if r.scheme == .Https { reachable.insert(r.host.clone()) } } }
+    let grants: Vec<SecretGrant> = []
+    if s.section("grants") is .Some(list) {
+        for g in list.elements()? {
+            if grants.len() == hematome.taint.MAX_SECRETS { fail s.bad("grants", .OutOfRange) }
+            let use_for = match g.text("use")? {
+                "bearer" => {
+                    g.allow(["name", "use", "hosts", "max_uses"])?
+                    let hosts = g.set("hosts", is_host)?
+                    for host in hosts { if !reachable.contains(host) { fail g.bad("hosts", .HostNotInNet) } }
+                    SecretUse.Bearer { hosts: move hosts }
+                }
+                "sign" => {
+                    g.allow(["name", "use", "max_message_bytes", "max_uses"])?
+                    SecretUse.Sign { max_message_bytes: g.u32_or("max_message_bytes", 65536)? }
+                }
+                _ => fail g.bad("use", .BadValue)
+            }
+            let name = g.checked("name", is_name)?
+            if grants.any({ other => other.name == name }) { fail g.bad("name", .Repeated) }
+            grants.push(SecretGrant { name: move name, use_for: move use_for, max_uses: g.u32_or("max_uses", 1000)? })
+        }
+    }
+    move grants
+}
+
+/// The one encoding of all manifests that mean the same: keys in byte order, defaults written out, no
+/// white space. Transcripts have its SHA-256.
+pub fn Manifest.canonical(m: Manifest) -> Vec<u8> {
+    let parts: Vec<str> = []
+    if m.clock is .Some(mode) {
+        parts.push(match mode {
+            .Virtual { start_ns, tick_ns } => "\"clock\":{\"mode\":\"virtual\",\"start_ns\":$start_ns,\"tick_ns\":$tick_ns}"
+            .Quantized { quantum_ns } => "\"clock\":{\"mode\":\"quantized\",\"quantum_ns\":$quantum_ns}"
+        })
+    }
+    if m.fs is .Some(mounts) {
+        let items: Vec<str> = []
+        for x in mounts {
+            items.push("{\"guest\":${std.json.encode(x.guest)},\"max_file_bytes\":${x.max_file_bytes},\"source\":${std.json.encode(x.source)},\"write\":${x.write}}")
+        }
+        parts.push("\"fs\":{\"mounts\":${listed(items)}}")
+    }
+    parts.push("\"fuel\":{\"readable\":${m.fuel_readable}}")
+    let l = m.limits
+    parts.push("\"limits\":{\"fuel\":${l.fuel},\"max_call_depth\":${l.max_call_depth},\"max_host_calls\":${l.max_host_calls},\"max_memory_pages\":${l.max_memory_pages},\"max_transcript_bytes\":${l.max_transcript_bytes},\"max_value_slots\":${l.max_value_slots}}")
+    if m.net is .Some(net) {
+        let rules: Vec<str> = []
+        for r in net.allow {
+            let methods: Vec<str> = []
+            for x in r.methods { methods.push(std.json.encode(x.name())) }
+            let scheme = if r.scheme == .Https { "https" } else { "http" }
+            rules.push("{\"host\":${std.json.encode(r.host)},\"max_reply_bytes\":${r.max_reply_bytes},\"max_request_bytes\":${r.max_request_bytes},\"methods\":${listed(methods)},\"path_prefix\":${std.json.encode(r.path_prefix)},\"port\":${r.port},\"scheme\":\"$scheme\",\"timeout_ms\":${r.timeout_ms}}")
+        }
+        parts.push("\"net\":{\"allow\":${listed(rules)},\"allow_private_addresses\":${net.allow_private_addresses}}")
+    }
+    parts.push("\"on_denied\":\"${if m.on_denied == .Trap { "trap" } else { "errno" }}\"")
+    parts.push("\"schema\":\"hematome.manifest/1\"")
+    if m.secret is .Some(secrets) {
+        let grants: Vec<str> = []
+        for g in secrets {
+            grants.push(match g.use_for {
+                .Bearer { hosts } => {
+                    let items: Vec<str> = []
+                    for h in hosts { items.push(std.json.encode(h)) }
+                    "{\"hosts\":${listed(items)},\"max_uses\":${g.max_uses},\"name\":${std.json.encode(g.name)},\"use\":\"bearer\"}"
+                }
+                .Sign { max_message_bytes } => "{\"max_message_bytes\":$max_message_bytes,\"max_uses\":${g.max_uses},\"name\":${std.json.encode(g.name)},\"use\":\"sign\"}"
+            })
+        }
+        parts.push("\"secret\":{\"grants\":${listed(grants)}}")
+    }
+    std.bytes.of_str("{${std.text.join(parts, ",")}}")
+}
+
+priv fn listed(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
