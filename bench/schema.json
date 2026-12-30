@@ -15,7 +15,8 @@
       "additionalProperties": false,
       "properties": {
         "blood": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
-        "clang": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+"}
+        "clang": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+        "node": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"}
       }
     },
     "runner": {
@@ -38,15 +39,15 @@
         "required": ["id", "metric", "unit", "warmup", "samples", "median", "q1", "q3", "fuel"],
         "additionalProperties": false,
         "properties": {
-          "id": {"enum": ["fib", "sieve", "loop", "tiny", "calls"]},
-          "metric": {"enum": ["cold_start", "instructions_per_second", "metering_overhead", "memory_per_instance", "transcript_per_1000_calls"]},
+          "id": {"enum": ["fib", "sieve", "loop", "tiny", "calls", "hematome.wasm"]},
+          "metric": {"enum": ["cold_start", "instructions_per_second", "metering_overhead", "memory_per_instance", "transcript_per_1000_calls", "module_gzip"]},
           "unit": {"enum": ["ns", "1/s", "percent", "bytes"]},
           "warmup": {"type": "integer", "minimum": 0},
           "samples": {"type": "integer", "minimum": 1},
           "median": {"type": "number"},
           "q1": {"type": "number"},
           "q3": {"type": "number"},
-          "fuel": {"type": "integer", "minimum": 1}
+          "fuel": {"type": "integer", "minimum": 0}
         }
       }
     }

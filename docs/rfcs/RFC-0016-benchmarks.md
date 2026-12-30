@@ -55,6 +55,9 @@ The unmetered loop is built only in `bench/` and cannot be selected through the 
 | `metering_overhead` | percent | P3 |
 | `memory_per_instance` | bytes | P4, with `tiny`, which has no guest pages |
 | `transcript_per_1000_calls` | bytes | P5 |
+| `module_gzip` | bytes | P6, only for `wasm32` |
+
+`bench/wasm/run.mjs` measures the exports of the module that is published. A report for `wasm32` has the version of Node.js in `toolchain`, and neither P3 nor P4.
 
 ### JSON
 

@@ -7,6 +7,8 @@ blood run bench --release > bench.json     # about a minute
 node bench/schema.mjs bench.json           # checks the report against schema.json
 ```
 
+`node bench/wasm/run.mjs` prints a report of the same format for `hematome.wasm` in Node.js. It uses the file in the root of the repository, so [build it](../CONTRIBUTING.md) first, and set `BLOOD_CC` to the Clang that built it. The report has the version of Node.js, whose engine compiles the module. The browser is not measured.
+
 The report has the commit, the versions of the tools, the processor and the size of the memory. It has no name of the machine or of its user. `BENCH_RUNNER` sets the class of the runner, which is `local` without it. Two reports can only be compared if the class and the processor are equal.
 
 If a workload gives a wrong result, also in the warmup, the harness says so, prints no report and exits with 1.
@@ -15,11 +17,14 @@ If a workload gives a wrong result, also in the warmup, the harness says so, pri
 
 | Metric | Unit | What is measured |
 |---|---|---|
-| `instructions_per_second` | 1/s | Completed steps in a second of `Program.invoke`, which also creates the instance and hashes its memory |
+| `instructions_per_second` | 1/s | Completed steps in a second of `Program.invoke`, which also creates the instance and hashes its memory. In WebAssembly, of `hm_step`, which hashes the memory and records the host calls |
 | `metering_overhead` | percent | How much longer the machine takes for `loop` than the same machine without charges for fuel, in pairs of runs |
-| `cold_start` | ns | From the bytes of `tiny` to its result: `load` and `invoke` |
+| `cold_start` | ns | From the bytes of `tiny` to its result: `load` and `invoke`, or `hm_open` and `hm_step` |
 | `memory_per_instance` | bytes | Peak memory of a process that holds 100 instances of `tiny`, less that of a process that holds none, divided by 100 |
 | `transcript_per_1000_calls` | bytes | Size of the transcript of `calls`, for 1,000 host calls. It is the same in each run, so there is one sample |
+| `module_gzip` | bytes | Size of `hematome.wasm` after `gzip -9 -n`. Only in the report for WebAssembly |
+
+`metering_overhead` and `memory_per_instance` are only in the native report. `hematome.wasm` has no machine without charges, and the memory of a WebAssembly instance only grows.
 
 Each result has the median and the quartiles of its samples. A noisy machine gives wide quartiles, so close other programs first.
 
