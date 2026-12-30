@@ -14,6 +14,7 @@ const round = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Number(n.toPrecision(
 /// How a metric is shown: its name, the unit on the page, and how many of the units in the report make one.
 const FIGURES = [
   ['cold_start', 'Cold start of a 10 KiB module', 'µs', 1000],
+  ['metering_overhead', 'Extra time for counting fuel', '%', 1],
   ['memory_per_instance', 'Memory of the host for each instance', 'KiB', 1024],
   ['transcript_per_1000_calls', 'Transcript of 1,000 host calls', 'KiB', 1024],
   ['module_gzip', 'Size of hematome.wasm after gzip', 'KiB', 1024],
