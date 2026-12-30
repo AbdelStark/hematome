@@ -1,0 +1,81 @@
+namespace hematome.cap
+
+/// The only way from `Net` to `NetTransport`. A request that the manifest allows is compared with the
+/// credentials and sent, and its reply is compared with them too. A request that is denied never gets
+/// to the transport, and its verdict does not depend on the credentials.
+pub layer Net.Policed(manifest: view Manifest): Net needs { NetTransport, hematome.taint.Vault, hematome.taint.Audit } {
+    fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError } {
+        let limit = match judge_net(manifest, request.peek_uninspected()) {
+            .Malformed => {
+                let _ = deny(move request, call, NET, .Allowed)
+                fail CapError.Invalid
+            }
+            .Denied { reason } => fail deny(move request, call, NET, reason)
+            .Allowed { max_reply: of_rule } => std.num.min(of_rule, max_reply)
+        }
+        let reply = NetTransport.send(clear(move request, call, NET, .LeakOutbound)?, limit)?
+        if reply.len() > limit.to_u64() { fail CapError.TooLarge }
+        released(move reply, call, NET)?
+    }
+}
+
+@derive(Copy)
+priv enum NetVerdict {
+    Malformed
+    Denied { reason: Reason }
+    Allowed { max_reply: u32 }
+}
+
+priv fn judge_net(m: Manifest, bytes: [u8]) -> NetVerdict {
+    let request = NetRequest.decode(bytes) ?? return .Malformed
+    if request.auth is .Some(handle) {
+        let grants = if m.secret is .Some(g) { g.len() } else { 0 }
+        if handle.to_u64() >= grants { return .Malformed }
+    }
+    match net_verdict(m, request) {
+        // shortcut: no request may use a secret, until the bearer checks of #55 are here.
+        (.Allowed, max_reply) => if request.auth is .Some(_) { .Denied { reason: .SecretUse } } else { .Allowed { max_reply } }
+        (reason, _) => .Denied { reason }
+    }
+}
+
+/// Compares data with the credentials. A leak is a denial with `reason`, and the caller ends the run.
+priv fn clear(move data: hematome.taint.Tainted, call: u64, capability: u8, reason: Reason) -> hematome.taint.Cleared
+needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
+    let request_len = data.peek_uninspected().len()
+    let event = hematome.taint.AuditEvent { call, capability, reason: reason.code(), request_len }
+    try { hematome.taint.inspect(move data, event)? } catch { hematome.taint.Leak {} => fail CapError.Denied { reason } }
+}
+
+/// A reply of the host for the guest, if it has no credential in it.
+priv fn released(move reply: Vec<u8>, call: u64, capability: u8) -> Vec<u8> needs { hematome.taint.Vault, hematome.taint.Audit } fails { CapError } {
+    let cleared = clear(hematome.taint.Tainted.from_guest(move reply), call, capability, .LeakInbound)?
+    let bytes = cleared.view().to_vec()
+    cleared.finish()
+    move bytes
+}
+
+/// A request and the reply to it, both in the encoding of RFC-0005.
+pub struct Fixture {
+    pub request: Vec<u8>
+    pub reply: Vec<u8>
+}
+
+/// Answers from `fixtures`. Another request is `Unreachable`.
+pub layer NetTransport.Mock(move fixtures: Vec<Fixture>): NetTransport {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError } {
+        let found = fixtures.find_index { f => f.request == request.view() }
+        request.finish()
+        let i = found ?? fail CapError.Unreachable
+        if fixtures[i].reply.len() > max_reply.to_u64() { fail CapError.TooLarge }
+        fixtures[i].reply.clone()
+    }
+}
+
+/// Adds each request that gets to the transport below to `log`.
+pub layer NetTransport.Logged(log: view std.sync.Mutex<Vec<Vec<u8>>>): NetTransport needs { NetTransport } {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError } {
+        log.with { mut requests => requests.push(request.view().to_vec()) }
+        NetTransport.send(move request, max_reply)?
+    }
+}

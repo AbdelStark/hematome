@@ -119,8 +119,9 @@ The `check_*` functions have no `needs` row, so the compiler guarantees they rea
 | Layer | Behavior |
 |---|---|
 | `Net.DenyAll` | Denies every call |
-| `Net.Policed` | Inspects, checks policy, forwards to `NetTransport` |
+| `Net.Policed` | Checks policy, inspects, forwards to `NetTransport`, inspects the reply |
 | `NetTransport.Mock` | Answers from a fixed list of request and reply pairs; an unlisted request gives `UNREACHABLE` |
+| `NetTransport.Logged` | Adds each request that gets this far to a log, and forwards it |
 | `host.HttpTransport` | Live HTTP through the first-party `http` package |
 | `ClockSource.Virtual`, `host.WallClock` | The two clock modes |
 
