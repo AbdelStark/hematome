@@ -1,5 +1,6 @@
 Package {
     name: "hematome.escapes"
-    test_deps: [Dep { name: "hematome.sandbox" }]
-    caps: []
+    entry: "hematome.escapes.main"
+    deps: [Dep { name: "hematome.vm" }, Dep { name: "hematome.taint" }, Dep { name: "hematome.cap" }, Dep { name: "hematome.sandbox" }]
+    caps: [.Fs, .Stdio, .Env, .Random]
 }

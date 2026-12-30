@@ -75,6 +75,13 @@ pub struct Outcome {
 /// fuel is what `Fuel` grants, and at most the limit of the config.
 pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outcome
 needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
+    p.invoke_machine(entry, args)?.0
+}
+
+/// Like `invoke`, and returns the machine too, so that a test can search the final memory. That memory
+/// is data of the guest, which nothing has inspected.
+pub fn Program.invoke_machine(p: Program, entry: str, args: [hematome.vm.Value]) -> (Outcome, hematome.vm.Machine)
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
     let module = p.code.module()
     let exported = module.exports.find_index({ e => e.kind == .Func && e.name == entry }) ?? fail InvokeError.UnknownEntry
     let func = module.exports[exported].index
@@ -103,10 +110,11 @@ needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secr
         }
         .Trapped { code } => .Trapped { code, site: m.site(p.code) }
     }
-    Outcome {
+    let outcome = Outcome {
         ending: move ending, steps: m.steps(), fuel_left: m.fuel(), memory_pages: m.memory().pages().to_u32(), memory_sha256: m.memory().sha256(),
         host_calls: m.host_calls().to_u64(),
     }
+    (move outcome, move m)
 }
 
 /// Denies every host call and keeps no log. Only `Fuel` is missing. To grant a capability, provide its

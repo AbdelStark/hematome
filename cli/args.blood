@@ -73,7 +73,7 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
         match option {
             "--manifest" => once(mut manifest, option, value)?
             "--entry" => once(mut entry, option, value)?
-            "--arg" => o.args.push(parse_value(value)?)
+            "--arg" => o.args.push(hematome.vm.Value.parse(value) ?? fail misuse("--arg needs i32:NUMBER or i64:NUMBER, not ${shown(value)}"))
             "--fuel" => {
                 if o.fuel is .Some(_) { fail misuse("--fuel is there twice") }
                 o.fuel = .Some(std.num.parse_u64(value) catch { _ => fail misuse("--fuel needs a number") })
@@ -98,19 +98,6 @@ priv fn parse_run(args: [str]) -> RunOptions fails { Failure } {
 priv fn once(mut slot: Option<str>, option: str, value: str) fails { Failure } {
     if slot is .Some(_) { fail misuse("$option is there twice") }
     slot = .Some(value.clone())
-}
-
-/// `i32:7` or `i64:-1`. A number that has no sign can use all bits.
-priv fn parse_value(text: str) -> hematome.vm.Value fails { Failure } {
-    let wrong = "--arg needs i32:NUMBER or i64:NUMBER, not ${shown(text)}"
-    if (try std.text.strip_prefix(text, "i32:")) is .Ok(digits) {
-        let n = std.num.parse_i64(digits) catch { _ => fail misuse(move wrong) }
-        if n < -2147483648 || n > 4294967295 { fail misuse(move wrong) }
-        return .I32 { bits: n.to_u32() }
-    }
-    let digits = std.text.strip_prefix(text, "i64:") ?? fail misuse(move wrong)
-    if digits.starts_with("-") { return .I64 { bits: (std.num.parse_i64(digits) catch { _ => fail misuse(move wrong) }).to_u64() } }
-    .I64 { bits: std.num.parse_u64(digits) catch { _ => fail misuse(move wrong) } }
 }
 
 priv fn parse_binding(option: str, text: str) -> (str, str) fails { Failure } {
