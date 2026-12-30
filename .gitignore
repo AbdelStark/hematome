@@ -21,3 +21,6 @@ checkpoints/
 .agents/harness/
 # Build output
 /hematome.wasm
+# Reports of the benchmarks
+/bench.json
+/bench-wasm32.json

@@ -29,10 +29,10 @@ node --test 'site/*.test.mjs'
 BROWSER=chrome AXE=path/to/axe.min.js node --test site/browser/browser.test.mjs
 ```
 
-The front page shows two results that other jobs make. Without them it says so:
+The front page shows two results of other jobs. Without them it says so:
 
 - `site/demo/out/proofs.txt` is the commit and then the output of `node spec/gate/gate.mjs`. A result for another commit does not count.
-- `bench/results/native.json` and `bench/results/wasm32.json` are [benchmark reports](../bench/README.md). `figures.mjs` draws them.
+- `bench/results/native.json` and `bench/results/wasm32.json` are [the baselines of the benchmarks](../bench/README.md#comparison). `figures.mjs` draws them.
 
 `demo/` holds the exports that the page needs. They are built with the interpreter into one WebAssembly module, which needs Clang and `wasm-ld` with the same major version (`BLOOD_CC`, `BLOOD_WASM_LD`).
 
