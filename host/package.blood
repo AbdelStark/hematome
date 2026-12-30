@@ -1,0 +1,6 @@
+Package {
+    name: "hematome.host"
+    deps: [Dep { name: "hematome.cap" }, Dep { name: "hematome.taint" }]
+    caps: [.Fs, .Net, .Clock, .Random]
+    ffi: Ffi {}
+}

@@ -1,0 +1,2 @@
+/// Adversarial modules and refusal cases. See RFC-0015.
+namespace hematome.escapes

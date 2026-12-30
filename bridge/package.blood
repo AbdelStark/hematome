@@ -1,0 +1,5 @@
+Package {
+    name: "hematome.bridge"
+    deps: [Dep { name: "hematome.cap" }, Dep { name: "hematome.trace" }]
+    caps: []
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "hematome.web"
+    deps: [Dep { name: "hematome.sandbox" }]
+    caps: []
+    ffi: Ffi { symbols: ["hm_*"] }
+}

@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "wasm", "vm", "taint", "cap", "trace", "sandbox"
+        "host", "cli", "web", "bridge"
+        "escapes", "parity", "bench"
+    ]
+    toolchain: "0.0.27"
+}

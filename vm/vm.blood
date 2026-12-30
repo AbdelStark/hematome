@@ -1,0 +1,2 @@
+/// Interpreter, memory, tables, fuel register and traps. See RFC-0003.
+namespace hematome.vm

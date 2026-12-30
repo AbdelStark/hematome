@@ -1,0 +1,5 @@
+Package {
+    name: "hematome.trace"
+    deps: [Dep { name: "hematome.cap" }, Dep { name: "hematome.taint" }]
+    caps: []
+}

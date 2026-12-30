@@ -1,0 +1,5 @@
+/// Binary decoder, validator and pre-resolved code. See RFC-0002.
+namespace hematome.wasm
+
+/// Size of one page of linear memory in bytes.
+pub const PAGE_BYTES: u64 = 65536

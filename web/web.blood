@@ -1,0 +1,2 @@
+/// Exports of hematome.wasm, the module behind the demo page. See RFC-0013.
+namespace hematome.web

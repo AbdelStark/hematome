@@ -1,0 +1,2 @@
+/// Embedding facade that binds guest imports to capability services. See RFC-0014.
+namespace hematome.sandbox

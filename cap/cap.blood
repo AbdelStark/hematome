@@ -1,0 +1,2 @@
+/// Capability services, manifest, policy and in-memory layers. See RFC-0006.
+namespace hematome.cap

@@ -1,0 +1,2 @@
+/// Optional signer and fault-plan adapters for sibling libraries. See RFC-0008 and RFC-0010.
+namespace hematome.bridge

@@ -1,0 +1,2 @@
+/// Benchmark harness and JSON reporter. See RFC-0016.
+namespace hematome.bench
