@@ -133,6 +133,8 @@ An error in a function body or a constant expression carries the offset of its i
 | 3 | `ImportType` | It is no function, or its type is not the one in the table |
 | 4 | `NotGranted` | The manifest does not have the section that grants it |
 
+`LoadError.Limit` has the code 1 if the module starts with more memory than `max_memory_pages`. There is no other code yet.
+
 ## Guest error codes
 
 Host imports return a non-negative result or one of these negative `i64` values.

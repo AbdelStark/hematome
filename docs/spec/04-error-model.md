@@ -18,11 +18,9 @@ Each failure belongs to exactly one class, and the class determines who must act
 ```blood
 namespace hematome.sandbox
 
-pub struct Site { pub func: u32, pub op: u32, pub byte_offset: u32 }
-
 pub enum Ending {
     Returned { values: Vec<hematome.vm.Value> }
-    Trapped { code: hematome.vm.Trap, site: Site }
+    Trapped { code: hematome.vm.Trap, site: hematome.vm.Site }
     Diverged { record: u64, field: hematome.trace.Field }
 }
 
@@ -36,7 +34,15 @@ pub struct Outcome {
 }
 ```
 
-`Site` identifies the instruction that did not complete. `op` indexes the flat code of `func`; `byte_offset` locates the same instruction in the module file. For a trap inside a host import, `Site` is the `call` instruction.
+```blood
+namespace hematome.vm
+
+pub struct Site { pub func: u32, pub op: u32, pub byte_offset: u32 }
+```
+
+`Site` identifies the instruction that did not complete. `op` indexes the flat code of `func`; `byte_offset` locates the same instruction in the module file. For a trap inside a host import, `Site` is the `call` instruction. If a function cannot be entered from outside, it is the first instruction of that function. If a segment does not fit, no instruction ran and all three numbers are 0, which is no place of an instruction.
+
+`steps` counts completed steps. The instruction that ended the run is not one of them, also when it is the last return.
 
 ## Trap semantics
 

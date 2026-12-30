@@ -3,8 +3,14 @@ namespace hematome.sandbox
 /// Why a module cannot run with a manifest. No instruction of it has run.
 @derive(Copy, Eq, Show)
 pub enum LoadError {
+    /// The code of a `hematome.wasm.DecodeCode`, and the position of the item that is wrong.
+    Decode { at: u64, code: u16 }
+    /// The code of a `hematome.wasm.InvalidCode`.
+    Invalid { func: u32, at: u64, code: u16 }
     /// `import` is the index of the import, and `code` is the one of a `LinkCode`.
     Link { import: u32, code: u16 }
+    /// `which` is `LIMIT_MEMORY_PAGES`.
+    Limit { which: u16 }
 }
 
 @derive(Copy, Eq, Show)

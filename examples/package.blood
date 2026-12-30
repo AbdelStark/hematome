@@ -1,0 +1,6 @@
+Package {
+    name: "hematome.examples"
+    entry: "hematome.examples.main"
+    deps: [Dep { name: "hematome.sandbox" }, Dep { name: "hematome.vm" }, Dep { name: "hematome.cap" }, Dep { name: "hematome.taint" }]
+    caps: [.Stdio]
+}

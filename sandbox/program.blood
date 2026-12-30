@@ -1,0 +1,117 @@
+namespace hematome.sandbox
+
+/// What a module may do and use. `Config.new` takes the limits of the manifest.
+pub struct Config {
+    pub limits: hematome.vm.Limits
+    pub manifest: hematome.cap.Manifest
+}
+
+pub fn Config.new(move manifest: hematome.cap.Manifest) -> Config {
+    let l = manifest.limits
+    let limits = hematome.vm.Limits {
+        fuel: l.fuel, max_memory_pages: l.max_memory_pages, max_call_depth: l.max_call_depth, max_value_slots: l.max_value_slots,
+        max_host_calls: l.max_host_calls, max_transcript_bytes: l.max_transcript_bytes,
+    }
+    Config { limits, manifest: move manifest }
+}
+
+/// A module that is valid and linked. It does not change, so it can run any number of times.
+pub struct Program {
+    priv code: hematome.wasm.Validated
+    priv functions: Vec<HostFn>
+    priv limits: hematome.vm.Limits
+    priv on_denied: hematome.cap.Denial
+}
+
+/// The only `which` of `LoadError.Limit`: the module starts with more memory than `max_memory_pages`.
+pub const LIMIT_MEMORY_PAGES: u16 = 1
+
+/// Checks a module against a manifest without running any of it. A plugin can be checked with this when
+/// it is installed, and run later.
+pub fn load(bytes: [u8], config: Config) -> Program fails { LoadError } {
+    let code = try { hematome.wasm.validate(hematome.wasm.decode(bytes)?)? } catch {
+        hematome.wasm.DecodeError { at, code } => fail LoadError.Decode { at, code: code.code() }
+        hematome.wasm.ValidationError { func, at, code } => fail LoadError.Invalid { func, at, code: code.code() }
+    }
+    let functions = link(code.module(), config.manifest)?
+    for memory in code.module().memories {
+        if memory.min > config.limits.max_memory_pages { fail LoadError.Limit { which: LIMIT_MEMORY_PAGES } }
+    }
+    Program { code: move code, functions: move functions, limits: config.limits, on_denied: config.manifest.on_denied }
+}
+
+/// A mistake of the caller. Nothing ran.
+@derive(Copy, Eq, Show)
+pub enum InvokeError {
+    /// The module does not define and export a function with this name.
+    UnknownEntry
+    /// The number or the types of the arguments are not those of the function.
+    ArgumentTypes
+}
+
+@derive(Eq, Show)
+pub enum Ending {
+    /// At most one value.
+    Returned { values: Vec<hematome.vm.Value> }
+    /// `site` is the instruction that did not complete.
+    Trapped { code: hematome.vm.Trap, site: hematome.vm.Site }
+}
+
+/// How a run ended, whatever the guest did.
+@derive(Eq, Show)
+pub struct Outcome {
+    pub ending: Ending
+    /// Completed steps. The instruction that ended the run is not one of them, but it was paid for unless
+    /// the fuel was too low for it.
+    pub steps: u64
+    pub fuel_left: u64
+    pub memory_pages: u32
+    pub memory_sha256: [u8; 32]
+    pub host_calls: u64
+}
+
+/// Runs the start function of the module and then `entry`, in a new instance. The layers of the caller
+/// decide what a host call does. A policed layer needs the manifest that the module was loaded with. The
+/// fuel is what `Fuel` grants, and at most the limit of the config.
+pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outcome
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel } fails { InvokeError } {
+    let module = p.code.module()
+    let exported = module.exports.find_index({ e => e.kind == .Func && e.name == entry }) ?? fail InvokeError.UnknownEntry
+    let func = module.exports[exported].index
+    if func < p.code.imported() { fail InvokeError.UnknownEntry }
+    let type = module.types[p.code.signatures()[func]]
+    if type.params != [a.type() for a in args] { fail InvokeError.ArgumentTypes }
+
+    let limit = std.num.min(hematome.cap.Fuel.grant(), p.limits.fuel)
+    let limits = p.limits
+    limits.fuel = limit
+    // `load` has checked the memory.
+    let m = hematome.vm.Machine.new(p.code, limits, []) catch { hematome.vm.MemoryTooLarge { .. } => assert false }
+    let stop = provide { HostBus.Guest(p.functions.view_of(), p.on_denied) } {
+        let start = m.initialize(p.code)
+        if start == .Finished { m.invoke(p.code, func, [a.slot() for a in args]) } else { start }
+    }
+    hematome.cap.Fuel.settle(hematome.cap.FuelReport { limit, left: m.fuel(), steps: m.steps() })
+    let ending: Ending = match stop {
+        .Finished => {
+            let values: Vec<hematome.vm.Value> = []
+            for i in 0..type.results.len() {
+                let slot = m.stack()[i]
+                values.push(if type.results[i] == .I32 { .I32 { bits: slot.to_u32() } } else { .I64 { bits: slot } })
+            }
+            .Returned { values: move values }
+        }
+        .Trapped { code } => .Trapped { code, site: m.site(p.code) }
+    }
+    Outcome {
+        ending: move ending, steps: m.steps(), fuel_left: m.fuel(), memory_pages: m.memory().pages().to_u32(), memory_sha256: m.memory().sha256(),
+        host_calls: m.host_calls().to_u64(),
+    }
+}
+
+/// Denies every host call and keeps no log. Only `Fuel` is missing. To grant a capability, provide its
+/// layer in an inner block. `examples/embed.blood` does this for the clock.
+pub bundle Offline = {
+    hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, hematome.cap.Net.DenyAll, hematome.cap.Fs.DenyAll, hematome.cap.Clock.DenyAll,
+    hematome.cap.Secret.DenyAll
+}

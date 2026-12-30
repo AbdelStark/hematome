@@ -1,0 +1,6 @@
+namespace hematome.examples
+
+test "the example ends as its text says" {
+    let endings = demo()?
+    assert endings[0] == .Returned { values: [.I64 { bits: 42 }] } && endings[1] is .Trapped { code: .CapabilityDenied, .. }
+}
