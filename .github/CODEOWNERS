@@ -1,0 +1,3 @@
+# The model and its golden vectors are the reference for the implementation. See RFC-0012.
+/spec/ @AbdelStark
+/parity/golden/ @AbdelStark
