@@ -1,0 +1,50 @@
+/// The services that a guest reaches through its imports. They take bytes that nobody has inspected.
+/// A policed layer checks and inspects them, and then calls the service of `store.blood` that does
+/// the work. A layer that implements one of these services itself bypasses the policy.
+///
+/// `call` is the number of the host call in the run, from 0. It goes into the audit log. `max_*` is
+/// the size of the buffer of the guest, and a longer answer is `TooLarge`.
+namespace hematome.cap
+
+pub service Net {
+    /// Sends a request in the encoding of RFC-0005, and returns the reply in that encoding.
+    fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError }
+}
+
+pub service Fs {
+    fn read(call: u64, move path: hematome.taint.Tainted, offset: u64, max: u32) -> Vec<u8> fails { CapError }
+    /// Returns the number of bytes written.
+    fn write(call: u64, move path: hematome.taint.Tainted, offset: u64, move data: hematome.taint.Tainted, how: WriteHow) -> u32 fails { CapError }
+    fn stat(call: u64, move path: hematome.taint.Tainted) -> FileInfo fails { CapError }
+    /// Returns whole entries in the encoding of RFC-0005, without the first `start`.
+    fn list(call: u64, move path: hematome.taint.Tainted, start: u32, max: u32) -> Vec<u8> fails { CapError }
+}
+
+pub service Clock {
+    /// Nanoseconds.
+    fn now(call: u64) -> u64 fails { CapError }
+}
+
+pub service Secret {
+    /// Returns the handle of a secret, which is the index of its grant.
+    fn open(call: u64, move name: hematome.taint.Tainted) -> u32 fails { CapError }
+    fn sign(call: u64, handle: u32, move message: hematome.taint.Tainted, max_signature: u32) -> Vec<u8> fails { CapError }
+}
+
+/// The flags of `fs_write`.
+@derive(Copy, Eq, Show)
+pub struct WriteHow {
+    /// Creates the file if it does not exist.
+    pub create: bool
+    /// Empties the file first.
+    pub truncate: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum FileKind { File, Directory }
+
+@derive(Copy, Eq, Show)
+pub struct FileInfo {
+    pub size: u64
+    pub kind: FileKind
+}

@@ -1,0 +1,37 @@
+namespace hematome.cap
+
+priv fn data(size: u64) -> hematome.taint.Tainted { hematome.taint.Tainted.from_guest(Vec.zeroed_u8(size)) }
+
+/// The reason of a denial, or `Allowed` for all else.
+priv fn reason_of<T>(result: Result<T, CapError>) -> Reason {
+    match result {
+        .Err(.Denied { reason }) => reason
+        _ => .Allowed
+    }
+}
+
+test "DenyAll layers deny each call with their reason, and log it" {
+    let log: std.sync.Mutex<Vec<hematome.taint.AuditEvent>> = std.sync.Mutex.new([])
+    let how = WriteHow { create: true, truncate: false }
+    let reasons = provide { hematome.taint.Audit.Memory(log), Net.DenyAll, Fs.DenyAll, Clock.DenyAll, Secret.DenyAll } {
+        [
+            reason_of(try { Net.send(0, data(10), 64)? }),
+            reason_of(try { Fs.read(1, data(11), 0, 64)? }),
+            reason_of(try { Fs.write(2, data(12), 0, data(100), how)? }),
+            reason_of(try { Fs.stat(3, data(13))? }),
+            reason_of(try { Fs.list(4, data(14), 0, 64)? }),
+            reason_of(try { Clock.now(5)? }),
+            reason_of(try { Secret.open(6, data(16))? }),
+            reason_of(try { Secret.sign(7, 0, data(17), 64)? }),
+        ]
+    }
+    assert reasons == [
+        .NetNotGranted, .FsNotGranted, .FsNotGranted, .FsNotGranted, .FsNotGranted, .ClockNotGranted, .SecretNotGranted, .SecretNotGranted,
+    ]
+    let events: Vec<(u64, u8, u16, u64)> = []
+    for e in std.sync.Mutex.into_inner(move log) { events.push((e.call, e.capability, e.reason, e.request_len)) }
+    assert events == [
+        (0, 1, 100, 10), (1, 2, 200, 11), (2, 2, 200, 12), (2, 2, 200, 100), (3, 2, 200, 13), (4, 2, 200, 14),
+        (5, 3, 300, 0), (6, 4, 400, 16), (7, 4, 400, 17),
+    ]
+}

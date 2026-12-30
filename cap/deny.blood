@@ -1,0 +1,59 @@
+/// Layers that deny each call, for a program that grants nothing. Each call is in the audit log.
+namespace hematome.cap
+
+/// `AuditEvent.capability`: the hundreds of the reason codes.
+priv const NET: u8 = 1
+priv const FS: u8 = 2
+priv const CLOCK: u8 = 3
+priv const SECRET: u8 = 4
+
+/// Ends the data of a denied call with an event that has the length of the data.
+priv fn deny(move data: hematome.taint.Tainted, call: u64, capability: u8, reason: Reason) -> CapError needs { hematome.taint.Audit } {
+    let request_len = data.peek_uninspected().len()
+    data.discard(hematome.taint.AuditEvent { call, capability, reason: reason.code(), request_len })
+    .Denied { reason }
+}
+
+pub layer Net.DenyAll: Net needs { hematome.taint.Audit } {
+    fn send(call: u64, move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError } {
+        let _ = max_reply
+        fail deny(move request, call, NET, .NetNotGranted)
+    }
+}
+
+pub layer Fs.DenyAll: Fs needs { hematome.taint.Audit } {
+    fn read(call: u64, move path: hematome.taint.Tainted, offset: u64, max: u32) -> Vec<u8> fails { CapError } {
+        let _ = (offset, max)
+        fail deny(move path, call, FS, .FsNotGranted)
+    }
+    fn write(call: u64, move path: hematome.taint.Tainted, offset: u64, move data: hematome.taint.Tainted, how: WriteHow) -> u32 fails { CapError } {
+        let _ = (offset, how)
+        let _ = deny(move path, call, FS, .FsNotGranted)
+        fail deny(move data, call, FS, .FsNotGranted)
+    }
+    fn stat(call: u64, move path: hematome.taint.Tainted) -> FileInfo fails { CapError } {
+        fail deny(move path, call, FS, .FsNotGranted)
+    }
+    fn list(call: u64, move path: hematome.taint.Tainted, start: u32, max: u32) -> Vec<u8> fails { CapError } {
+        let _ = (start, max)
+        fail deny(move path, call, FS, .FsNotGranted)
+    }
+}
+
+pub layer Clock.DenyAll: Clock needs { hematome.taint.Audit } {
+    fn now(call: u64) -> u64 fails { CapError } {
+        let reason = Reason.ClockNotGranted
+        hematome.taint.Audit.record(hematome.taint.AuditEvent { call, capability: CLOCK, reason: reason.code(), request_len: 0 })
+        fail CapError.Denied { reason }
+    }
+}
+
+pub layer Secret.DenyAll: Secret needs { hematome.taint.Audit } {
+    fn open(call: u64, move name: hematome.taint.Tainted) -> u32 fails { CapError } {
+        fail deny(move name, call, SECRET, .SecretNotGranted)
+    }
+    fn sign(call: u64, handle: u32, move message: hematome.taint.Tainted, max_signature: u32) -> Vec<u8> fails { CapError } {
+        let _ = (handle, max_signature)
+        fail deny(move message, call, SECRET, .SecretNotGranted)
+    }
+}
