@@ -1,0 +1,6 @@
+// The package of each case. It is no member of the workspace: `refusals.test.mjs` builds one for it.
+Package {
+    name: "hematome.refusal"
+    deps: [Dep { name: "hematome.taint" }, Dep { name: "hematome.cap" }]
+    caps: []
+}

@@ -1,0 +1,5 @@
+namespace hematome.refusal
+
+pub fn clear(move bytes: Vec<u8>) -> hematome.taint.Cleared {
+    hematome.taint.Cleared { bytes: move bytes }
+}

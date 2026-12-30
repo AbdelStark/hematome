@@ -1,0 +1,6 @@
+namespace hematome.refusal
+
+pub fn end(move c: hematome.taint.Credential) {
+    let moved = move c
+    hematome.taint.Credential.scrub(move moved)
+}

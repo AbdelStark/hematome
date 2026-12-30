@@ -1,0 +1,5 @@
+namespace hematome.refusal
+
+pub fn send(move t: hematome.taint.Tainted) -> Vec<u8> needs { hematome.cap.NetTransport } fails { hematome.cap.CapError } {
+    hematome.cap.NetTransport.send(move t, 100)?
+}

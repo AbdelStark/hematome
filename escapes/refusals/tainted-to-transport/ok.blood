@@ -1,0 +1,6 @@
+namespace hematome.refusal
+
+pub fn send(move t: hematome.taint.Tainted) -> Vec<u8> needs { hematome.cap.NetTransport, hematome.taint.Vault, hematome.taint.Audit } fails { hematome.cap.CapError, hematome.taint.Leak } {
+    let cleared = hematome.taint.inspect(move t, hematome.taint.AuditEvent { call: 0, capability: 1, reason: 0, request_len: 0 })?
+    hematome.cap.NetTransport.send(move cleared, 100)?
+}

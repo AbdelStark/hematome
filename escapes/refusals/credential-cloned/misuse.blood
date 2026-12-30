@@ -1,0 +1,7 @@
+namespace hematome.refusal
+
+pub fn end(move c: hematome.taint.Credential) {
+    let copy = c.clone()
+    hematome.taint.Credential.scrub(move copy)
+    hematome.taint.Credential.scrub(move c)
+}

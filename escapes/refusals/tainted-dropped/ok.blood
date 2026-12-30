@@ -1,0 +1,6 @@
+namespace hematome.refusal
+
+pub fn ignore(move bytes: Vec<u8>) needs { hematome.taint.Audit } {
+    let t = hematome.taint.Tainted.from_guest(move bytes)
+    t.discard(hematome.taint.AuditEvent { call: 0, capability: 1, reason: 0, request_len: 0 })
+}
