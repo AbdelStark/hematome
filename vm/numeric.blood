@@ -1,12 +1,15 @@
 /// Integer operations of WebAssembly 1.0 on 64-bit slots. An `i32` slot holds zero-extended bits,
 /// and every function here keeps its upper half zero. `op` is the WebAssembly opcode.
+///
+/// What the loop calls is always inlined, here and in `memory.blood`. With the hint alone, Clang left it
+/// out of the loop, and the benchmark of the metering overhead measured that too.
 namespace hematome.vm
 
 @inline
 priv fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
 
 /// Tests, bit counts and conversions: 0x45, 0x50, 0x67 to 0x69, 0x79 to 0x7B, 0xA7, 0xAC, 0xAD.
-@inline
+@inline(always)
 priv fn unary(op: u16, a: u64) -> u64 {
     match op {
         0x45 | 0x50 => bit(a == 0)
@@ -22,7 +25,7 @@ priv fn unary(op: u16, a: u64) -> u64 {
 }
 
 /// Comparisons 0x46 to 0x4F.
-@inline
+@inline(always)
 priv fn compare32(op: u16, a: u32, b: u32) -> bool {
     match op {
         0x46 => a == b
@@ -39,7 +42,7 @@ priv fn compare32(op: u16, a: u32, b: u32) -> bool {
 }
 
 /// Comparisons 0x51 to 0x5A.
-@inline
+@inline(always)
 priv fn compare64(op: u16, a: u64, b: u64) -> bool {
     match op {
         0x51 => a == b
@@ -56,7 +59,7 @@ priv fn compare64(op: u16, a: u64, b: u64) -> bool {
 }
 
 /// Arithmetic 0x6A to 0x78 without the divisions. Shift counts are taken modulo 32.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn arith32(op: u16, a: u32, b: u32) -> u32 {
     let n = b & 31
@@ -76,7 +79,7 @@ priv fn arith32(op: u16, a: u32, b: u32) -> u32 {
 }
 
 /// Arithmetic 0x7C to 0x8A without the divisions. Shift counts are taken modulo 64.
-@inline
+@inline(always)
 @overflow(wrap)
 priv fn arith64(op: u16, a: u64, b: u64) -> u64 {
     let n = b & 63

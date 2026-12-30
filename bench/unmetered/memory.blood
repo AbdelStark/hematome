@@ -53,7 +53,7 @@ priv fn access_width(op: u16) -> u32 {
 }
 
 /// Executes a load, 0x28 to 0x35, and returns the slot.
-@inline
+@inline(always)
 priv fn load(m: Memory, op: u16, base: u32, offset: u32) -> u64 fails { Trap } {
     let width = access_width(op)
     let .Some(at) = m.check(base, offset, width) else { fail Trap.MemoryOutOfBounds }
@@ -74,7 +74,7 @@ priv fn load(m: Memory, op: u16, base: u32, offset: u32) -> u64 fails { Trap } {
 }
 
 /// Executes a store, 0x36 to 0x3E, of the low bytes of `value`.
-@inline
+@inline(always)
 priv fn store(mut m: Memory, op: u16, base: u32, offset: u32, value: u64) fails { Trap } {
     let width = access_width(op)
     let .Some(at) = m.check(base, offset, width) else { fail Trap.MemoryOutOfBounds }
