@@ -1,0 +1,27 @@
+namespace hematome.taint
+
+/// A decision against a request or a reply. There is no text in it, so it cannot carry bytes of the
+/// guest or of a secret.
+@derive(Copy, Eq, Show)
+pub struct AuditEvent {
+    /// Number of the host call in the run, from 0.
+    pub call: u64
+    pub capability: u8
+    pub reason: u16
+    pub request_len: u64
+}
+
+/// Receives the decisions of a run. Only a `main` gets the default layer by itself. A library or a test
+/// has to name one, so an embedder cannot lose the log without saying so.
+pub service Audit default Audit.Discard {
+    fn record(event: AuditEvent)
+}
+
+pub layer Audit.Discard: Audit {
+    fn record(event: AuditEvent) { let _ = event }
+}
+
+/// Adds each event to `log`.
+pub layer Audit.Memory(log: view std.sync.Mutex<Vec<AuditEvent>>): Audit {
+    fn record(event: AuditEvent) { log.with { mut events => events.push(event) } }
+}

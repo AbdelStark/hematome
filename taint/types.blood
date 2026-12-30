@@ -1,0 +1,45 @@
+/// Three linear types for bytes that must not get lost. The compiler refuses code that drops, copies,
+/// prints or compares a value of them, and only this package can build or open one.
+///
+/// Linearity guarantees that each value reaches one of the functions that end it. It does not follow
+/// the bytes: `peek_uninspected` and `view` lend them, and a caller can copy what it borrows. It also
+/// is no proof, because the ownership checker of Blood has known gaps. RFC-0009 has the reasons.
+namespace hematome.taint
+
+/// A secret of the embedder. Only the vault uses its bytes.
+pub linear struct Credential { priv bytes: Vec<u8> }
+
+/// Bytes from the guest or for it, which nobody has compared with the credentials yet.
+pub linear struct Tainted { priv bytes: Vec<u8> }
+
+/// Bytes that `inspect` has found to be free of credentials in the encodings that it knows.
+pub linear struct Cleared { priv bytes: Vec<u8> }
+
+pub fn Credential.from_bytes(move bytes: Vec<u8>) -> Credential { Credential { bytes: move bytes } }
+
+/// Ends a credential and overwrites its buffer with zeros. Copies that the runtime, the registers or
+/// the operating system made before are not covered, and a trap of Blood skips this function.
+pub fn Credential.scrub(move c: Credential) {
+    overwrite(mut c)
+    let Credential { bytes: _ } = move c
+}
+
+/// Apart from `scrub`, so that a test can look at the buffer before its release.
+priv fn overwrite(mut c: Credential) { std.mem.volatile_zero(mut c.bytes) }
+
+pub fn Tainted.from_guest(move bytes: Vec<u8>) -> Tainted { Tainted { bytes: move bytes } }
+
+/// The bytes before inspection, for the policy, which has to parse a request to decide about it. Only
+/// `cap` may call this, which `tools/core-purity.mjs` checks.
+pub fn Tainted.peek_uninspected(t: Tainted) -> [u8] from { t } { t.bytes.view_of() }
+
+/// Ends data that goes nowhere, and records why. Inspection is the only other way to end it.
+pub fn Tainted.discard(move t: Tainted, event: AuditEvent) needs { Audit } {
+    let Tainted { bytes: _ } = move t
+    Audit.record(event)
+}
+
+pub fn Cleared.view(c: Cleared) -> [u8] from { c } { c.bytes.view_of() }
+
+/// Ends data that has been used.
+pub fn Cleared.finish(move c: Cleared) { let Cleared { bytes: _ } = move c }

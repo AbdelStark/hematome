@@ -1,0 +1,29 @@
+namespace hematome.taint
+
+priv fn event(call: u64) -> AuditEvent { AuditEvent { call, capability: 1, reason: 7, request_len: 3 } }
+
+test "each discard is one event, and other endings are none" {
+    let log: std.sync.Mutex<Vec<AuditEvent>> = std.sync.Mutex.new([])
+    provide { Audit.Memory(log) } {
+        let a = Tainted.from_guest([1, 2, 3])
+        let b = Tainted.from_guest([])
+        a.discard(event(0))
+        Credential.from_bytes([1, 2, 3]).scrub()
+        Cleared { bytes: [4] }.finish()
+        b.discard(event(1))
+    }
+    assert std.sync.Mutex.into_inner(move log) == [event(0), event(1)]
+}
+
+test "cleared bytes can be read until the end" {
+    let c = Cleared { bytes: [4, 5] }
+    assert c.view() == [4, 5]
+    c.finish()
+}
+
+test "scrub overwrites the buffer" {
+    let c = Credential.from_bytes([0xA5u8; 32].to_vec())
+    overwrite(mut c)
+    assert c.bytes == [0u8; 32]
+    c.scrub()
+}
