@@ -39,9 +39,11 @@ def accesses (cfg : Config) (s : State) : List Range :=
   | some (.callIndirect t) => callAccesses cfg s (.callIndirect t)
   | _ => []
 
-/-- The part of the buffer `out` that a reply fills. -/
-def Reply.writes (rep : Reply) (out : Range) : Range :=
-  if rep.bytes.size ≤ out.len then { addr := out.addr, len := rep.bytes.size } else .empty
+/-- The part of the buffer `out` that an answer fills. -/
+def Answer.writes (out : Range) : Answer → Range
+  | .reply rep =>
+    if rep.bytes.size ≤ out.len then { addr := out.addr, len := rep.bytes.size } else .empty
+  | _ => .empty
 
 def callWrites (cfg : Config) (env : Env) (s : State) (i : Instr) : Range :=
   match cfg.callee s i with
@@ -50,7 +52,8 @@ def callWrites (cfg : Config) (env : Env) (s : State) (i : Instr) : Range :=
     match cfg.funcs[f]? with
     | some (.host fn) =>
       let a := fn.args (argSlots s.slots i)
-      if fn = .fuelRemaining then .empty else (env s.hist (fn.request a s.mem)).writes a.out
+      if fn = .fuelRemaining then .empty
+      else (cfg.answer env s.hist (fn.request a s.mem)).writes a.out
     | _ => .empty
 
 /-- The range that the instruction at the current position changes. Growth adds bytes and changes
@@ -74,16 +77,20 @@ def Kept (m m' : Mem) (r : Range) : Prop :=
 
 theorem Kept.refl (m : Mem) (r : Range) : Kept m m r := fun _ _ _ => rfl
 
-theorem settle_kept {s req out h rep t} (hs : settle s req out h rep = .next t) :
-    Kept s.mem t.mem (rep.writes out) := by
+theorem settle_kept {s req out h ans t} (hs : settle s req out h ans = .next t) :
+    Kept s.mem t.mem (ans.writes out) := by
   intro i _ hw
-  unfold settle at hs
-  split at hs
-  · rename_i hc
-    injection hs with hs; rw [← hs]
-    simp only [Reply.writes, hc, ite_true, Range.Contains] at hw
-    exact Mem.blit_outside _ _ _ _ _ (by omega)
-  · injection hs with hs; rw [← hs]; rfl
+  cases ans with
+  | trap => contradiction
+  | error => injection hs with hs; rw [← hs]; rfl
+  | reply rep =>
+    simp only [settle] at hs
+    split at hs
+    · rename_i hc
+      injection hs with hs; rw [← hs]
+      simp only [Answer.writes, hc, ite_true, Range.Contains] at hw
+      exact Mem.blit_outside _ _ _ _ _ (by omega)
+    · injection hs with hs; rw [← hs]; rfl
 
 theorem grow_kept {limits s t} (h : grow limits s = .next t) (r : Range) : Kept s.mem t.mem r := by
   intro i hi _

@@ -21,10 +21,14 @@ theorem result_next {s t : State} {m : Move} (h : m.result s = .next t) :
   cases m <;> simp only [Move.result, Result.next.injEq, reduceCtorEq] at h
   subst h; exact ⟨rfl, rfl⟩
 
-theorem settle_fuel {s req out h rep t} (hs : settle s req out h rep = .next t) :
+theorem settle_fuel {s req out h ans t} (hs : settle s req out h ans = .next t) :
     t.fuel = s.fuel := by
-  unfold settle at hs
-  split at hs <;> (injection hs with hs; subst hs; rfl)
+  cases ans with
+  | trap => contradiction
+  | error => injection hs with hs; subst hs; rfl
+  | reply =>
+    simp only [settle] at hs
+    split at hs <;> (injection hs with hs; subst hs; rfl)
 
 theorem hostCall_fuel {cfg env fn s t} (h : hostCall cfg env fn s = .next t) :
     t.fuel = s.fuel := by
@@ -197,5 +201,40 @@ def execute (cfg : Config) (env : Env) (p : Program) (func : Nat) (args : Array 
     | some f => ready.andThen (call f #[])
     | none => ready
   started.andThen (call func args)
+
+/-! ## Non-interference -/
+
+/-- Configurations and environments whose steps agree give equal runs. -/
+theorem run_congr {cfg₁ cfg₂ : Config} {e₁ e₂ : Env}
+    (h : ∀ s, step cfg₁ e₁ s = step cfg₂ e₂ s) (s : State) : run cfg₁ e₁ s = run cfg₂ e₂ s := by
+  have same : ∀ n s, iterate cfg₁ e₁ n s = iterate cfg₂ e₂ n s := by
+    intro n
+    induction n with
+    | zero => exact h
+    | succ n ih => intro s; simp only [iterate, h, ih]
+  obtain ⟨n, _, r, hr, hi, he⟩ := run_halts (cfg := cfg₁) (env := e₁) (s := s)
+  subst hi
+  rw [he, same, run_eq_iterate (same n s ▸ hr)]
+
+/-- T4: replies to denied requests cannot influence a run. -/
+theorem denied_noninterference {cfg : Config} {e₁ e₂ : Env} (h : EnvAgree cfg.toPolicy e₁ e₂)
+    (s : State) : run cfg e₁ s = run cfg e₂ s :=
+  run_congr (fun s => by unfold step exec invoke; simp only [hostCall, answer_agree h]) s
+
+/-- T4 from instantiation to the end. -/
+theorem execute_noninterference {cfg : Config} {e₁ e₂ : Env} (h : EnvAgree cfg.toPolicy e₁ e₂)
+    (p : Program) (func : Nat) (args : Array UInt64) (fuel : Nat) :
+    execute cfg e₁ p func args fuel = execute cfg e₂ p func args fuel := by
+  simp only [execute, denied_noninterference h]
+
+/-- Without a `secret` section, a run does not depend on the scanner and so not on any secret. -/
+theorem secret_independence {cfg : Config} (hs : cfg.manifest.secret = none)
+    (scan : ByteArray → Bool) (env : Env) (s : State) :
+    run { cfg with scan } env s = run cfg env s := by
+  refine run_congr (fun s => ?_) s
+  have h := answer_scan cfg.toPolicy hs scan env
+  unfold step exec invoke hostCall
+  simp only [h]
+  rfl
 
 end Hematome

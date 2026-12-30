@@ -38,12 +38,12 @@ FR7 lists three properties to prove. FR8 makes the model the reference for every
 | `Hematome/Mem.lean` | Bounded memory primitives |
 | `Hematome/Numeric.lean` | Trap codes and integer operations |
 | `Hematome/Machine.lean` | Flat code, state, cost, `step` |
-| `Hematome/Run.lean` | T1, `run`, T2, instantiation and entry |
+| `Hematome/Run.lean` | T1, `run`, T2, instantiation and entry, T4 |
 | `Hematome/Safety.lean` | Accessed and written ranges, T3 |
-| `Hematome/Cap.lean` | Requests, grants, `allows`, environments |
+| `Hematome/Cap.lean` | Requests, manifest, `allows`, `answer`, environments |
 | `Hematome/Trace.lean` | Step-trace encoding |
 | `Main.lean` | The `hematome-spec` executable |
-| `Statements.lean` | The four theorems, restated in full, with concrete instances. Nothing else is claimed |
+| `Statements.lean` | The four theorems and two corollaries of T4, restated in full, with concrete instances. Nothing else is claimed |
 | `Gate.lean`, `gate/` | The gates below |
 
 The model has its own decoder. If it consumed Blood's parsed output instead, a decoder bug would be invisible to parity testing.
@@ -96,10 +96,13 @@ The primitives take a bounds proof, so an unchecked access does not type-check. 
 
 ```lean
 abbrev Env := List Exchange → Request → Reply
-def allows (m : Manifest) (h : List Exchange) (r : Request) : Bool
-def EnvAgree (m : Manifest) (e₁ e₂ : Env) : Prop :=
-  ∀ h r, allows m h r = true → e₁ h r = e₂ h r
+def Policy.allows (p : Policy) (h : List Exchange) (r : Request) : Bool
+def Policy.answer (p : Policy) (env : Env) (h : List Exchange) (r : Request) : Answer
+def EnvAgree (p : Policy) (e₁ e₂ : Env) : Prop :=
+  ∀ h r, p.allows h r = true → e₁ h r = e₂ h r
 ```
+
+`Policy` holds the manifest, the request parser and the scanner, and `Config` extends it. The parser and the scanner are arbitrary functions, so the theorems hold for every request grammar and every set of secrets. `answer` is the only definition that consults the environment.
 
 An environment may depend on the history of allowed exchanges, so stateful servers and files are covered. A denied request does not consult the environment and is not added to the history. `allows` takes the history because use counts depend on it.
 
@@ -119,7 +122,7 @@ theorem step_mem_safe : step cfg env s = .next t →
   (∀ i, i < s.mem.bytes.size → ¬ Written cfg env s i → t.mem.bytes[i]? = s.mem.bytes[i]?)
 
 /-- T4: environments that differ only on denied requests give equal results. -/
-theorem denied_noninterference : EnvAgree cfg.manifest e₁ e₂ →
+theorem denied_noninterference : EnvAgree cfg.toPolicy e₁ e₂ →
   run cfg e₁ s = run cfg e₂ s
 ```
 
@@ -130,7 +133,7 @@ T2 counts successful steps. The final transition that returns or traps is not on
 ### What the theorems do not say
 
 - T3 could be satisfied by a model whose `accesses` function under-reports. `accesses` is therefore defined by the same instruction match as `step`, and the proof-carrying primitives give an independent guarantee.
-- T4 covers denied requests. Allowed requests may reveal anything the environment returns. The scanner appears in the model as a fixed predicate `leaks` in `Config`. When the `Secret` grant is absent, `leaks` is constantly false, so runs do not depend on secrets. When it is present, its verdict depends on them ([RFC-0009](RFC-0009-linear-taint-and-scanner.md#limits-of-the-claim)).
+- T4 covers denied requests. Allowed requests may reveal anything the environment returns. The scanner appears in the model as the predicate `leaks`. When the `Secret` grant is absent, `leaks` is constantly false, so runs do not depend on secrets. The corollary `secret_independence` states this. When it is present, its verdict depends on them ([RFC-0009](RFC-0009-linear-taint-and-scanner.md#limits-of-the-claim)).
 
 The instances in `Statements.lean` meet the hypotheses of each theorem with a concrete module, so no theorem holds only because its premise is impossible.
 
