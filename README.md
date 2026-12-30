@@ -1,4 +1,9 @@
-# hematome
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/logo/lockup-dark.svg">
+    <img src="branding/logo/lockup-light.svg" alt="hematome" height="64">
+  </picture>
+</h1>
 
 A capability-safe, deterministic WebAssembly sandbox written in Blood, checked against an executable Lean 4 model.
 
