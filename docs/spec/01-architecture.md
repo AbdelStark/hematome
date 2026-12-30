@@ -17,7 +17,7 @@ The repository is one Blood workspace plus one Lean project. Package names are `
 | `web/` | `@export` surface of `hematome.wasm` | `sandbox` | `[]` | exports only |
 | `bridge/` | Optional signer and fault-plan adapters for sibling libraries | `cap`, `trace` | `[]` | no |
 | `escapes/` | Adversarial modules and refusal cases | `sandbox` (test) | `[]` | no |
-| `parity/` | Conformance runner, module generator, trace comparison | `wasm`, `vm`, `sandbox` (test) | `[.Fs, .Stdio, .Env]` | no |
+| `parity/` | Conformance runner, module generator, trace comparison | `wasm`, `vm`, `sandbox` (test) | `[.Fs, .Stdio, .Env, .Process]` | no |
 | `bench/` | Benchmark harness and JSON reporter | `sandbox` | `[.Fs, .Stdio]` | no |
 | `spec/` | Lean 4 model, proofs, trace emitter | none | n/a | n/a |
 | `site/` | Static site and browser demo | build outputs | n/a | n/a |

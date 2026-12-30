@@ -89,6 +89,46 @@ record 22, different: top
 
 [RFC-0012](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#step-trace-format) explains the fields. The exit code is 0 if the traces are equal, 1 if they differ, and 2 if a file cannot be read or is not a trace. `golden` prints the same report.
 
+## Generated modules
+
+```sh
+(cd spec && lake build hematome-spec)
+blood run --release parity -- fuzz --count 2000              # seeds 0 to 1,999
+blood run --release parity -- fuzz --seed 1234 --count 1     # one module again
+```
+
+`fuzz` builds one module for each seed, runs it with 20,000 units of fuel in the machine and in the model, and compares the traces with state hashes. It prints a [difference](#differences) with its seed and arguments, and keeps the module in `.cache/parity/SEED.wasm`. At the end it lists the opcodes and traps that no module reached. If the machine crashes, the file that is left belongs to the seed that did it. A failure of the model is a difference too.
+
+A module comes from a type-directed grammar, so it is always valid. It has no imports.
+
+| Part | Choice |
+|---|---|
+| Types | 1 to 5, with up to 3 parameters and at most 1 result. Equal types can occur twice |
+| Functions | 1 to 6. Function 0 is `run`. Each has up to 9 locals and about 60 nodes, 5 levels deep |
+| Globals | 0 to 4, of which 75% are mutable |
+| Table, memory | In 80% and 95% of the modules. One segment of 200 ends one item too late |
+| Start function | In 30% of the modules that have a function of the right type |
+
+| Expression | Weight | Statement | Weight |
+|---|---|---|---|
+| Binary operator | 20 | `local.set` | 25 |
+| Constant, local or global | 14 | Store | 20 |
+| Load | 13 | `block`, `loop` or `if` | 15 |
+| `block`, `loop` or `if` | 12 | `drop` | 12 |
+| Comparison | 10 | `global.set` | 12 |
+| Unary operator or conversion | 9 | Call | 10 |
+| Call | 13 | Switch: `br_table` in nested blocks | 6 |
+| Division or remainder | 6 | `br_if` | 5 |
+| `select` | 5 | `br`, `br_table`, `return` or `unreachable` | 2 |
+| `local.tee` | 4 | `nop` | 1 |
+| `memory.size` or `memory.grow` | 4 | | |
+| `br_if` with a value | 3 | | |
+| `br`, `br_table`, `return` or `unreachable` | 1 | | |
+
+Most traps end a run early and hide the code after them, so the grammar makes them rare: 88% of the addresses are cut to the first 32 KiB, 9% are close to the end of the first page, and 3% are arbitrary. 85% of the divisors are odd. Loops count a local down, and 93% of the direct calls go to a later function. In 3% of the functions the first instruction is a call of the function itself, which reaches the limit on frames, or the one on slots if there are thousands of locals.
+
+A change of the grammar changes the module of every seed. A test in `fuzz_tests.blood` has the hash of the first 100 modules, which must be the same on every platform.
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.

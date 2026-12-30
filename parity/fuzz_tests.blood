@@ -1,0 +1,48 @@
+namespace hematome.parity
+
+test "generated modules are valid, and 400 of them reach every opcode and trap" {
+    let c = new_coverage()
+    for seed in 0..400u64 {
+        let Case { guest, args } = generate(seed)
+        match trace_case(encode(guest), args) {
+            .Ok(trace) => count_trace(mut c, trace)
+            .Err(why) => assert "$seed: $why" == ""
+        }
+    }
+    assert std.text.join(missing(c), " ") == ""
+    // A third of the runs or more return, so that code late in a function runs too.
+    assert c.endings[0] >= 133
+}
+
+test "a seed always gives the same module" {
+    let all: Vec<u8> = []
+    for seed in 0..100u64 {
+        let case = generate(seed)
+        let bytes = encode(case.guest)
+        let again = generate(seed)
+        assert bytes == encode(again.guest) && argument_text(case.args) == argument_text(again.args)
+        all.push_bytes(bytes)
+    }
+    // The same on every platform. A change of the generator changes this number.
+    assert std.text.to_hex(std.crypto.sha256(all).to_vec()) == "931e74066968fd2ca8c752267a5a70746dc315acad7a5373f86fcfbbb525e569"
+}
+
+test "integers are encoded in the fewest bytes" {
+    let unsigned = [(0u64, 1u64), (127, 1), (128, 2), (16383, 2), (16384, 3), (0xFFFFFFFF, 5)]
+    for (v, length) in unsigned {
+        let out: Vec<u8> = []
+        put_unsigned(mut out, v)
+        assert out.len() == length
+    }
+    for (bits, want) in [
+        (0u64, [0x42u8, 0].to_vec()), (63, [0x42u8, 63].to_vec()), (64, [0x42u8, 0xC0, 0].to_vec()), (0xFFFFFFFFFFFFFFFF, [0x42u8, 0x7F].to_vec())
+        (0xFFFFFFFFFFFFFFC0, [0x42u8, 0x40].to_vec()), (0xFFFFFFFFFFFFFFBF, [0x42u8, 0xBF, 0x7F].to_vec())
+    ] {
+        let out: Vec<u8> = []
+        put_const(mut out, .I64, bits)
+        assert out == want
+    }
+    let negative: Vec<u8> = []
+    put_const(mut negative, .I32, 0xFFFFFFFF)
+    assert negative == [0x41, 0x7F]
+}

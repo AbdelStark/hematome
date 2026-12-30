@@ -99,7 +99,7 @@ The n-th host call receives the n-th reply, whatever it asks for. `fuel_remainin
 
 ### Generated modules
 
-The generator lives in `parity/` and takes a 64-bit seed. It has three modes:
+The generator lives in `parity/` and takes a 64-bit seed. `blood run parity -- fuzz` compares the modules of a range of seeds. It has three modes:
 
 | Mode | Share | Purpose |
 |---|---|---|

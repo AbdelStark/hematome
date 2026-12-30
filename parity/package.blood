@@ -3,5 +3,5 @@ Package {
     entry: "hematome.parity.main"
     deps: [Dep { name: "hematome.wasm" }, Dep { name: "hematome.vm" }]
     test_deps: [Dep { name: "hematome.sandbox" }]
-    caps: [.Fs, .Stdio, .Env]
+    caps: [.Fs, .Stdio, .Env, .Process]
 }

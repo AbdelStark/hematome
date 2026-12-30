@@ -1,0 +1,210 @@
+/// Modules as trees, and their binary format. Nothing here checks validity.
+namespace hematome.parity
+
+/// An instruction with its operands. `block` and `loop` have a `body`, and `if` also has `other`, the
+/// else-arm.
+priv struct Node {
+    op: u8
+    /// Constant or index.
+    imm: u64 = 0
+    /// Of a load or store.
+    offset: u32 = 0
+    align: u32 = 0
+    result: Option<hematome.wasm.ValType> = .None
+    /// Targets of `br_table`, with the default last.
+    labels: Vec<u32> = []
+    operands: Vec<Node> = []
+    body: Vec<Node> = []
+    other: Vec<Node> = []
+}
+
+priv struct GuestFunc {
+    type: u64
+    /// Groups of declared locals.
+    locals: Vec<(u32, hematome.wasm.ValType)>
+    body: Vec<Node>
+}
+
+@derive(Copy)
+priv struct GuestGlobal { type: hematome.wasm.GlobalType, init: u64 }
+priv struct Segment { offset: u32, bytes: Vec<u8> }
+
+/// A module without imports that exports function 0 as `run`. Table elements are function indices.
+priv struct Guest {
+    types: Vec<hematome.wasm.FuncType>
+    funcs: Vec<GuestFunc>
+    table: Option<hematome.wasm.Bounds>
+    memory: Option<hematome.wasm.Bounds>
+    globals: Vec<GuestGlobal>
+    start: Option<u64>
+    elements: Vec<Segment>
+    data: Vec<Segment>
+}
+
+priv fn put_unsigned(mut out: Vec<u8>, value: u64) {
+    let v = value
+    while v >= 128 {
+        out.push((v & 127 | 128).to_u8())
+        v >>= 7
+    }
+    out.push(v.to_u8())
+}
+
+/// `bits` is an `i32` or `i64` in two's complement, extended to 64 bits.
+priv fn put_signed(mut out: Vec<u8>, bits: u64) {
+    let v = bits.to_i64()
+    loop {
+        let low = (v & 127).to_u8()
+        v >>= 7
+        if v == 0 && low & 64 == 0 || v == -1 && low & 64 != 0 {
+            out.push(low)
+            return
+        }
+        out.push(low | 128)
+    }
+}
+
+priv fn type_byte(t: hematome.wasm.ValType) -> u8 { if t == .I32 { 0x7F } else { 0x7E } }
+
+priv fn put_types(mut out: Vec<u8>, types: [hematome.wasm.ValType]) {
+    put_unsigned(mut out, types.len())
+    for t in types { out.push(type_byte(t)) }
+}
+
+priv fn put_bounds(mut out: Vec<u8>, b: hematome.wasm.Bounds) {
+    out.push(if b.max.is_some() { 1 } else { 0 })
+    put_unsigned(mut out, b.min.to_u64())
+    if b.max is .Some(max) { put_unsigned(mut out, max.to_u64()) }
+}
+
+priv fn put_const(mut out: Vec<u8>, type: hematome.wasm.ValType, bits: u64) {
+    if type == .I32 {
+        out.push(0x41)
+        // Extends the sign from bit 31.
+        put_signed(mut out, if bits & 0x80000000 != 0 { bits | 0xFFFFFFFF00000000 } else { bits })
+    } else {
+        out.push(0x42)
+        put_signed(mut out, bits)
+    }
+}
+
+priv fn put_nodes(mut out: Vec<u8>, nodes: [Node]) { for n in nodes { put_node(mut out, n) } }
+
+priv fn put_node(mut out: Vec<u8>, n: Node) {
+    put_nodes(mut out, n.operands)
+    match n.op {
+        0x41 => put_const(mut out, .I32, n.imm)
+        0x42 => put_const(mut out, .I64, n.imm)
+        _ => {
+            out.push(n.op)
+            match n.op {
+                0x02 | 0x03 | 0x04 => {
+                    out.push(match n.result { .Some(t) => type_byte(t), .None => 0x40 })
+                    put_nodes(mut out, n.body)
+                    if n.op == 0x04 && (n.result.is_some() || !n.other.is_empty()) {
+                        out.push(0x05)
+                        put_nodes(mut out, n.other)
+                    }
+                    out.push(0x0B)
+                }
+                0x0E => {
+                    put_unsigned(mut out, n.labels.len() - 1)
+                    for l in n.labels { put_unsigned(mut out, l.to_u64()) }
+                }
+                0x0C | 0x0D | 0x10 | 0x20 | 0x21 | 0x22 | 0x23 | 0x24 => put_unsigned(mut out, n.imm)
+                0x11 => {
+                    put_unsigned(mut out, n.imm)
+                    out.push(0)
+                }
+                0x3F | 0x40 => out.push(0)
+                _ if n.op >= 0x28 && n.op <= 0x3E => {
+                    put_unsigned(mut out, n.align.to_u64())
+                    put_unsigned(mut out, n.offset.to_u64())
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Appends a section with `count` items, unless it is empty.
+priv fn put_section(mut out: Vec<u8>, id: u8, count: u64, items: [u8]) {
+    if count == 0 { return }
+    let contents: Vec<u8> = []
+    put_unsigned(mut contents, count)
+    contents.push_bytes(items)
+    out.push(id)
+    put_unsigned(mut out, contents.len())
+    out.push_bytes(contents)
+}
+
+/// Segments of table 0 or memory 0. The bytes of an element segment are its function indices.
+priv fn put_segments(mut out: Vec<u8>, id: u8, segments: [Segment]) {
+    let items: Vec<u8> = []
+    for s in segments {
+        items.push(0)
+        put_const(mut items, .I32, s.offset.to_u64())
+        items.push(0x0B)
+        put_unsigned(mut items, s.bytes.len())
+        for b in s.bytes { if id == 9 { put_unsigned(mut items, b.to_u64()) } else { items.push(b) } }
+    }
+    put_section(mut out, id, segments.len(), items)
+}
+
+priv fn encode(g: Guest) -> Vec<u8> {
+    let out: Vec<u8> = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+    let types: Vec<u8> = []
+    for t in g.types {
+        types.push(0x60)
+        put_types(mut types, t.params)
+        put_types(mut types, t.results)
+    }
+    put_section(mut out, 1, g.types.len(), types)
+    let funcs: Vec<u8> = []
+    for f in g.funcs { put_unsigned(mut funcs, f.type) }
+    put_section(mut out, 3, g.funcs.len(), funcs)
+    if g.table is .Some(b) {
+        let table: Vec<u8> = [0x70]
+        put_bounds(mut table, b)
+        put_section(mut out, 4, 1, table)
+    }
+    if g.memory is .Some(b) {
+        let memory: Vec<u8> = []
+        put_bounds(mut memory, b)
+        put_section(mut out, 5, 1, memory)
+    }
+    let globals: Vec<u8> = []
+    for x in g.globals {
+        globals.push(type_byte(x.type.value))
+        globals.push(if x.type.mutable { 1 } else { 0 })
+        put_const(mut globals, x.type.value, x.init)
+        globals.push(0x0B)
+    }
+    put_section(mut out, 6, g.globals.len(), globals)
+    if !g.funcs.is_empty() { put_section(mut out, 7, 1, [3, 0x72, 0x75, 0x6E, 0, 0]) }
+    if g.start is .Some(f) {
+        // This section is one index, without a count.
+        let start: Vec<u8> = []
+        put_unsigned(mut start, f)
+        out.push(8)
+        put_unsigned(mut out, start.len())
+        out.push_bytes(start)
+    }
+    put_segments(mut out, 9, g.elements)
+    let bodies: Vec<u8> = []
+    for f in g.funcs {
+        let body: Vec<u8> = []
+        put_unsigned(mut body, f.locals.len())
+        for (count, t) in f.locals {
+            put_unsigned(mut body, count.to_u64())
+            body.push(type_byte(t))
+        }
+        put_nodes(mut body, f.body)
+        body.push(0x0B)
+        put_unsigned(mut bodies, body.len())
+        bodies.push_bytes(body)
+    }
+    put_section(mut out, 10, g.funcs.len(), bodies)
+    put_segments(mut out, 11, g.data)
+    out
+}
