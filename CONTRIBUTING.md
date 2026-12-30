@@ -88,6 +88,7 @@ blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release
 node tools/wasm-imports.mjs hematome.wasm
 node tools/wasm-size.mjs hematome.wasm
 node web/test.mjs
+node --test 'site/*.test.mjs'
 ```
 
 With the same variables and the converted corpus, `node parity/wasm/run.mjs` compares the machine as WebAssembly with native code. [parity/README.md](parity/README.md#webassembly) explains it. `node escapes/wasm.mjs` does the same for the escape cases. `node escapes/replay.mjs` records the escape cases, the example and runs with planned faults on both targets, and replays the transcripts of each target on the other.

@@ -83,11 +83,29 @@ The config is JSON:
 
 The layers are made anew for each slice. The session keeps what they count: the files, the position in the replies and the number of calls that can have faults. The virtual clock starts at the reading that comes next.
 
-A Blood trap poisons the module instance. The worker treats it as a defect, reports it, and starts a new instance.
+A Blood trap poisons the module instance. The worker reports it as a defect. Each run has a new instance, so the next one works, and no guest can find what another left in the memory of the machine.
 
 ### Worker protocol
 
-Messages are objects with `id`, `type` and typed fields. The page sends `load`, `run`, `pause`, `stop` and `replay`. The worker sends `ready`, `progress`, `trace`, `done` and `failed`. The page terminates a worker that sends nothing for 5 seconds during a run. Results are inserted with `textContent`, never as HTML.
+Messages are objects with `id`, `type` and typed fields. The number of a run is the `id` of all messages about it. Both sides ignore a message without the right type and fields, or with the `id` of another run.
+
+| From the page | Fields | Meaning |
+|---|---|---|
+| `load` | `module` | `hematome.wasm`, compiled. The answer is `ready` |
+| `run` | `guest`, `config` | Runs a guest with a config of `hm_open` as text |
+| `replay` | `guest`, `transcript` | Replays a transcript |
+| `pause` | `on` | Pauses the run or goes on with it |
+| `stop` | | Ends the run with `failed` |
+
+| From the worker | Fields | Meaning |
+|---|---|---|
+| `ready` | | The module is there |
+| `progress` | `steps`, `paused` | At most `steps` steps are done. Sent about every 50 ms, and once for a pause |
+| `trace` | `trace` | The window of the step trace, before `done`, if the config asks for one |
+| `done` | `report`, `transcript` | The run has ended, also by a trap of the guest |
+| `failed` | `kind`, `message` | There is no result. `kind` is one of `hm_read`, or `stopped`, `busy` or `defect` |
+
+One run is active at a time. The page terminates a worker that sends nothing for 5 seconds during a run that is not paused, and the next run gets a new one. The time that the worker needs to load does not count, because it depends on the network. Results are inserted with `textContent`, never as HTML.
 
 ### Scenarios
 

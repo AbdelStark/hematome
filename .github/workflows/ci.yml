@@ -266,6 +266,7 @@ jobs:
       - run: node tools/wasm-imports.mjs hematome.wasm
       - run: node tools/wasm-size.mjs hematome.wasm
       - run: node web/test.mjs
+      - run: node --test 'site/*.test.mjs'
 
   # Builds the site on pull requests too, and checks its links.
   site:
