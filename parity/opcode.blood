@@ -1,0 +1,49 @@
+namespace hematome.parity
+
+/// The name of an opcode in a step trace, or its number if the integer profile has none.
+priv fn opcode_name(code: u16) -> str {
+    let relations: [str; 10] = ["eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u"]
+    let operators: [str; 18] = [
+        "clz", "ctz", "popcnt", "add", "sub", "mul", "div_s", "div_u", "rem_s", "rem_u", "and", "or", "xor", "shl", "shr_s"
+        "shr_u", "rotl", "rotr"
+    ]
+    let accesses: [str; 23] = [
+        "i32.load", "i64.load", "", "", "i32.load8_s", "i32.load8_u", "i32.load16_s", "i32.load16_u", "i64.load8_s"
+        "i64.load8_u", "i64.load16_s", "i64.load16_u", "i64.load32_s", "i64.load32_u", "i32.store", "i64.store", "", ""
+        "i32.store8", "i32.store16", "i64.store8", "i64.store16", "i64.store32"
+    ]
+    match code {
+        0x00 => "unreachable"
+        0x01 => "nop"
+        0x0C => "br"
+        0x0D => "br_if"
+        0x0E => "br_table"
+        0x0F => "return"
+        0x10 => "call"
+        0x11 => "call_indirect"
+        0x1A => "drop"
+        0x1B => "select"
+        0x20 => "local.get"
+        0x21 => "local.set"
+        0x22 => "local.tee"
+        0x23 => "global.get"
+        0x24 => "global.set"
+        0x3F => "memory.size"
+        0x40 => "memory.grow"
+        0x41 => "i32.const"
+        0x42 => "i64.const"
+        0x45 => "i32.eqz"
+        0x50 => "i64.eqz"
+        0xA7 => "i32.wrap_i64"
+        0xAC => "i64.extend_i32_s"
+        0xAD => "i64.extend_i32_u"
+        hematome.wasm.OP_BR_UNLESS => "if"
+        hematome.wasm.OP_JUMP => "else"
+        _ if code >= 0x28 && code <= 0x3E && accesses[code - 0x28] != "" => accesses[code - 0x28].clone()
+        _ if code >= 0x46 && code <= 0x4F => "i32.${relations[code - 0x46]}"
+        _ if code >= 0x51 && code <= 0x5A => "i64.${relations[code - 0x51]}"
+        _ if code >= 0x67 && code <= 0x78 => "i32.${operators[code - 0x67]}"
+        _ if code >= 0x79 && code <= 0x8A => "i64.${operators[code - 0x79]}"
+        _ => "$code"
+    }
+}

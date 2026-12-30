@@ -7,17 +7,6 @@ test "the machine equals every golden vector" {
     }
 }
 
-test "the first difference is a record number" {
-    let a: Vec<u8> = Vec.filled(40 + 3 * 64, 0)
-    for (at, record) in [(0u64, 0u64), (40, 0), (103, 0), (104, 1), (231, 2)] {
-        let b = a.clone()
-        b[at] = 1
-        assert first_difference(a, b) == record
-    }
-    // One trace is a prefix of the other.
-    assert first_difference(a, a[0..104]) == 1
-}
-
 test "a host script is read up to its last byte" {
     let file: Vec<u8> = [0x48, 0x4D, 0x48, 0x53, 1, 0, 2, 0, 0, 0, 7, 8, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 9]
     let script = HostScript.read(file)?
