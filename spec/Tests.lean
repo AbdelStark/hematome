@@ -109,8 +109,98 @@ def memoryExamples : List Example :=
   ⟨"memory: growth", (page.grow 2).pages == 3 && (page.grow 2).bytes[65535]? == page.bytes[65535]?
     && (page.grow 2).bytes[65536]? == some 0 && (page.grow 2).bytes[3 * 65536]? == none⟩]
 
+def traps (r : Except Trap UInt64) (t : Trap) : Bool :=
+  match r with
+  | .error e => e == t
+  | .ok _ => false
+
+def gives (r : Except Trap UInt64) (v : UInt64) : Bool :=
+  match r with
+  | .ok x => x == v
+  | .error _ => false
+
+/-- Name, smallest signed value, -1 and bit count of each width. -/
+def widths : List (Width × String × UInt64 × UInt64 × UInt64) :=
+  [(.w32, "i32", 0x80000000, 0xFFFFFFFF, 32), (.w64, "i64", 0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 64)]
+
+def numericExamples : List Example :=
+  (widths.flatMap fun (w, name, min, minusOne, bits) =>
+    let bin := Num.bin w
+    let rel := Num.rel w
+    [⟨s!"{name}: MIN / -1", traps (bin .divS min minusOne) .integerOverflow⟩,
+     ⟨s!"{name}: MIN % -1", gives (bin .remS min minusOne) 0⟩,
+     ⟨s!"{name}: division by zero",
+       [.divS, .divU, .remS, .remU].all fun op => traps (bin op 1 0) .integerDivideByZero⟩,
+     ⟨s!"{name}: signed division truncates", gives (bin .divS (minusOne - 6) 2) (minusOne - 2)
+       && gives (bin .remS (minusOne - 6) 2) minusOne⟩,
+     ⟨s!"{name}: unsigned division", gives (bin .divU minusOne 2) (minusOne / 2)⟩,
+     ⟨s!"{name}: shifts by the width", [.shl, .shrS, .shrU, .rotl, .rotr].all fun op =>
+       gives (bin op min bits) min⟩,
+     ⟨s!"{name}: shifts by 255", gives (bin .shl 1 255) min && gives (bin .shrU min 255) 1
+       && gives (bin .shrS min 255) minusOne⟩,
+     ⟨s!"{name}: rotations", gives (bin .rotl min 1) 1 && gives (bin .rotr 1 1) min⟩,
+     ⟨s!"{name}: addition and multiplication wrap", gives (bin .add minusOne 1) 0
+       && gives (bin .sub 0 1) minusOne && gives (bin .mul minusOne minusOne) 1⟩,
+     ⟨s!"{name}: signed and unsigned order differ", rel .ltS minusOne 0 == 1 && rel .ltU minusOne 0 == 0
+       && rel .gtU minusOne 0 == 1 && rel .geS min min == 1 && rel .leS 0 min == 0⟩,
+     ⟨s!"{name}: bit counts", Num.unary (.count w .clz) 0 == bits && Num.unary (.count w .ctz) 0 == bits
+       && Num.unary (.count w .clz) 1 == bits - 1 && Num.unary (.count w .ctz) min == bits - 1
+       && Num.unary (.count w .popcnt) minusOne == bits⟩,
+     ⟨s!"{name}: eqz", Num.unary (.eqz w) 0 == 1 && Num.unary (.eqz w) min == 0⟩]) ++ [
+  ⟨"i32: shift by 64", gives (Num.bin .w32 .shl 1 64) 1⟩,
+  ⟨"i64: shift by 32", gives (Num.bin .w64 .shl 1 32) 0x100000000⟩,
+  ⟨"conversions", Num.unary .wrap 0x1FFFFFFFF == 0xFFFFFFFF
+    && Num.unary .extendS 0x80000000 == 0xFFFFFFFF80000000
+    && Num.unary .extendU 0x80000000 == 0x80000000⟩]
+
+def zeroMem : Mem := { bytes := .empty, max := 0 }
+
+/-- Runs `code` as the only function, with `args` and enough fuel for `n` instructions. -/
+def exec (code : Array Instr) (args : Array UInt64) (n : Nat := 100) : Result :=
+  let type := { params := args.toList.map fun _ => .i32, results := [.i32] }
+  iterate { funcs := #[{ type, locals := 0, height := 8, code }] } n {
+    func := 0, op := 0, fuel := n, slots := args, frames := #[{ func := 0, returnOp := 0, base := 0 }]
+    mem := zeroMem, glob := #[5] }
+
+def returns (r : Result) (slots : Array UInt64) (fuel : Nat) : Bool :=
+  match r with
+  | .done s => s.slots == slots && s.fuel == fuel
+  | _ => false
+
+def stops (r : Result) (t : Trap) (op fuel : Nat) (slots : Array UInt64) : Bool :=
+  match r with
+  | .trap c s => c == t && s.op == op && s.fuel == fuel && s.slots == slots
+  | _ => false
+
+def controlExamples : List Example :=
+  let c (v : UInt64) : Instr := .const .w32 v
+  let keepOne := #[c 1, c 2, c 3, c 9, .br { op := 6, keep := true, drop := 3 }, .unreachable, .ret true]
+  let loop := #[.localGet 0, c 1, .bin .w32 .sub, .localTee 0, .brIf { op := 0, keep := false, drop := 0 },
+    .localGet 0, .ret true]
+  let table := #[.localGet 0, .brTable #[{ op := 2, keep := false, drop := 0 }, { op := 4, keep := false, drop := 0 }]
+    { op := 6, keep := false, drop := 0 }, c 10, .ret true, c 11, .ret true, c 12, .ret true]
+  let choose := #[c 7, c 8, .localGet 0, .select, .ret true]
+  let ifElse := #[.localGet 0, .brUnless 4, c 1, .jump 5, c 2, .ret true]
+  [⟨"br: keeps one value and drops three", returns (exec keepOne #[]) #[9] 94⟩,
+   ⟨"return: drops everything but the result", returns (exec #[c 1, c 2, c 3, .ret true] #[4, 5]) #[3] 96⟩,
+   ⟨"return: no result", returns (exec #[c 1, .drop, .ret false] #[4]) #[] 97⟩,
+   ⟨"br_if: three rounds of five instructions", returns (exec loop #[3]) #[0] 83⟩,
+   ⟨"fuel runs out at an exact op", stops (exec loop #[3] 12) .outOfFuel 2 0 #[1, 1, 1]⟩,
+   ⟨"exactly enough fuel is enough", returns (exec loop #[3] 17) #[0] 0⟩,
+   ⟨"br_table: entries and default", [(0, 10), (1, 11), (2, 12), (0xFFFFFFFF, 12)].all fun (i, v) =>
+     returns (exec table #[i]) #[v] 96⟩,
+   ⟨"select", returns (exec choose #[1]) #[7] 95 && returns (exec choose #[0]) #[8] 95⟩,
+   ⟨"if and else", returns (exec ifElse #[1]) #[1] 95 && returns (exec ifElse #[0]) #[2] 96⟩,
+   ⟨"locals and globals", returns (exec #[.globalGet 0, .localSet 0, .localGet 0, .globalSet 0,
+     .globalGet 0, .ret true] #[1]) #[5] 94⟩,
+   ⟨"unreachable is charged", stops (exec #[.nop, .unreachable] #[]) .unreachable 1 98 #[]⟩,
+   ⟨"a trapping division leaves its operands", stops (exec #[c 1, c 0, .bin .w32 .divU] #[])
+     .integerDivideByZero 2 97 #[1, 0]⟩,
+   ⟨"a missing operand is stuck", stops (exec #[.drop] #[]) .stuck 0 99 #[]⟩]
+
 def main : IO UInt32 := do
-  let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples
+  let all := sha256Examples ++ lebExamples ++ readerExamples ++ memoryExamples ++ numericExamples
+    ++ controlExamples
   let failed := all.filter (!·.ok)
   for e in failed do IO.eprintln s!"failed: {e.name}"
   IO.println s!"{all.length - failed.length} passed, {failed.length} failed"
