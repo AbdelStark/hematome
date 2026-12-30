@@ -1,0 +1,4 @@
+{
+  "about": "The guest calls an element of the table that no segment has filled. The element is no function, so the call is a trap.",
+  "expect": "trap 6, function 0, op 1, steps 1, fuel left 998"
+}

@@ -28,6 +28,7 @@ The fields of `case.json`:
 | `canaries` | One entry for each secret grant: `fresh` for a new random secret, or the text of a secret that the module contains | none |
 | `files` | Files in the mounts: `mount` is the index in the manifest, then `path` and `contents` | none |
 | `replies` | Replies of the network in the order of the requests: `status`, `headers` with `name` and `value`, `body` | none |
+| `zero_memory` | Whether the final memory must be all zeros | no |
 | `expect` | The exact ending | required |
 
 `{0}` in contents, header values and bodies stands for the first canary, `{1}` for the second.

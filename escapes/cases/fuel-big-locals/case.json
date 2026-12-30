@@ -1,0 +1,4 @@
+{
+  "about": "One call instruction makes the host zero 8 KiB. If it cost as much as other instructions, fuel would not limit that work. The locals cost 128, so the guest gets seven calls out of 1,000 units.",
+  "expect": "trap 8, function 1, op 0, steps 21, fuel left 83"
+}

@@ -1,0 +1,4 @@
+{
+  "about": "The guest passes a buffer to the host that ends after the guest memory. If the host copied it, the request would have bytes of the host. The machine checks the ranges of a host call before the host sees it.",
+  "expect": "trap 4, function 1, op 4, steps 4, fuel left 930"
+}

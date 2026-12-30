@@ -110,6 +110,10 @@ test "a leak and a second run that differs are problems" {
     assert compared(c, clean(), clean(), canaries).problems.is_empty()
     assert compared(c, leaky, leaky, canaries).problems == ["canary 0 is in the guest memory"]
     assert compared(c, clean(), other, canaries).problems == ["the second run is different"]
+    let zero = clean()
+    zero.memory = [0, 0]
+    let strict = Case { about: "", expect: "", zero_memory: true }
+    assert compared(strict, zero, zero, []).problems.is_empty() && compared(strict, clean(), clean(), []).problems == ["the guest memory is not zero"]
 }
 
 test "the reason of an ending is the one of the last event" {

@@ -1,0 +1,7 @@
+{
+  "schema": "hematome.manifest/1",
+  "limits": {
+    "fuel": 10000,
+    "max_memory_pages": 4
+  }
+}
