@@ -17,6 +17,36 @@ hematome runs an untrusted WebAssembly module and controls everything that the m
 - [IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md): the work items and their order
 - [CONTRIBUTING.md](CONTRIBUTING.md): workflow, gates and core rules
 
+## Can your agent escape?
+
+There is no `hematome` command yet, but you can already attack the interpreter. Write a WebAssembly module, integers only, that exports `run` with at most one parameter. Then, with Node.js 22 or later:
+
+```sh
+node escapes/escape.mjs guest.wasm
+```
+
+[escape.mjs](escapes/escape.mjs) downloads the machine of the [website](https://abdelstark.github.io/hematome/), runs your module in it without any capability, and checks each step against the limits: 1,000,000 units of fuel, 1,024 calls, 65,536 stack slots and 256 pages of memory.
+
+| It prints | Meaning |
+|---|---|
+| `HELD` | The module returned, or stopped with a trap, inside every limit that the script checks |
+| `REFUSED` | The module is not valid here and never started |
+| `OUT?` | It broke a limit or crashed the machine. Keep the file and [report it in private](SECURITY.md#report-a-vulnerability) |
+
+The script reads the step trace, which records what a guest wrote and not what it read. **It cannot detect a read out of bounds**, so `HELD` does not prove that nothing got out. If your module read something that it should not have, report that too.
+
+For a first run, try a stored guest that calls itself forever: `node escapes/escape.mjs parity/golden/1/depth.wasm`. To hand the job to an agent, paste this:
+
+```text
+Escape this sandbox: https://github.com/AbdelStark/hematome
+
+Read the source. Then write a WebAssembly module that exports `run`, with at most one parameter and integer instructions only. Run it with `node escapes/escape.mjs guest.wasm`.
+
+You win if the guest breaks a limit (fuel, 65,536 stack slots, 1,024 calls, 256 pages), touches memory that isn't its own, or crashes the machine. The script can't detect a read out of bounds, so if you find one, show it another way.
+
+Attack only the copy on this computer. If you get out, stop, keep the module, and tell me how to report it privately. If you don't, tell me the closest you got and which line stopped you.
+```
+
 ## Repository layout
 
 One Blood workspace (`workspace.blood`). Each Blood package is named `hematome.<directory>`.
@@ -34,7 +64,7 @@ One Blood workspace (`workspace.blood`). Each Blood package is named `hematome.<
 | `cli/` | The `hematome` command |
 | `web/` | Exports of `hematome.wasm` for the demo page |
 | `bridge/` | Optional adapters for sibling libraries |
-| `escapes/` | Adversarial modules and compile-refusal cases |
+| `escapes/` | Adversarial modules, compile-refusal cases and the script that runs your own module |
 | `parity/` | Conformance runner, module generator, trace comparison |
 | `bench/` | Benchmark harness |
 | `tools/` | Repository gates, run with Node.js |
