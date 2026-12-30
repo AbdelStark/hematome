@@ -1,0 +1,182 @@
+/// Modules with one deliberate error, and modules with changed bytes.
+namespace hematome.parity
+
+/// Codes of `hematome.wasm.InvalidCode`, from 1.
+const INVALID_CODES: u64 = 18
+
+/// Inserts an instruction at a random place between those of a function, outside all blocks.
+priv fn plant(mut rng: std.rand.Rng, mut m: Guest, func: u64, move node: Node) {
+    let at = rng.below(m.funcs[func].body.len())
+    let old = std.mem.take(mut m.funcs[func].body)
+    for i in 0..old.len() {
+        if i == at { m.funcs[func].body.push(node.clone()) }
+        m.funcs[func].body.push(old[i].clone())
+    }
+}
+
+priv fn dropped(move node: Node) -> Node { Node { op: 0x1A, operands: [move node] } }
+
+/// Makes a valid module invalid, so that validation fails with `code`. Values are the first ones past a
+/// limit where there is one, because that is where a wrong check shows.
+priv fn break_module(mut rng: std.rand.Rng, mut m: Guest, code: u64) {
+    let zero = constant_node(.I32, 0)
+    let far = rng.below(3)
+    let types = m.types.len()
+    let funcs = m.funcs.len()
+    let func = rng.below(funcs)
+    match code {
+        1 => {
+            let node = match rng.below(3) {
+                // The wrong type, no operand, and an operand that nothing takes.
+                0 => dropped(unary_node(0x45, constant_node(.I64, 0)))
+                1 => dropped(Node { op: 0x6A })
+                _ => zero
+            }
+            plant(mut rng, mut m, func, move node)
+        }
+        2 => if !m.tables.is_empty() && far == 0 {
+            plant(mut rng, mut m, func, Node { op: 0x11, imm: types, operands: [move zero] })
+        } else {
+            m.funcs[func].type = types + far
+        }
+        3 => match far {
+            0 => m.start = .Some(funcs)
+            1 if !m.tables.is_empty() => m.elements.push(Segment { offset: 0, bytes: [funcs.to_u8()] })
+            _ => plant(mut rng, mut m, func, Node { op: 0x10, imm: funcs + far })
+        }
+        4 => {
+            m.tables.clear()
+            plant(mut rng, mut m, func, Node { op: 0x11, imm: 0, operands: [move zero] })
+        }
+        5 => {
+            m.memories.clear()
+            plant(mut rng, mut m, func, dropped(Node { op: 0x3F }))
+        }
+        6 => plant(mut rng, mut m, func, dropped(Node { op: 0x23, imm: m.globals.len() + far }))
+        7 => {
+            let locals = m.types[m.funcs[func].type].params.len()
+            for (count, _) in m.funcs[func].locals { locals += count.to_u64() }
+            plant(mut rng, mut m, func, dropped(Node { op: 0x20, imm: locals + far }))
+        }
+        // The function itself is label 0.
+        8 => plant(mut rng, mut m, func, Node { op: 0x0C, imm: 1 + far })
+        9 => m.types.push(hematome.wasm.FuncType { params: [], results: [.I32, .I32] })
+        10 => {
+            if m.memories.is_empty() { m.memories.push(hematome.wasm.Bounds { min: 1, max: .None }) }
+            plant(mut rng, mut m, func, dropped(Node { op: 0x28, align: 3, operands: [move zero] }))
+        }
+        11 => {
+            let global = m.globals.len()
+            m.globals.push(GuestGlobal { type: hematome.wasm.GlobalType { value: .I32, mutable: false }, init: zero.clone() })
+            plant(mut rng, mut m, func, Node { op: 0x24, imm: global, operands: [move zero] })
+        }
+        12 => m.globals.push(GuestGlobal { type: hematome.wasm.GlobalType { value: .I32, mutable: true }, init: unary_node(0x45, zero) })
+        13 => m.exports = 2 + far
+        14 => m.tables = Vec.filled(2, hematome.wasm.Bounds { min: 0, max: .None })
+        15 => m.memories = Vec.filled(2, hematome.wasm.Bounds { min: 0, max: .None })
+        16 => {
+            let bad = hematome.wasm.Bounds { min: 5, max: .Some(4 - far.to_u32()) }
+            if far == 0 { m.tables = [bad] } else { m.memories = [bad] }
+        }
+        17 => m.memories = [hematome.wasm.Bounds { min: if far == 0 { 1 } else { 65537 }, max: .Some(65537) }]
+        _ => {
+            m.types.push(hematome.wasm.FuncType { params: [.I32], results: [] })
+            m.funcs.push(GuestFunc { type: types, locals: [], body: [] })
+            m.start = .Some(funcs)
+        }
+    }
+}
+
+/// The start and end of each section, its id and size included.
+priv fn sections_of(module: [u8]) -> Vec<(u64, u64)> {
+    let found: Vec<(u64, u64)> = []
+    let at = 8u64
+    while at < module.len() {
+        let size = 0u64
+        let shift = 0u64
+        let p = at + 1
+        loop {
+            size |= (module[p] & 127).to_u64() << shift
+            shift += 7
+            p += 1
+            if module[p - 1] < 128 { break }
+        }
+        found.push((at, p + size))
+        at = p + size
+    }
+    found
+}
+
+/// Damages the sections of a valid module.
+priv fn break_sections(mut rng: std.rand.Rng, module: [u8]) -> Vec<u8> {
+    let all = sections_of(module)
+    let (start, end) = all[rng.below(all.len())]
+    let out = module[0..start].to_vec()
+    let section = module[start..end]
+    let rest = module[end..]
+    match rng.below(6) {
+        // Twice, not at all, at the end, with another id, with another size, and cut off.
+        0 => {
+            out.push_bytes(section)
+            out.push_bytes(section)
+            out.push_bytes(rest)
+        }
+        1 => out.push_bytes(rest)
+        2 => {
+            out.push_bytes(rest)
+            out.push_bytes(section)
+        }
+        3 => {
+            out.push(rng.below(14).to_u8())
+            out.push_bytes(module[start + 1..])
+        }
+        4 => {
+            out.push_bytes(module[start..])
+            out[start + 1] ^= 1
+        }
+        _ => out.push_bytes(section[0..rng.below(section.len())])
+    }
+    out
+}
+
+/// Changes 1 to 8 bytes after the header.
+priv fn mutate(mut rng: std.rand.Rng, module: [u8]) -> Vec<u8> {
+    let out = module.to_vec()
+    for _ in 0..1 + rng.below(8) {
+        let at = 8 + rng.below(out.len() - 8)
+        out[at] = match rng.below(3) {
+            0 => rng.below(256).to_u8()
+            1 => out[at] ^ (1u64 << rng.below(8)).to_u8()
+            _ => std.u8.wrapping_add(out[at], 1)
+        }
+    }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum Mode { Typed, Mutated, Invalid }
+
+/// What `fuzz` runs for a seed.
+priv struct Subject {
+    mode: Mode
+    case: Case
+    /// The encoded case, or bytes that no tree describes any more.
+    module: Vec<u8>
+    /// True if `module` is the encoded case, so that it can be minimized.
+    tree: bool
+}
+
+/// 70% of the seeds give a typed module, 20% a mutated one, and 10% one with a deliberate error, unless
+/// `only` has the mode.
+priv fn subject(seed: u64, only: Option<Mode>) -> Subject {
+    // Independent of the numbers that `generate` draws.
+    let rng = std.rand.seeded(std.rand.splitmix_word(seed, 1))
+    let share = rng.below(100)
+    let mode = only ?? (if share < 70 { .Typed } else if share < 90 { .Mutated } else { .Invalid })
+    let case = generate(seed)
+    let tree = mode == .Typed || mode == .Invalid && rng.below(4) > 0
+    if mode == .Invalid && tree { break_module(mut rng, mut case.guest, 1 + rng.below(INVALID_CODES)) }
+    let module = encode(case.guest)
+    if !tree { module = if mode == .Mutated { mutate(mut rng, module) } else { break_sections(mut rng, module) } }
+    Subject { mode, case: move case, module: move module, tree }
+}
