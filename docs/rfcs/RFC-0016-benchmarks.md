@@ -46,7 +46,15 @@ Sources and built modules are committed. Each workload checks its result, so a b
 - Memory (P4) is the peak resident size of a process that holds 100 instances minus that of a process that holds none, divided by 100, with guest pages subtracted.
 - Size (P6) is the length of `gzip -9 -n hematome.wasm`.
 
-The unmetered loop is built only in `bench/` and cannot be selected through the public API.
+The unmetered loop is built only in `bench/` and cannot be selected through the public API. It is the package `hematome.unmetered`, a copy of `vm` that `bench/unmetered.mjs` writes by removing the charges. CI fails if the copy is out of date, or if a package other than `bench` names it.
+
+| Metric in the report | Unit | Metric of section 08 |
+|---|---|---|
+| `cold_start` | ns | P1 |
+| `instructions_per_second` | 1/s | P2 |
+| `metering_overhead` | percent | P3 |
+| `memory_per_instance` | bytes | P4, with `tiny`, which has no guest pages |
+| `transcript_per_1000_calls` | bytes | P5 |
 
 ### JSON
 
@@ -81,6 +89,7 @@ A change is reported when runner class and CPU model are equal, the median moved
 
 ## Alternatives Considered
 
+- **A switch for metering in `vm`.** Shorter than a copy. Rejected because the core would then contain a loop that nothing stops.
 - **`blood bench`.** It is the built-in harness. Rejected as the reporter: it has no Wasm mode or matching JSON, and it refuses benchmarks that declare services, which host-call workloads need. Contributors may still use it for local work on kernels.
 - **Dedicated hardware.** Stable numbers. Rejected for v0.1 because of cost and maintenance.
 - **Instruction counts as the metric.** Less noise. Rejected as the main metric because the counters are not available on hosted runners.

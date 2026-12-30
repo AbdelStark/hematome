@@ -1,0 +1,63 @@
+/// What a report says about its origin.
+namespace hematome.bench
+
+pub struct Runner { commit: str, created: str, blood: str, clang: str, class: str, cpu: str, cores: u64, memory_bytes: u64 }
+
+fn Runner.of_this_machine() -> Runner
+needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Problem } {
+    if !output("git", ["status", "--porcelain"])?.is_empty() {
+        std.sys.Stdio.eprintln("bench: there are changes that are not committed, so the report names a commit that it does not belong to")
+    }
+    let (cpu, cores, memory_bytes) = if std.os.target() == .Linux {
+        linux(text_of("/proc/cpuinfo")?, text_of("/proc/meminfo")?)?
+    } else {
+        let lines = output("sysctl", ["-n", "machdep.cpu.brand_string", "hw.ncpu", "hw.memsize"])?.split("\n")
+        if lines.len() != 3 { fail Problem { why: "sysctl does not describe this machine" } }
+        (lines[0].clone(), integer(lines[1])?, integer(lines[2])?)
+    }
+    let clang = std.sys.Env.var("BLOOD_CC") ?? "clang"
+    Runner {
+        commit: output("git", ["rev-parse", "HEAD"])?, created: std.time.format_rfc3339(std.sys.Clock.wall())
+        blood: version(output("blood", ["--version"])?, "blood ")?, clang: version(output(clang, ["--version"])?, "clang version ")?
+        class: std.sys.Env.var("BENCH_RUNNER") ?? "local", cpu: move cpu, cores, memory_bytes
+    }
+}
+
+/// The word after `name`.
+priv fn version(text: str, name: str) -> str fails { Problem } {
+    let at = text.find(name) ?? fail Problem { why: "no version after \"$name\"" }
+    let rest = text[at + name.len..].clone()
+    let end = rest.find(" ") ?? rest.len
+    "${rest[..end].trim()}"
+}
+
+/// The model of the processor, the number of processors and the size of the memory.
+priv fn linux(cpuinfo: str, meminfo: str) -> (str, u64, u64) fails { Problem } {
+    let (cpu, cores) = ("unknown", 0u64)
+    for line in cpuinfo.split("\n") {
+        if line.starts_with("processor") { cores += 1 }
+        if line.starts_with("model name") { cpu = line[(line.find(": ") ?? fail Problem { why: "/proc/cpuinfo has another form" }) + 2..].clone() }
+    }
+    for line in meminfo.split("\n") {
+        if line.starts_with("MemTotal:") {
+            let kib = std.text.strip_suffix(line["MemTotal:".len..].trim(), " kB") ?? fail Problem { why: "/proc/meminfo has another unit" }
+            return (cpu, cores, integer(kib)? * 1024)
+        }
+    }
+    fail Problem { why: "/proc/meminfo has no total" }
+}
+
+priv fn integer(text: str) -> u64 fails { Problem } { std.text.parse_u64(text.trim()) catch { _ => fail Problem { why: "not a number: $text" } } }
+
+/// What a command prints, without the space around it.
+priv fn output(program: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError, Problem } {
+    let command = std.sys.command(program)
+    for a in args { std.sys.arg(mut command, a) }
+    let result = std.sys.Process.run_status(command)?
+    if result.status != (.Code { code: 0 }) { fail Problem { why: "$program failed: ${result.stderr.trim()}" } }
+    result.stdout.trim().clone()
+}
+
+pub fn Runner.json(r: Runner) -> str {
+    "  \"commit\": ${hematome.sandbox.json_text(r.commit)},\n  \"created\": ${hematome.sandbox.json_text(r.created)},\n  \"toolchain\": {\"blood\": ${hematome.sandbox.json_text(r.blood)}, \"clang\": ${hematome.sandbox.json_text(r.clang)}},\n  \"runner\": {\"class\": ${hematome.sandbox.json_text(r.class)}, \"cpu\": ${hematome.sandbox.json_text(r.cpu)}, \"cores\": ${r.cores}, \"memory_bytes\": ${r.memory_bytes}},\n"
+}

@@ -1,0 +1,33 @@
+/// The numbers of a report. All of them are integers, so that they print the same everywhere.
+namespace hematome.bench
+
+/// The samples of one metric. `hundredths` says that the unit is 1/100 of `unit`.
+pub struct Metric { id: str, metric: str, unit: str, warmup: u64, samples: Vec<i64>, hundredths: bool = false, fuel: u64 }
+
+/// The quartile `q` of sorted samples, with interpolation between the two nearest ones.
+priv fn quartile(sorted: [i64], q: u64) -> i64 {
+    let at = q * (sorted.len() - 1)
+    let (low, part) = (at / 4, (at % 4).to_i64())
+    if part == 0 { return sorted[low] }
+    sorted[low] + (sorted[low + 1] - sorted[low]) * part / 4
+}
+
+priv fn number(n: i64, hundredths: bool) -> str {
+    if !hundredths { return "$n" }
+    let size = n.unsigned_abs()
+    "${if n < 0 { "-" } else { "" }}${size / 100}.${size % 100 / 10}${size % 10}"
+}
+
+pub fn Metric.json(m: Metric) -> str {
+    let sorted = m.samples.clone()
+    sorted.sort()
+    let q: Vec<str> = [number(quartile(sorted, i), m.hundredths) for i in [1u64, 2, 3]]
+    "{\"id\": \"${m.id}\", \"metric\": \"${m.metric}\", \"unit\": \"${m.unit}\", \"warmup\": ${m.warmup}, \"samples\": ${sorted.len()}, \"median\": ${q[1]}, \"q1\": ${q[0]}, \"q3\": ${q[2]}, \"fuel\": ${m.fuel}}"
+}
+
+priv fn report(r: Runner, results: [Metric]) -> str {
+    let text = "{\n  \"schema\": \"hematome.bench/1\",\n${r.json()}  \"target\": \"native\",\n  \"results\": [\n"
+    text.push(std.text.join(["    ${m.json()}" for m in results], ",\n"))
+    text.push("\n  ]\n}\n")
+    text
+}

@@ -1,4 +1,4 @@
-/// The guests that are measured. `workloads.mjs` builds them and writes `workloads.json`.
+/// The guests that are measured, and how one runs. `workloads.mjs` builds them and writes `workloads.json`.
 namespace hematome.bench
 
 const DIR: str = "bench/workloads"
@@ -10,35 +10,60 @@ priv struct Workload { id: str, args: Vec<str>, fuel: u64, result: str, reduced:
 @derive(std.Json)
 priv struct Reduced { args: Vec<str>, result: str, steps: u64, fuel_left: u64 }
 
-priv fn workloads() -> Vec<Workload> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    std.json.decode<Vec<Workload>>(std.sys.Fs.read_text("$DIR.json")?)?
+priv fn workloads() -> Vec<Workload> needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let text = text_of("$DIR.json")?
+    std.json.decode<Vec<Workload>>(text) catch { e => fail Problem { why: "$DIR.json: $e" } }
 }
 
-/// A workload that is ready to run. Its host is in memory.
-priv struct Loaded { program: hematome.sandbox.Program, config: hematome.sandbox.Config }
+fn text_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let bytes = std.sys.Fs.read(path)?
+    std.text.from_utf8_slice(bytes) catch { _ => fail Problem { why: "$path is no UTF-8" } }
+}
 
-priv fn load(w: Workload) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError, hematome.cap.ManifestError, hematome.sandbox.LoadError } {
-    let config = hematome.sandbox.Config.new(hematome.cap.Manifest.parse(std.sys.Fs.read("$DIR/manifest.json")?)?)
+/// A workload that is ready to run.
+priv struct Loaded { module: Vec<u8>, program: hematome.sandbox.Program, config: hematome.sandbox.Config }
+
+priv fn load(w: Workload) -> Loaded needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let bytes = std.sys.Fs.read("$DIR/manifest.json")?
+    let manifest = hematome.cap.Manifest.parse(bytes) catch { e => fail Problem { why: "manifest.json: $e" } }
+    let config = hematome.sandbox.Config.new(move manifest)
     config.limits.fuel = w.fuel
-    Loaded { program: hematome.sandbox.load(std.sys.Fs.read("$DIR/${w.id}.wasm")?, config)?, config: move config }
+    let module = std.sys.Fs.read("$DIR/${w.id}.wasm")?
+    Loaded { program: program(w, module, config)?, module: move module, config: move config }
 }
 
-priv fn run(l: Loaded, args: [str]) -> hematome.sandbox.Outcome fails { hematome.sandbox.InvokeError } {
-    let values: Vec<hematome.vm.Value> = [hematome.vm.Value.parse(a) ?? assert false for a in args]
+fn program(w: Workload, module: [u8], config: hematome.sandbox.Config) -> hematome.sandbox.Program fails { Problem } {
+    hematome.sandbox.load(module, config) catch { e => fail Problem { why: "${w.id}: ${e.message()}" } }
+}
+
+priv fn run(p: hematome.sandbox.Program, config: hematome.sandbox.Config, args: [str]) -> hematome.sandbox.Outcome fails { Problem } {
+    let (outcome, _) = hosted(p, config, args, false)?
+    move outcome
+}
+
+/// A run with a clock and one file in memory, and the size of its transcript if it has one.
+priv fn hosted(p: hematome.sandbox.Program, config: hematome.sandbox.Config, args: [str], recorded: bool) -> (hematome.sandbox.Outcome, u64)
+fails { Problem } {
     let input: Vec<hematome.cap.MemoryFile> = [hematome.cap.MemoryFile { mount: 0, path: std.bytes.of_str("input"), bytes: Vec.filled(64, 1u8) }]
     let files = std.sync.Mutex.new(move input)
-    let outcome = try hosted(l, values, files)
+    let result = try with_files(p, config, args, recorded, files)
     let _ = std.sync.Mutex.into_inner(move files)
-    outcome?
+    result?
 }
 
-priv fn hosted(l: Loaded, args: [hematome.vm.Value], files: std.sync.Mutex<Vec<hematome.cap.MemoryFile>>) -> hematome.sandbox.Outcome
-fails { hematome.sandbox.InvokeError } {
-    let m: view hematome.cap.Manifest = l.config.manifest
-    provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(l.config.limits.fuel) } {
+priv fn with_files(
+    p: hematome.sandbox.Program, config: hematome.sandbox.Config, args: [str], recorded: bool, files: std.sync.Mutex<Vec<hematome.cap.MemoryFile>>
+) -> (hematome.sandbox.Outcome, u64) fails { Problem } {
+    let values: Vec<hematome.vm.Value> = [hematome.vm.Value.parse(a) ?? assert false for a in args]
+    let m: view hematome.cap.Manifest = config.manifest
+    provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) } {
         provide {
             hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(m), hematome.cap.FsStore.Memory(files), hematome.cap.Fs.Policed(m)
-        } { l.program.invoke("run", args)? }
+        } {
+            if !recorded { return (p.invoke("run", values) catch { e => fail Problem { why: "a workload cannot be called: $e" } }, 0) }
+            let (outcome, transcript) = p.invoke_recorded("run", values) catch { e => fail Problem { why: "a workload cannot be called: $e" } }
+            (move outcome, transcript.encode().len())
+        }
     }
 }
 
