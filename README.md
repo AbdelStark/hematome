@@ -13,6 +13,7 @@ hematome runs an untrusted WebAssembly module and controls everything that the m
 > The project is pre-alpha and cannot run a module yet. It is not a security boundary: do not use it to isolate hostile code. See [SECURITY.md](SECURITY.md).
 
 - [SPEC.md](SPEC.md): the specification, its RFCs and the deviations from the [product requirements](PRD.md)
+- [Website](https://abdelstark.github.io/hematome/): a demo in the browser, guides and the specification
 - [IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md): the work items and their order
 - [CONTRIBUTING.md](CONTRIBUTING.md): workflow, gates and core rules
 

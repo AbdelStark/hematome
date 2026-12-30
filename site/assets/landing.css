@@ -1,0 +1,82 @@
+.landing main > section { padding: clamp(3rem, 6vw, 5.5rem) var(--gutter); max-width: 100rem; margin: 0 auto; }
+.landing h2 { font-size: clamp(1.7rem, 1.2rem + 1.8vw, 2.7rem); }
+.landing h3 { font-size: 1.125rem; letter-spacing: -.01em; }
+.landing main p { max-width: 38rem; }
+.small { font-size: .875rem; line-height: 1.5; }
+
+.landing main > .hero { display: grid; grid-template-columns: minmax(19rem, 3.6fr) minmax(0, 6.4fr) minmax(13rem, 2.2fr); gap: 2rem clamp(1.5rem, 3vw, 3.5rem); align-items: center; padding-block: clamp(1.5rem, 3vw, 2.75rem); }
+.hero h1 { font-size: clamp(2.3rem, 1.3rem + 2vw, 3.4rem); line-height: 1; margin-bottom: 1.25rem; }
+.attempts { border: 0; padding: 0; margin: 1.5rem 0 1rem; }
+.attempts legend { font-weight: 700; font-size: 1.125rem; padding: 0; margin-bottom: .4rem; }
+.attempts label { display: flex; align-items: center; gap: .7rem; padding: .3rem 0; cursor: pointer; }
+.attempts input { appearance: none; width: 1rem; height: 1rem; margin: 0; border: 2px solid var(--structure); border-radius: 50%; flex: none; }
+.attempts input:checked { background: radial-gradient(circle, var(--structure) 45%, transparent 50%); }
+.attempts label:hover span, .attempts input:checked + span { text-decoration: underline; text-decoration-color: var(--structure); text-underline-offset: .25em; }
+
+.body { position: relative; }
+.skin { display: block; width: 100%; max-height: min(44rem, 82vh); overflow: visible; }
+.skin .ring { fill: none; stroke: var(--structure); stroke-width: 16; }
+.skin .live { fill: var(--live); }
+.skin .disc { stroke: var(--ground); stroke-width: 1.5; }
+.skin .fuel { fill: var(--bruise-3); }
+.skin .band { fill: var(--bruise-1); fill-opacity: .13; stroke: var(--bruise-1); stroke-opacity: .5; }
+.skin .memory { fill: var(--bruise-5); }
+.skin .slots { fill: var(--bruise-1); }
+.skin .depth { fill: var(--bruise-4); }
+.skin .tick { stroke: var(--text); stroke-width: 2; opacity: .45; }
+.ending { position: absolute; inset: 41% auto auto 47%; transform: translate(-50%, -50%); width: max-content; max-width: 58%; text-align: center; font-weight: 600; line-height: 1.3; background: color-mix(in srgb, var(--ground) 84%, transparent); border-radius: 1.5rem; padding: .8rem 1rem; }
+.ending .code { font: 500 .875rem/1.4 var(--font-mono); margin: 0 auto .4rem; }
+.gauges h2, .steps h2 { font-size: 1.25rem; margin-bottom: .5rem; }
+.gauges dl { margin: 1.25rem 0; font: 400 .8125rem/1.45 var(--font-mono); }
+.gauges dl div { display: grid; grid-template-columns: 1rem 1fr; gap: 0 .7rem; padding: .5rem 0; border-top: 1px solid var(--rule); }
+.gauges dt::before { content: ""; }
+.gauges i { width: 1rem; height: 1rem; border-radius: 50%; margin-top: .15rem; grid-row: span 2; border: 1px solid var(--text); }
+.gauges i.fuel { background: var(--bruise-3); } .gauges i.memory { background: var(--bruise-5); } .gauges i.slots { background: var(--bruise-1); } .gauges i.depth { background: var(--bruise-4); }
+.gauges dd { margin: 0; color: var(--quiet); }
+.inputs { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; font: 400 .8125rem/1.4 var(--font-mono); }
+.inputs input { display: block; width: 100%; margin-top: .25rem; }
+.inputs button { grid-column: 1 / -1; }
+
+.landing main > .steps { padding-block: 1.5rem 3rem; }
+.scrub { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem 2rem; align-items: center; }
+.controls { display: flex; gap: .75rem; align-items: center; }
+.controls input { flex: 1; min-width: 0; accent-color: var(--structure); height: 2.5rem; }
+.log { font: 400 .8125rem/1.4 var(--font-mono); font-variant-numeric: tabular-nums; margin-top: .75rem; }
+.log td { height: 2.2rem; white-space: nowrap; }
+.log tr[aria-current] { background: var(--bruise-3); color: var(--paper); }
+.log td:first-child, .log th:first-child { padding-left: .75rem; }
+.log .stop td { white-space: normal; font-weight: 700; }
+.hash { margin-top: 1rem; font-family: var(--font-mono); font-size: .8125rem; max-width: none !important; overflow-wrap: anywhere; }
+
+.compare > p { margin-top: 1.25rem; }
+.twin { display: grid; grid-template-columns: 1fr 1fr; margin: 2.5rem 0; max-width: 58rem; padding-right: 4%; }
+.twin > div { border: 6px solid var(--structure); border-radius: 50%; aspect-ratio: 1; display: grid; align-content: center; justify-items: center; text-align: center; padding: 13%; gap: .6rem; }
+.twin > div { margin-right: -4%; margin-left: 0; }
+.twin > div + div { margin: 0 -4% 0 0; }
+.twin p { max-width: 17rem; }
+.proven ol { list-style: none; padding: 0; margin: 2.5rem 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem clamp(2rem, 6vw, 6rem); max-width: 72rem; }
+.proven h3 { font-size: 1.5rem; margin-bottom: .5rem; }
+.proven code { color: var(--structure); }
+.grants { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem clamp(2rem, 6vw, 6rem); align-items: center; }
+.grants p { margin-top: 1rem; }
+.grants pre { border-radius: 2rem; padding: 1.75rem 2rem; background: var(--bruise-3); color: var(--paper); }
+.columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem clamp(2rem, 6vw, 6rem); margin: 2rem 0 2.5rem; max-width: 72rem; }
+.columns ul { padding-left: 1.1rem; margin-top: .75rem; }
+.columns li { margin-top: .4rem; }
+.state .button { margin: 0 .5rem .5rem 0; border-radius: 2rem; }
+@media (max-width: 75rem) {
+  .landing main > .hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: start; }
+  .gauges { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1.4fr; gap: 0 2rem; }
+  .gauges dl { grid-column: 2; grid-row: 1 / 6; margin: 0; }
+}
+@media (max-width: 52rem) {
+  .landing main > .hero, .grants, .columns, .proven ol, .scrub { grid-template-columns: minmax(0, 1fr); }
+  .gauges { display: block; }
+  .gauges dl { margin: 1rem 0; }
+  .ending { max-width: 66%; font-size: .9375rem; }
+  .twin { grid-template-columns: minmax(0, 1fr); max-width: 24rem; }
+  .twin > div { margin-right: 0; }
+  .twin > div + div { margin: -12% 0 0; }
+  .log { font-size: .75rem; }
+  .log td, .log th { min-width: 0; padding-right: .8rem; }
+}

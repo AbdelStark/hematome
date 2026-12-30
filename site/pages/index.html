@@ -1,0 +1,109 @@
+<section class="hero" id="escape" aria-labelledby="title">
+<div class="lead">
+<h1 id="title">Let it run. <br>Keep it under the skin.</h1>
+<p>hematome is a WebAssembly interpreter that stops a program at the first limit it hits, at the same instruction every time. It is written in Blood and compared, step by step, with a Lean 4 model.</p>
+<fieldset class="attempts" id="attempts"><legend>Try to escape</legend>
+<label><input type="radio" name="attempt" value="fuel" checked><span>Outlast the budget</span></label>
+<label><input type="radio" name="attempt" value="memory-end"><span>Reach past the end of memory</span></label>
+<label><input type="radio" name="attempt" value="grow-limit"><span>Grow beyond the page limit</span></label>
+<label><input type="radio" name="attempt" value="depth"><span>Call yourself forever</span></label>
+<label><input type="radio" name="attempt" value="slots"><span>Fill the value stack</span></label>
+<label><input type="radio" name="attempt" value="table-type"><span>Call a function as another type</span></label>
+<label><input type="radio" name="attempt" value="host-none"><span>Ask the host for something</span></label>
+<label><input type="radio" name="attempt" value="grow"><span>Behave</span></label>
+</fieldset>
+<p class="quiet small">This is not a security boundary. The guests are test modules from the repository, and they run inside hematome, inside your browser.</p>
+</div>
+
+<div class="body">
+<svg class="skin" id="skin" viewBox="-320 -320 640 640" role="img" aria-labelledby="skin-text">
+<title id="skin-text">A closed ring with four nested discs, one for each resource of the running guest.</title>
+<g id="bruise"></g>
+<g id="ticks"></g>
+<circle class="ring" r="304"/>
+<circle class="live" id="live" r="17" cx="0" cy="-262"/>
+</svg>
+<div class="ending" id="ending" aria-live="polite"><p class="code">not run yet</p><p>This drawing needs JavaScript and WebAssembly. The rest of the site does not.</p></div>
+</div>
+
+<div class="gauges">
+<h2>How close it came</h2>
+<p class="quiet small">The ring is the limit. Each disc is a resource, on a log scale. The red disc is the guest, at the instruction it has just run.</p>
+<dl id="gauges"></dl>
+<div class="inputs">
+<label>Argument <input type="text" inputmode="numeric" id="argument" value="9" autocomplete="off"></label>
+<label>Fuel <input type="text" inputmode="numeric" id="fuel" value="40" autocomplete="off"></label>
+<button type="button" id="run">Run</button>
+</div>
+<p class="small" id="problem" role="alert"></p>
+</div>
+</section>
+
+<section class="steps" aria-labelledby="steps-title">
+<div class="scrub">
+<h2 id="steps-title">Every step, on the record</h2>
+<div class="controls"><button type="button" id="back" aria-label="Previous step">&lt;</button><input type="range" id="step" min="0" max="0" value="0" aria-label="Step"><button type="button" id="forward" aria-label="Next step">&gt;</button></div>
+</div>
+<div class="table" tabindex="0" role="region" aria-label="Steps around the current one">
+<table class="log"><thead><tr><th scope="col">Step</th><th scope="col">Instruction</th><th scope="col">Top of stack</th><th scope="col">Wrote</th><th scope="col">Fuel left</th></tr></thead><tbody id="log"><tr><td colspan="5">Run a guest to see its steps.</td></tr></tbody></table>
+</div>
+<p class="hash small" id="hash"></p>
+</section>
+
+<section class="compare" aria-labelledby="compare-title">
+<h2 id="compare-title">Two machines, one trace</h2>
+<div class="twin">
+<div><h3>The Lean 4 model</h3><p>An executable definition of the machine. Its theorems are checked by Lean, with no <code>sorry</code>.</p></div>
+<div><h3>The Blood machine</h3><p>The interpreter above. It has no imports, so it can compute but not act. It is tested, not proven.</p></div>
+</div>
+<p>Both write a 64-byte record for each step. The repository keeps traces of the model, and the Blood machine must produce the same bytes. When you run an attempt with its original inputs, this page hashes the trace and compares it with the model's.</p>
+<p>The WebAssembly specification tests are a second check. The machine runs 3,334 of the 3,407 integer assertions that the project retains, and <a href="docs/parity.html">the other 73 are listed with their reasons</a>.</p>
+</section>
+
+<section class="proven" aria-labelledby="proven-title">
+<h2 id="proven-title">What is proven about the model</h2>
+<ol>
+<li><h3>No instruction is free.</h3><p>Fuel goes down with every step, whatever the host answers.</p><code>step_fuel_lt</code></li>
+<li><h3>Every run ends.</h3><p>It takes at most as many steps as it has fuel, and then it returns or traps.</p><code>run_halts</code></li>
+<li><h3>Memory stays in bounds.</h3><p>A step touches guest memory only inside its size. Bytes that it does not write keep their value.</p><code>step_mem_safe</code></li>
+<li><h3>A refusal tells the guest nothing.</h3><p>If two hosts differ only in what they would have answered to denied requests, the runs are equal.</p><code>denied_noninterference</code></li>
+</ol>
+<p><a href="docs/what-is-proven.html">Read what these theorems leave out</a>. That list matters as much as this one.</p>
+</section>
+
+<section class="grants" aria-labelledby="grants-title">
+<div>
+<h2 id="grants-title">Next: nothing leaves unless you granted it</h2>
+<p>Today every host call is refused. The planned manifest lists each host, folder and secret that a guest may use, and the default stays denial. This format is specified and not implemented.</p>
+<p><a href="docs/rfcs/RFC-0006-capability-manifest-and-policy.html">Read the manifest design</a></p>
+</div>
+<pre tabindex="0"><code>{
+  "schema": "hematome.manifest/1",
+  "limits": {"fuel": 100000000},
+  "net": {"allow": [{
+    "scheme": "https",
+    "host": "api.example.com",
+    "port": 443,
+    "methods": ["GET"],
+    "path_prefix": "/v1/"
+  }]},
+  "clock": {"mode": "virtual"}
+}</code></pre>
+</section>
+
+<section class="state" aria-labelledby="state-title">
+<h2 id="state-title">Where it stands</h2>
+<div class="columns">
+<div><h3>Works today</h3><ul>
+<li>Decoder, validator and interpreter for integer WebAssembly</li>
+<li>Limits on fuel, memory, call depth, value slots and host calls</li>
+<li>The Lean model, its proofs and the trace comparison</li>
+</ul></div>
+<div><h3>Not built yet</h3><ul>
+<li>Manifests, files, network, clock and secrets</li>
+<li>Recorded runs and offline replay</li>
+<li>The embedding API and the <code>hematome</code> command</li>
+</ul></div>
+</div>
+<p><a class="button main" href="docs/start.html">Build it from source</a> <a class="button" href="docs/status.html">Full status</a></p>
+</section>

@@ -1,0 +1,87 @@
+/// The demo on the project page: runs a module in the interpreter and returns its step trace.
+///
+/// It is not the session interface of RFC-0013. No capability is linked, so every host call is denied.
+namespace hematome.site
+
+/// Refuses every host call. The machine charges for the call and checks its buffers first, so
+/// `functions` has the name of each import.
+layer HostBus.Deny(functions: view [str]): hematome.vm.HostBus {
+    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { buffers_of(functions[import], args) }
+    fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult {
+        .Trap { code: .CapabilityDenied }
+    }
+}
+
+fn range(args: [u64], at: u64) -> hematome.vm.Range {
+    hematome.vm.Range { addr: args[at].to_u32(), len: args[at + 1].to_u32() }
+}
+
+/// The buffers of RFC-0005. A function with another name or type has none.
+fn buffers_of(name: str, args: [u64]) -> hematome.vm.Buffers {
+    let none = hematome.vm.Range { addr: 0, len: 0 }
+    match name {
+        "net_send" if args.len() == 4 => hematome.vm.Buffers { inputs: [range(args, 0), none], output: range(args, 2) }
+        "fs_read" | "fs_list" if args.len() == 5 => {
+            hematome.vm.Buffers { inputs: [range(args, 0), none], output: range(args, 3) }
+        }
+        "fs_write" if args.len() == 6 => hematome.vm.Buffers { inputs: [range(args, 0), range(args, 3)] }
+        "secret_open" if args.len() == 2 => hematome.vm.Buffers { inputs: [range(args, 0), none] }
+        "secret_sign" if args.len() == 5 => {
+            hematome.vm.Buffers { inputs: [range(args, 1), none], output: range(args, 3) }
+        }
+        _ => hematome.vm.Buffers {}
+    }
+}
+
+/// Set in the result of `hmsite_run` when the module did not start.
+const REFUSED: u64 = 0x100000000
+
+/// Runs the export `run` of `module` with one argument, and copies the start of the trace to `out`.
+///
+/// Returns the length of the whole trace. If the module is refused, returns `REFUSED` plus a reason:
+/// 0x100 and the code of the decoder, 0x200 and the code of the validator, 0x300 for too much memory
+/// at the start, or 0x400 if there is no `run` or its parameters do not fit.
+@export("hmsite_run")
+pub fn run(module: [u8], argument: u64, fuel: u64, mut out: [u8]) -> u64 {
+    let trace = try { trace_of(module, argument, fuel)? } catch {
+        hematome.wasm.DecodeError { code, .. } => return REFUSED + 0x100 + code.code().to_u64()
+        hematome.wasm.ValidationError { code, .. } => return REFUSED + 0x200 + code.code().to_u64()
+        hematome.vm.MemoryTooLarge { .. } => return REFUSED + 0x300
+        NoEntry { .. } => return REFUSED + 0x400
+    }
+    let n = if trace.len() < out.len() { trace.len() } else { out.len() }
+    for i in 0..n { out[i] = trace[i] }
+    trace.len()
+}
+
+struct NoEntry {}
+
+fn trace_of(module: [u8], argument: u64, fuel: u64) -> Vec<u8>
+    fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, hematome.vm.MemoryTooLarge, NoEntry }
+{
+    let v = hematome.wasm.validate(hematome.wasm.decode(module)?)?
+    let found: Option<u32> = .None
+    for e in v.module().exports { if e.name == "run" && e.kind == .Func { found = .Some(e.index) } }
+    let .Some(func) = found else { fail NoEntry {} }
+    let params = v.module().types[v.signatures()[func]].params.len()
+    if params > 1 || func < v.imported() { fail NoEntry {} }
+    let .Some(functions) = names(v.module()) else { fail NoEntry {} }
+    let args: Vec<u64> = if params == 1 { [argument] } else { [] }
+    let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel }, [])?
+    let trace = hematome.vm.Trace.new(module, false)
+    provide { HostBus.Deny(functions.view_of()) } {
+        let stop = m.initialize_traced(v, mut trace)
+        if stop == .Finished { stop = m.invoke_traced(v, func, args, mut trace) }
+        trace.finish(m, v, stop)
+    }
+}
+
+/// The names of the imports, or None if one is not a function.
+fn names(module: hematome.wasm.Module) -> Option<Vec<str>> {
+    let found: Vec<str> = []
+    for i in module.imports {
+        let .Func { .. } = i.kind else { return .None }
+        found.push(i.field.clone())
+    }
+    .Some(found)
+}

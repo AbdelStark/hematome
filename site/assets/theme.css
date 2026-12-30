@@ -1,0 +1,5 @@
+/* hematome: a bruise has a full colour range, and the skin stays closed. */
+::selection { background: var(--bruise-3); color: var(--paper); }
+.docs .warning { background: linear-gradient(90deg, var(--bruise-3), transparent 60%); }
+.menu li a[aria-current] { border-radius: 1rem; }
+article li::marker { color: var(--structure); }
