@@ -2,6 +2,27 @@
 
 [RFC-0012](../docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md) and [07-testing-strategy](../docs/spec/07-testing-strategy.md) describe what is tested and why.
 
+## Conformance
+
+```sh
+node parity/corpus.mjs
+blood run parity -- conformance
+```
+
+The second command runs the converted corpus with the decoder, the validator and the machine. It prints each command that did not do what its script says, as `SCRIPT.wast:LINE: REASON`, and fails if there is one. It also fails if the number of assertions that passed or were skipped is not the `retained` total of [`corpus.json`](corpus.json).
+
+A refusal counts only if it has the right reason: a module with floats must fail with `UnsupportedFloat`, and an invalid module must pass the decoder. The texts of traps map to the trap codes of [RFC-0003](../docs/rfcs/RFC-0003-interpreter-and-trap-model.md); `call stack exhausted` is trap 9 or 10.
+
+[`link.blood`](link.blood) links modules with each other and with `spectest`. It exists only for this runner. Core packages cannot use it, because `tools/core-purity.mjs` allows them to depend on core packages only.
+
+[`skipped.json`](skipped.json) lists the commands that do not run, by script and line, with the reason. They contain 73 of the 3,407 retained assertions:
+
+| Script | Assertions | Reason |
+|---|---|---|
+| `imports` | 34 | They import from the module `test`, which has floats |
+| `linking`, `elem` | 38 | They need a memory, a table or a mutable global that two instances share |
+| `binary` | 1 | The malformed module also has a float type, which is refused first |
+
 ## Corpus
 
 The WebAssembly 1.0 test suite is the check that is independent of both hematome implementations.

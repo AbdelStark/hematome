@@ -1,0 +1,209 @@
+/// Runs the scripts that `parity/corpus.mjs` converts. It touches neither files nor output, so that
+/// it can also run as WebAssembly.
+namespace hematome.parity
+
+/// An `i32` or `i64`. The value is unsigned decimal text.
+@derive(std.Json)
+priv struct Constant { type: str, value: str = "" }
+
+@derive(std.Json)
+priv struct Action {
+    type: str
+    module: Option<str> = .None
+    field: str
+    args: Vec<Constant> = []
+}
+
+@derive(std.Json)
+priv struct Command {
+    type: str
+    line: u64
+    class: str = ""
+    name: Option<str> = .None
+    filename: Option<str> = .None
+    text: str = ""
+    r#as: str = ""
+    action: Option<Action> = .None
+    expected: Vec<Constant> = []
+}
+
+@derive(std.Json)
+priv struct Script { source_filename: str, commands: Vec<Command> }
+
+/// Commands of one script that are not run, by line.
+@derive(std.Json)
+pub struct Skipped { pub reason: str, pub lines: Vec<u64> }
+
+pub struct Report {
+    /// Assertions about float-free modules that hold, and those that were skipped.
+    pub passed: u64 = 0
+    pub skipped: u64 = 0
+    /// Modules with floats that were refused for that reason.
+    pub refused: u64 = 0
+    /// Each starts with the line.
+    pub failures: Vec<str> = []
+}
+
+/// The instances of a script by their names in it. A module that is not loaded has no instance.
+priv struct Names { last: Option<u64>, named: Map<str, u64> }
+
+priv fn instance(names: Names, module: Option<str>) -> Option<u64> {
+    match module { .Some(name) => names.named.lookup(name), .None => names.last }
+}
+
+/// Whether the text of a trap in the test suite means `code`. The suite shortens some texts.
+priv fn names_trap(text: str, code: hematome.vm.Trap) -> bool {
+    match code {
+        .Unreachable => text == "unreachable"
+        .IntegerDivideByZero => text == "integer divide by zero"
+        .IntegerOverflow => text == "integer overflow"
+        .MemoryOutOfBounds => text == "out of bounds memory access" || text == "data segment does not fit"
+        .TableOutOfBounds => text == "undefined" || text == "undefined element" || text == "elements segment does not fit"
+        .UninitializedElement => text.starts_with("uninitialized")
+        .IndirectCallTypeMismatch => text == "indirect call"
+        .CallDepthExceeded | .ValueStackExceeded => text == "call stack exhausted"
+        _ => false
+    }
+}
+
+/// Why a command did not do what the script says.
+priv struct Mismatch { what: str }
+
+priv fn perform(w: World, names: Names, action: Action) -> Result<Option<u64>, hematome.vm.Trap> fails { Mismatch } {
+    let .Some(at) = instance(names, action.module) else { fail Mismatch { what: "its module is not loaded" } }
+    match find(w, at, action.field) {
+        .Some(.Global { value, .. }) if action.type == "get" => .Ok(.Some(value))
+        .Some(.Func { link, .. }) if action.type == "invoke" => {
+            let args: Vec<u64> = []
+            for a in action.args { args.push(number(a)?) }
+            match link {
+                .Print => .Ok(.None)
+                .Func { instance, func } => call(w.instances, w.machines, instance, func, args)
+            }
+        }
+        _ => fail Mismatch { what: "no such export" }
+    }
+}
+
+priv fn number(c: Constant) -> u64 fails { Mismatch } {
+    let n = std.num.parse_u64(c.value) catch { _ => fail Mismatch { what: "not a number: ${c.value}" } }
+    if c.type != "i64" && (c.type != "i32" || n >= 1 << 32) { fail Mismatch { what: "not an ${c.type}: $n" } }
+    n
+}
+
+/// Why a module has no instance.
+@derive(Copy, Eq, Show)
+priv enum Refusal {
+    Malformed { code: hematome.wasm.DecodeCode }
+    Invalid { code: hematome.wasm.InvalidCode }
+    Link { error: LinkError }
+    Start { code: hematome.vm.Trap }
+}
+
+priv fn try_load(mut w: World, bytes: [u8], copy: bool) -> Result<u64, Refusal> {
+    try { .Ok(load(mut w, bytes, copy)?) } catch {
+        hematome.wasm.DecodeError { code, .. } => .Err(.Malformed { code })
+        hematome.wasm.ValidationError { code, .. } => .Err(.Invalid { code })
+        StartTrap { code } => .Err(.Start { code })
+        LinkError.UnknownImport => .Err(.Link { error: .UnknownImport })
+        LinkError.IncompatibleImport => .Err(.Link { error: .IncompatibleImport })
+        LinkError.NotLoaded => .Err(.Link { error: .NotLoaded })
+        LinkError.Shared => .Err(.Link { error: .Shared })
+    }
+}
+
+/// Whether a refusal is the one that an assertion asks for.
+priv fn is_expected(r: Refusal, assertion: str, text: str) -> bool {
+    match r {
+        // These say that hematome does not support a module, not that it is malformed.
+        .Malformed { code: .UnsupportedFloat } => false
+        .Malformed { code: .Limit } => assertion == "assert_malformed" && text == "too many locals"
+        .Malformed { .. } => assertion == "assert_malformed"
+        .Invalid { .. } => assertion == "assert_invalid"
+        .Link { error: .UnknownImport } => assertion == "assert_unlinkable" && text == "unknown import"
+        .Link { error: .IncompatibleImport } => assertion == "assert_unlinkable" && text == "incompatible import type"
+        .Link { error: .NotLoaded | .Shared } => false
+        // The suite counts a segment that does not fit as a link error.
+        .Start { code } => (assertion == "assert_unlinkable" || assertion == "assert_uninstantiable") && names_trap(text, code)
+    }
+}
+
+/// Runs one command about a float-free module.
+priv fn run_command(mut w: World, mut names: Names, c: Command, bytes: [u8]) fails { Mismatch } {
+    match c.type {
+        "module" => match try_load(mut w, bytes, false) {
+            .Ok(at) => {
+                names.last = .Some(at)
+                if c.name is .Some(name) { names.named.insert(name.clone(), at) }
+            }
+            .Err(r) => fail Mismatch { what: "refused: $r" }
+        }
+        "register" => {
+            let .Some(at) = instance(names, c.name) else { fail Mismatch { what: "its module is not loaded" } }
+            w.registered.insert(c.r#as.clone(), at)
+        }
+        "assert_malformed" | "assert_invalid" | "assert_unlinkable" | "assert_uninstantiable" => {
+            match try_load(mut w, bytes, c.type == "assert_unlinkable") {
+                .Ok(_) => fail Mismatch { what: "accepted, want: ${c.text}" }
+                .Err(r) => if !is_expected(r, c.type, c.text) { fail Mismatch { what: "refused with $r, want: ${c.text}" } }
+            }
+        }
+        "action" | "assert_return" | "assert_trap" | "assert_exhaustion" => {
+            let .Some(action) = c.action else { fail Mismatch { what: "no action" } }
+            let got = perform(w, names, action)?
+            if c.type == "assert_trap" || c.type == "assert_exhaustion" {
+                if !(got is .Err(code) && names_trap(c.text, code)) { fail Mismatch { what: "$got, want: ${c.text}" } }
+            } else {
+                // An action without an assertion only lists the types of its results.
+                let want: Option<u64> = if c.expected.is_empty() { .None } else if c.type == "action" { got.ok() ?? .None } else { .Some(number(c.expected[0])?) }
+                if got != .Ok(want) { fail Mismatch { what: "$got, want $want" } }
+            }
+        }
+        _ => fail Mismatch { what: "unknown command ${c.type}" }
+    }
+}
+
+/// Runs a script. `modules` has the contents of the files that it names, except those of quoted text.
+pub fn run_script(json: str, modules: Map<str, Vec<u8>>, skipped: [Skipped]) -> Report fails { std.json.Bad } {
+    let script: Script = std.json.decode<Script>(json)?
+    let r = Report {}
+    let w = new_world()
+    let names = Names { last: .None, named: Map.new() }
+    let lines: Vec<u64> = []
+    for s in skipped { for line in s.lines { lines.push(line) } }
+    for line in lines {
+        if !script.commands.any({ c => c.line == line }) { r.failures.push("$line: skipped, but there is no such command") }
+    }
+    let empty: Vec<u8> = []
+    for c in script.commands {
+        let bytes: view Vec<u8> = match c.filename { .Some(f) => modules.get_view(f) ?? empty, .None => empty }
+        if c.type == "module" {
+            names.last = .None
+            if c.name is .Some(name) { let _ = names.named.remove(name) }
+        }
+        if c.class == "text" { continue }
+        if c.filename is .Some(f) && !modules.contains(f) {
+            r.failures.push("${c.line}: $f is missing")
+            continue
+        }
+        if c.class == "float" {
+            if c.filename.is_none() { continue }
+            match try hematome.wasm.decode(bytes.view_of()) {
+                .Err(hematome.wasm.DecodeError { code: .UnsupportedFloat, .. }) => r.refused += 1
+                _ => r.failures.push("${c.line}: not refused for its floats")
+            }
+            continue
+        }
+        let counts = c.type.starts_with("assert_")
+        if lines.contains(c.line) {
+            if counts { r.skipped += 1 }
+            continue
+        }
+        match try run_command(mut w, mut names, c, bytes.view_of()) {
+            .Ok(_) => if counts { r.passed += 1 }
+            .Err(e) => r.failures.push("${c.line}: ${e.what}")
+        }
+    }
+    close(move w)
+    r
+}

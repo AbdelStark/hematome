@@ -1,0 +1,67 @@
+/// The hematome-parity command. `README.md` describes it.
+namespace hematome.parity
+
+const USAGE: str = "usage: blood run parity -- conformance"
+const CORPUS: str = ".cache/corpus/converted"
+
+/// A script as far as its files are concerned.
+@derive(std.Json)
+priv struct FileCommand { filename: Option<str> = .None, class: str = "" }
+
+@derive(std.Json)
+priv struct FileList { commands: Vec<FileCommand> }
+
+/// The part of an entry of `corpus.json` that is used here.
+@derive(Copy, std.Json)
+priv struct Count { retained: u64 }
+
+/// Runs every script of the corpus. Returns whether nothing failed and nothing was left out.
+priv fn conformance() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let skipped = std.json.decode<Map<str, Vec<Skipped>>>(std.sys.Fs.read_text("parity/skipped.json")?)?
+    let files: Vec<str> = [e.name.clone() for e in std.sys.Fs.list(CORPUS)? if e.name.ends_with(".json")]
+    files.sort()
+    let total = Report {}
+    for file in files {
+        let name = std.text.strip_suffix(file, ".json") ?? file
+        let json = std.sys.Fs.read_text("$CORPUS/$file")?
+        let modules: Map<str, Vec<u8>> = Map.new()
+        for c in std.json.decode<FileList>(json)?.commands {
+            if c.filename is .Some(f) && c.class != "text" { modules.insert(f.clone(), std.sys.Fs.read("$CORPUS/$f")?) }
+        }
+        let none: Vec<Skipped> = []
+        let here: view Vec<Skipped> = skipped.get_view(name) ?? none
+        let r = run_script(json, modules, here.view_of())?
+        for f in r.failures { std.sys.Stdio.eprintln("$name.wast:$f") }
+        total.passed += r.passed
+        total.skipped += r.skipped
+        total.refused += r.refused
+        for f in r.failures { total.failures.push(f.clone()) }
+    }
+    std.sys.Stdio.write_out("conformance: ${total.passed} assertions passed, ${total.skipped} skipped, ${total.failures.len()} commands failed, ${total.refused} modules with floats refused\n")?
+    let counts = std.json.decode<Map<str, Count>>(std.sys.Fs.read_text("parity/corpus.json")?)?
+    let .Some(want) = counts.get_view("total") else { fail std.Malformed { at: 0 } }
+    let ran = total.passed + total.skipped
+    if total.failures.is_empty() && ran != want.retained {
+        std.sys.Stdio.eprintln("corpus.json has ${want.retained} retained assertions, but $ran were seen")
+        return false
+    }
+    total.failures.is_empty()
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 1 || args[0] != "conformance" {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    try { if conformance()? { 0 } else { 1 } } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("$path: $kind")
+            1
+        }
+        _ => {
+            std.sys.Stdio.eprintln("a file of the corpus is malformed")
+            1
+        }
+    }
+}

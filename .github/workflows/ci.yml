@@ -118,6 +118,14 @@ jobs:
           echo "$HOME/wabt/bin" >> "$GITHUB_PATH"
       - run: node --test parity/corpus.test.mjs
       - run: node parity/corpus.mjs
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/blood/*.tar.gz
+          key: blood-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/downloads.sha256') }}
+      - run: |
+          tools/install-blood.sh "$HOME/blood"
+          echo "$HOME/blood/toolchain" >> "$GITHUB_PATH"
+      - run: blood run parity -- conformance
 
   wasm-build:
     runs-on: ubuntu-24.04

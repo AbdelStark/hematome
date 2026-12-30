@@ -57,8 +57,9 @@ test('restricts callers', () => {
 })
 
 test('checks manifests', () => {
-  assert.deepEqual(checkManifest('vm/package.blood', 'Package { name: "a.vm", caps: [] }'), [])
-  assert.equal(checkManifest('vm/package.blood', 'Package { name: "a.vm" }').length, 1)
-  assert.equal(checkManifest('vm/package.blood', 'Package { name: "a.vm", caps: [.Fs] }').length, 1)
-  assert.equal(checkManifest('vm/package.blood', 'Package { name: "a.vm", caps: [], ffi: Ffi {} }').length, 1)
+  assert.deepEqual(checkManifest('vm/package.blood', 'Package { name: "hematome.vm", deps: [Dep { name: "hematome.wasm" }], caps: [] }'), [])
+  assert.equal(checkManifest('sandbox/package.blood', 'Package { name: "hematome.sandbox", deps: [Dep { name: "hematome.parity" }], caps: [] }').length, 1)
+  assert.equal(checkManifest('vm/package.blood', 'Package { name: "hematome.vm" }').length, 1)
+  assert.equal(checkManifest('vm/package.blood', 'Package { name: "hematome.vm", caps: [.Fs] }').length, 1)
+  assert.equal(checkManifest('vm/package.blood', 'Package { name: "hematome.vm", caps: [], ffi: Ffi {} }').length, 1)
 })

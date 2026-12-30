@@ -89,6 +89,9 @@ export function checkManifest(file, src) {
   const text = strip(src)
   const found = []
   if (!/\bcaps\s*:\s*\[\s*\]/.test(text)) found.push(`${file}: a core package must declare \`caps: []\``)
+  for (const [, name] of text.matchAll(/\bname\s*:\s*"([^"]*)"/g)) {
+    if (!CORE.some((c) => name === `hematome.${c}`)) found.push(`${file}: a core package must not depend on ${name}`)
+  }
   if (/\b(ffi|allow_ffi)\s*:/.test(text)) found.push(`${file}: a core package must not declare foreign functions`)
   return found
 }
