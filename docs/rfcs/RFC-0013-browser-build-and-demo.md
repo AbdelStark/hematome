@@ -149,13 +149,13 @@ The site is plain HTML, CSS and ES modules. Documentation pages are generated fr
 
 A content security policy in a `meta` element allows only `'self'`, plus `'wasm-unsafe-eval'` for scripts. The page works by keyboard, respects reduced motion, does not use color as the only signal, and meets WCAG 2.2 AA contrast.
 
-### Interim site
+### Build
 
-Until M5 a smaller site is published. It has a landing page, guides, and every page of the specification and the RFCs. `site/build.mjs` renders them with a small renderer of its own and no dependency, and it fails on a broken link. It writes to `site/dist`. The front page runs the guests of the test corpus in a module built from `site/demo`. The page `escape.html` has the scenarios, capability toggles, share links and the inspector. The site rebuilds both modules instead of using a tested artifact, and it is published from `ci.yml` after the gates that exist. The design below replaces it.
+`site/build.mjs` renders the landing page, the guides, and every page of the specification and the RFCs. It has a small renderer of its own and no dependency, writes to `site/dist`, and fails on a broken link. The front page runs the guests of the test corpus in a second module, which is built from `site/demo`. The page `escape.html` runs `hematome.wasm` with the scenarios, capability toggles, share links and the inspector.
 
 ### Deployment
 
-The deploy workflow runs on `main`. Its deploy job depends on all jobs marked as deployment gates in [07-testing-strategy](../spec/07-testing-strategy.md#ci-gates). It downloads the tested `hematome.wasm` artifact and does not rebuild it. The page footer shows the commit and the SHA-256 of the module. Pull requests build the site but do not deploy it.
+The job `deploy` in `ci.yml` publishes the site of a commit on `main`. It depends on all jobs marked as deployment gates in [07-testing-strategy](../spec/07-testing-strategy.md#ci-gates), and a test fails if a job is missing there. The job `site` does not build `hematome.wasm`. It downloads the artifact of the job `wasm-build`, which has tested that file. After the deployment, the job fetches the published module and fails if its SHA-256 is not the one of the tested file. The page footer shows the commit and the SHA-256 of the module. Pull requests build the site but do not deploy it.
 
 ### Failure modes
 

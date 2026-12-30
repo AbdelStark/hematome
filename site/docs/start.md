@@ -67,5 +67,6 @@ The demo is the Blood machine, compiled to WebAssembly. You need Clang 18 and `w
 
 ```sh
 site/demo/build.sh
+blood build hematome.web --target wasm32-unknown-unknown --emit cdylib --release -o hematome.wasm
 node site/build.mjs --serve
 ```
