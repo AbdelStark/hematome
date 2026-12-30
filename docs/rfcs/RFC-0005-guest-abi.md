@@ -76,7 +76,8 @@ Header names in replies are lowercase and sorted by name and then by arrival ord
 1. The machine checks every range before the capability layer runs. A bad range traps with code 4.
 2. Requests are copied out of guest memory, so later guest writes cannot affect a checked request.
 3. If the reply is larger than `reply_cap`, the result is `TOO_LARGE` and the guest buffer is unchanged.
-4. Input and output ranges may overlap. Output is written after the input was copied.
+4. A failed call changes no guest memory.
+5. Input and output ranges may overlap. Output is written after the input was copied.
 
 ### Linking
 
@@ -100,7 +101,7 @@ The host calls a named export with integer arguments. A guest returns at most on
 | Invalid range | Trap 4 |
 | Request bytes do not follow the encoding | `INVALID`, recorded with reason 0 and an empty reply; no policy verdict applies |
 | Well-encoded request with a bad URL, header or path | Policy denial with its reason code |
-| Unknown flag bits | `INVALID` |
+| Unknown flag bits, negative `offset` | `INVALID`. No service sees the call, so it is not recorded. Replay gets the same result from the arguments |
 | Unknown handle | `INVALID` |
 
 ## Alternatives Considered

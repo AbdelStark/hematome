@@ -26,19 +26,23 @@ pub fn LinkCode.code(c: LinkCode) -> u16 {
 priv fn link(module: hematome.wasm.Module, manifest: hematome.cap.Manifest) -> Vec<HostFn> fails { LoadError } {
     let linked: Vec<HostFn> = []
     for i in module.imports {
-        match resolve(i, module.types, manifest) {
-            .Ok(f) => linked.push(f)
-            // The decoder allows 1,024 imports.
-            .Err(code) => fail LoadError.Link { import: linked.len().to_u32(), code: code.code() }
+        // The decoder allows 1,024 imports.
+        let import = linked.len().to_u32()
+        match host_function(i, module.types) {
+            .Ok(f) => {
+                if !f.granted(manifest) { fail LoadError.Link { import, code: LinkCode.NotGranted.code() } }
+                linked.push(f)
+            }
+            .Err(code) => fail LoadError.Link { import, code: code.code() }
         }
     }
     move linked
 }
 
-priv fn resolve(i: hematome.wasm.Import, types: [hematome.wasm.FuncType], manifest: hematome.cap.Manifest) -> Result<HostFn, LinkCode> {
+/// The host function behind an import, whether it is granted or not.
+pub fn host_function(i: hematome.wasm.Import, types: [hematome.wasm.FuncType]) -> Result<HostFn, LinkCode> {
     if i.module != "hematome_v1" { return .Err(.UnknownModule) }
     let f = host_fn(i.field) ?? return .Err(.UnknownImport)
     let .Func { type } = i.kind else { return .Err(.ImportType) }
-    if types[type.to_u64()] != f.type() { return .Err(.ImportType) }
-    if f.granted(manifest) { .Ok(f) } else { .Err(.NotGranted) }
+    if types[type.to_u64()] == f.type() { .Ok(f) } else { .Err(.ImportType) }
 }

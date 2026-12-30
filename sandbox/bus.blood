@@ -1,0 +1,76 @@
+namespace hematome.sandbox
+
+/// Turns the host calls of a guest into calls of the capability services. `functions` are those of
+/// `link`, by function index. The request is a copy, and the reply goes to the guest only after success.
+layer HostBus.Guest(functions: view [HostFn], on_denied: hematome.cap.Denial): hematome.vm.HostBus
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret } {
+    let calls: std.cell.Cell<u64> = std.cell.Cell.new(0)
+
+    fn buffers(import: u32, args: [u64]) -> hematome.vm.Buffers { functions[import].buffers(args) }
+    fn call(import: u32, args: [u64], mut memory: hematome.vm.Memory, fuel: u64) -> hematome.vm.HostResult {
+        let number = calls.get()
+        calls.set(number + 1)
+        let used = functions[import].buffers(args)
+        // The machine has checked the ranges.
+        let first = memory.slice(used.inputs[0].addr, used.inputs[0].len) ?? return .Trap { code: .MemoryOutOfBounds }
+        let second = memory.slice(used.inputs[1].addr, used.inputs[1].len) ?? return .Trap { code: .MemoryOutOfBounds }
+        match try answer(functions[import], number, args, first, second, used.output.len, fuel) {
+            .Ok(Answer { bits, reply }) => {
+                // A policed layer never gives more. This is for the layer of an embedder.
+                if reply.len() > used.output.len.to_u64() { return refusal(.TooLarge, on_denied) }
+                if !memory.write(used.output.addr, reply) { return .Trap { code: .MemoryOutOfBounds } }
+                .Value { bits, written: reply.len().to_u32() }
+            }
+            .Err(e) => refusal(e, on_denied)
+        }
+    }
+}
+
+/// The result of a call, and the bytes for its buffer.
+priv struct Answer { bits: u64, reply: Vec<u8> }
+
+/// Guest memory for a request. Later writes of the guest do not change it.
+priv fn copied(bytes: [u8]) -> hematome.taint.Tainted { hematome.taint.Tainted.from_guest(bytes.to_vec()) }
+
+/// The answer of a function that returns the length of its reply.
+priv fn sized(move reply: Vec<u8>) -> Answer { Answer { bits: reply.len(), reply: move reply } }
+
+/// An offset is an i64, so a negative one is above this.
+priv const MAX_OFFSET: u64 = 0x7FFFFFFFFFFFFFFF
+
+/// Calls the service of `f`. Arguments that no request can have are `Invalid` before anything is copied.
+priv fn answer(f: HostFn, call: u64, args: [u64], first: [u8], second: [u8], max: u32, fuel: u64) -> Answer
+needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret } fails { hematome.cap.CapError } {
+    if (f == .FsRead || f == .FsWrite) && args[2] > MAX_OFFSET || f == .FsWrite && args[5] > 3 { fail hematome.cap.CapError.Invalid }
+    match f {
+        .NetSend => sized(hematome.cap.Net.send(call, copied(first), max)?)
+        .FsRead => sized(hematome.cap.Fs.read(call, copied(first), args[2], max)?)
+        .FsList => sized(hematome.cap.Fs.list(call, copied(first), args[2].to_u32(), max)?)
+        .FsWrite => {
+            let how = hematome.cap.WriteHow { create: args[5] & 1 != 0, truncate: args[5] & 2 != 0 }
+            let count = hematome.cap.Fs.write(call, copied(first), args[2], copied(second), how)?
+            Answer { bits: count.to_u64(), reply: [] }
+        }
+        .FsStat => {
+            let info = hematome.cap.Fs.stat(call, copied(first))?
+            let reply: Vec<u8> = []
+            reply.push_u64_le(info.size)
+            reply.push_u64_le(if info.kind == .File { 1 } else { 2 })
+            Answer { bits: 0, reply: move reply }
+        }
+        .SecretOpen => Answer { bits: hematome.cap.Secret.open(call, copied(first))?.to_u64(), reply: [] }
+        .SecretSign => sized(hematome.cap.Secret.sign(call, args[0].to_u32(), copied(first), max)?)
+        .ClockNow => Answer { bits: hematome.cap.Clock.now(call)?, reply: [] }
+        .FuelRemaining => Answer { bits: fuel, reply: [] }
+    }
+}
+
+/// What the guest gets for a failure. A leak ends the run in both modes, because an error code would
+/// tell the guest that it has guessed a credential.
+priv fn refusal(e: hematome.cap.CapError, on_denied: hematome.cap.Denial) -> hematome.vm.HostResult {
+    match e {
+        .Denied { reason: .LeakOutbound } | .Denied { reason: .LeakInbound } => .Trap { code: .ExfiltrationBlocked }
+        .Denied { reason: _ } if on_denied == .Trap => .Trap { code: .CapabilityDenied }
+        _ => .Value { bits: e.guest_code().to_u64(), written: 0 }
+    }
+}
