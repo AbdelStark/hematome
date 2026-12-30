@@ -70,7 +70,9 @@ There is no `ffi` field. The compiler then refuses `provide { std.Unsafe }` and 
 
 ### The hole that `caps` leaves
 
-`caps` does not restrict a service passed in by a caller. A core function that declared `needs { std.sys.Fs }` would compile. The `core-purity` gate therefore checks source text as well: no `std.sys.`, `std.os.`, `std.ffi.`, `std.Unsafe`, `f32` or `f64` token in core non-test files, and no `ffi` in core manifests.
+`caps` does not restrict a service passed in by a caller. A core function that declared `needs { std.sys.Fs }` would compile. `std.perf` leaves a second hole: `std.perf.now_ns()` and `std.perf.thread_id()` read ambient state and need no service at all.
+
+The `core-purity` gate therefore checks source text as well. Core non-test files contain no `std.sys`, `std.os`, `std.ffi`, `std.perf` or `std.Unsafe` path, no `extern service` or `@export`, and no `f16`, `f32` or `f64`. Core manifests contain `caps: []` and no `ffi`. The gate ignores comments, reads code inside string interpolation, and joins paths that are split by whitespace, because the compiler accepts `std . sys`. The script is `tools/core-purity.mjs`.
 
 ### Failure modes
 
@@ -93,7 +95,7 @@ A prototype on Blood 0.0.27 confirmed that: a package with `caps: []` is refused
 ## Drawbacks
 
 - Fifteen directories is a lot of structure for a small codebase.
-- The text gate duplicates part of what the compiler checks and can produce false positives in comments.
+- The text gate duplicates part of what the compiler checks. It also reports a forbidden name inside a plain string.
 - Service syntax may change before Blood 1.0.
 
 ## Migration / Rollout

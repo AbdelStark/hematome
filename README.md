@@ -23,6 +23,7 @@ One Blood workspace (`workspace.blood`). Each Blood package is named `hematome.<
 | `escapes/` | Adversarial modules and compile-refusal cases |
 | `parity/` | Conformance runner, module generator, trace comparison |
 | `bench/` | Benchmark harness |
+| `tools/` | Repository gates, run with Node.js |
 | `docs/` | Specification, RFCs and roadmap |
 
 `wasm`, `vm`, `taint`, `cap`, `trace` and `sandbox` are the core. Their manifests declare `caps: []` and no `ffi`, so they cannot reach the host by themselves. The dependency rules are in [01-architecture](docs/spec/01-architecture.md#package-graph).
