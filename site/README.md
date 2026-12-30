@@ -17,7 +17,7 @@ The first command builds what the front page runs, and the second one what `esca
 | `docs/` | Guides. The rest of the documentation comes from `docs/` and the other files that `site.mjs` lists |
 | `assets/`, `js/` | Styles and scripts. Colours, fonts and logos come from `branding/` |
 
-`js/host.mjs` runs guests in `hematome.wasm` inside a worker, and `js/runner.mjs` is what a page uses to talk to it. [RFC-0013](../docs/rfcs/RFC-0013-browser-build-and-demo.md#worker-protocol) has the messages. `js/scenario.mjs` reads share links and turns the cases of `escapes/` into runs, and `js/lab.mjs` is the page. The tests need `hematome.wasm` and `blood`:
+`js/host.mjs` runs guests in `hematome.wasm` inside a worker, and `js/runner.mjs` is what a page uses to talk to it. [RFC-0013](../docs/rfcs/RFC-0013-browser-build-and-demo.md#worker-protocol) has the messages. `js/scenario.mjs` reads share links and turns the cases of `escapes/` into runs, `js/own.mjs` does the same for a file of the visitor, and `js/lab.mjs` is the page. The tests need `hematome.wasm` and `blood`:
 
 ```sh
 node --test 'site/*.test.mjs'

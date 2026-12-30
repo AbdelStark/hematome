@@ -11,7 +11,14 @@
 <details id="others"><summary>{{count}} more from the suite</summary>
 {{others}}
 </details>
+<label><input type="radio" name="scenario" value="own"><span>Your own module</span></label>
 </fieldset>
+<div class="inputs" id="own" hidden>
+<label>WebAssembly file <input type="file" id="file" accept=".wasm,application/wasm" aria-describedby="file-help"></label>
+<label>Function <input type="text" id="entry" value="run" spellcheck="false"></label>
+<label>Arguments <input type="text" id="args" placeholder="i32:20, i64:5" spellcheck="false"></label>
+<p class="quiet small" id="file-help">The file stays in this page. It is not sent or stored, and no link has it. Integer WebAssembly 1.0 only, up to 8 MiB.</p>
+</div>
 <fieldset class="attempts switches"><legend>Granted</legend>
 <label><input type="checkbox" name="caps" value="1"><span>Network</span></label>
 <label><input type="checkbox" name="caps" value="2"><span>Files</span></label>
@@ -32,13 +39,16 @@
 <div class="outcome">
 <div class="verdict" id="verdict" aria-live="polite"><p class="code">not run yet</p><p>This page needs JavaScript and WebAssembly. The documentation does not.</p></div>
 <p id="problem" role="alert"></p>
-<h2>What it tries</h2>
+<h2 id="about-title">What it tries</h2>
 <p id="about"></p>
 <h2>The run</h2>
 <dl class="facts" id="facts"></dl>
 <h2>This run as a link</h2>
+<div id="shared">
 <p class="small"><a id="link" href="escape.html"></a></p>
 <p><button type="button" id="copy">Copy the link</button> <span class="small quiet" id="copied" role="status"></span></p>
+</div>
+<p id="unshared" hidden>There is no link for a run of your own module.</p>
 </div>
 </section>
 <section class="inspect" id="inspect" aria-label="Inspector" hidden>
