@@ -27,6 +27,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 - Guides for writing a guest, the manifest, the command, embedding, secrets and replay, with examples that a test runs
 - A page that runs the escape suite in the browser, with switches for capabilities, a seed, a link for each run, an inspector for its host calls and steps, and a choice for your own module, which stays in the page
 - Escape suite: 29 modules that attack the sandbox and ten kinds of misuse that the compiler must refuse, on each pull request
+- The front page shows the result of the proof gate for its commit, and figures from benchmark reports once there are any
 - Benchmarks of the native build with five fixed guests: `blood run bench --release` writes a report as `hematome.bench/1`
 - `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section and one for its size. The baseline is 266,329 bytes after gzip
 - CI on Linux x86-64 and macOS arm64 with a verified compiler archive

@@ -1,5 +1,7 @@
 // What build.mjs needs to know about this project.
-import { readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { benchmarks, proofs } from './figures.mjs'
 
 // The attacks of the page `escape.html`: the presets of RFC-0013, and then the rest of the escape suite.
 const presets = {
@@ -9,6 +11,12 @@ const presets = {
 const others = readdirSync(new URL('../escapes/cases', import.meta.url)).filter((id) => !presets[id]).sort()
 const choices = (entries) => entries.map(([id, name]) =>
   `<label><input type="radio" name="scenario" value="${id}"><span>${name}</span></label>`).join('\n')
+
+// Results of other jobs, which a local build does not need to have.
+const file = (path) => new URL(`../${path}`, import.meta.url)
+const optional = (path) => (existsSync(file(path)) ? [readFileSync(file(path), 'utf8')] : [])
+const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: file('.'), encoding: 'utf8' }).trim()
+const reports = ['native', 'wasm32'].flatMap((target) => optional(`bench/results/${target}.json`)).map((text) => JSON.parse(text))
 
 export default {
   name: 'hematome',
@@ -25,7 +33,10 @@ export default {
     ['hematome.wasm', 'hematome.wasm'], ['escapes/cases', 'demo/cases'],
   ],
   modules: ['demo/hematome-site.wasm', 'hematome.wasm'],
-  values: () => ({ presets: choices(Object.entries(presets)), others: choices(others.map((id) => [id, id])), count: String(others.length) }),
+  values: () => ({
+    proofs: proofs(optional('site/demo/out/proofs.txt')[0], commit), benchmarks: benchmarks(reports),
+    presets: choices(Object.entries(presets)), others: choices(others.map((id) => [id, id])), count: String(others.length),
+  }),
   pages: [
     { file: 'index.html', out: 'index.html', title: 'hematome: let it run, keep it under the skin', className: 'landing',
       description: 'A deterministic WebAssembly sandbox written in Blood and checked against a Lean 4 model. Run small modules in your browser and watch them hit their limits.',
