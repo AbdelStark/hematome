@@ -1,0 +1,121 @@
+# RFC-0014: Embedding API and CLI
+
+- Status: Accepted
+- Authors: AbdelStark
+- Created: 2026-12-30
+- Target milestone: M3, M4
+
+## Summary
+
+`hematome.sandbox` offers `load`, `invoke` and `replay`. The CLI is a thin program over them with three commands and fixed exit codes. Untrusted files never select host paths, secrets or network permissions beyond what the operator passes on the command line.
+
+## Motivation
+
+PRD section 4 lists "`hematome run`, `hematome inspect`, and `hematome replay` commands". The developer docs must cover "custom effect handlers" and "embedding sanguine / bloodtorch plugins". Both need one documented entry point.
+
+## Goals
+
+- An embedder needs about 20 lines to run a module.
+- Scripts can tell a rejected module, a trap and a divergence apart by exit code.
+- The operator, not the manifest, binds names to real resources.
+
+## Non-Goals
+
+- A daemon, a server mode or a plugin registry.
+- Keeping an instance alive between calls.
+
+## Proposed Design
+
+### Library
+
+Signatures are in [02-public-api](../spec/02-public-api.md#embedding-api). Typical use:
+
+```blood
+let program = hematome.sandbox.load(bytes, config)?
+let outcome = provide {
+    hematome.taint.Vault.Empty, hematome.taint.Audit.Discard,
+    hematome.cap.NetTransport.Mock(move fixtures), hematome.cap.Net.Policed,
+    hematome.cap.Fs.DenyAll, hematome.cap.Clock.Virtual, hematome.cap.Secret.DenyAll,
+    hematome.cap.Fuel.Fixed(config.limits.fuel)
+} {
+    program.invoke("run", [.I32 { bits: 7 }])?
+}
+```
+
+`load` validates and links, so an embedder can check a plugin at install time and run it later. `Program` is immutable and reusable.
+
+An embedder writes a custom handler as a layer for a host-facing service such as `NetTransport`. Implementing a guest-facing service directly bypasses the policy, and the documentation warns about it.
+
+### Commands
+
+```
+hematome run MODULE --manifest FILE [--entry NAME] [--arg TYPE:VALUE]...
+             [--fuel N] [--mount NAME=DIR]... [--secret-env NAME=VAR]... [--secret-file NAME=FILE]...
+             [--live] [--record FILE] [--json]
+hematome inspect FILE [--json]
+hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
+```
+
+- `--entry` defaults to `run`. `--arg` accepts `i32:7` or `i64:-1`.
+- Without `--live`, network calls use an empty mock and return `UNREACHABLE`. With it, the CLI prints which hosts are allowed and that TLS is unaudited, then runs.
+- `--mount` and `--secret-*` bind names from the manifest. A name in the manifest without a binding is an error, and so is a binding without a name.
+- `--fuel` can only lower the manifest's limit.
+- `--record` refuses to overwrite a file and creates it with mode `0600`.
+- `inspect` accepts a module or a transcript, recognized by its magic. For a module it prints imports, the grants they need, exports, and memory and table sizes. For a transcript it prints the header, the records and the ending. Replies are shown as length and SHA-256 unless `--show-replies` is given.
+- Text from files is escaped before printing, so a module cannot send terminal control sequences.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The guest returned, or the replay matched |
+| 1 | Host error, for example an unreadable file |
+| 2 | Usage error |
+| 3 | Module or manifest rejected |
+| 4 | Guest trap |
+| 5 | Capability trap: code 12 or 13 |
+| 6 | Replay diverged |
+| 101 | Internal defect: a Blood trap |
+
+Results go to standard output, one value per line, or as a report with `--json`. Everything else goes to standard error.
+
+### Failure modes
+
+| Failure | Response |
+|---|---|
+| `--record` target cannot be written | Checked before the run by creating the file; exit 1 |
+| Disk fills while writing the transcript | The partial file is removed; exit 1; the outcome is still printed |
+| Unset environment variable | Exit 2, naming the variable but no value |
+
+## Alternatives Considered
+
+- **Secrets as argument values.** Rejected: other local processes can read them.
+- **Live network by default.** Rejected: running an unknown module should be harmless with no flags.
+- **Host paths in the manifest.** Convenient for one machine. Rejected: the manifest often ships with the plugin.
+- **One exit code for all traps.** Rejected: scripts need to separate a buggy guest from a blocked one.
+
+## Drawbacks
+
+- The number of layers to provide makes the smallest example long. A composite layer `hematome.sandbox.Offline` groups the denying ones.
+- Fresh instances per call make many small calls costly.
+
+## Migration / Rollout
+
+`run` and `inspect MODULE` arrive in M3. `--record`, `inspect TRANSCRIPT` and `replay` arrive in M4.
+
+## Testing Strategy
+
+- Golden standard output and exit code for each command and each row of the exit-code table.
+- `--json` output is validated against the schema in [05-observability](../spec/05-observability.md#run-report).
+- An export name containing an escape sequence is printed escaped.
+- Overwrite refusal, file mode, and removal of a partial transcript.
+- The documentation's example program is compiled and run in CI.
+
+## Open Questions
+
+None.
+
+## References
+
+- PRD section 4, `cli`
+- [04-error-model](../spec/04-error-model.md), [RFC-0006](RFC-0006-capability-manifest-and-policy.md)

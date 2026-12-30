@@ -1,0 +1,117 @@
+# RFC-0001: Effect Boundary and Package Structure
+
+- Status: Accepted
+- Authors: AbdelStark
+- Created: 2026-12-30
+- Target milestone: M1
+
+## Summary
+
+Each capability in the PRD is a Blood service, and each handler is a Blood layer. Core packages declare an empty capability list and no foreign-function entry, so the compiler enforces purity. Operating-system access and Wasm exports live in separate adapter packages.
+
+## Motivation
+
+PRD section 2 maps every guest host call to "a typed Blood algebraic effect", and FR6 forbids `std.Unsafe` and C bindings in the validator, interpreter, policy engine, taint tracker and replayer. The PRD writes effects as `/ {Net}`. Blood 0.0.27 has no such syntax: it has `service`, `layer`, `provide` and `needs`. The mapping needs one definition so that every package uses it the same way.
+
+Scenario: a contributor adds a debug line to the policy engine that reads the clock. The build must fail, not the review.
+
+## Goals
+
+- A core package cannot obtain a host service, foreign symbol or unsafe operation by itself.
+- The services a function may use are visible in its signature.
+- A run's behavior is selected by layers, without flags inside the core.
+
+## Non-Goals
+
+- Limiting what the embedder's own code can do.
+- Sandboxing hematome itself at the OS level.
+
+## Proposed Design
+
+### Mapping
+
+| PRD term | Blood construct | Location |
+|---|---|---|
+| Effect `Net`, `Fs`, `Clock`, `Secret`, `Fuel` | `pub service` of the same name | `cap/` |
+| Handler | `pub layer Service.Name` | `cap/`, `trace/`, `host/` |
+| Effect row `/ {Net}` | `needs { hematome.cap.Net }` | signatures |
+| Pure function | No `needs` row | signatures |
+| Typed effect error | `fails { E }` | signatures |
+
+### Two tiers of service
+
+A guest-facing service accepts uninspected data. A host-facing service accepts only inspected data.
+
+```blood
+namespace hematome.cap
+
+pub service Net {
+    fn send(move request: hematome.taint.Tainted, max_reply: u32) -> Vec<u8> fails { CapError };
+}
+
+pub service NetTransport {
+    fn send(move request: hematome.taint.Cleared, max_reply: u32) -> Vec<u8> fails { CapError };
+}
+
+pub layer Net.Policed: Net needs { NetTransport, hematome.taint.Vault, hematome.taint.Audit, Policy } { .. }
+```
+
+`Fs` pairs with `FsStore`, `Clock` with `ClockSource`, and `Secret` with `Signer` in the same way. The policed layer is the only bridge between the tiers. Two services are needed because a wrapping layer must keep the operation signature of the service it wraps, while the bridge changes the argument type.
+
+### Package manifests
+
+Every core package has this shape:
+
+```blood
+Package { name: "hematome.vm", deps: [Dep { name: "hematome.wasm" }], caps: [] }
+```
+
+There is no `ffi` field. The compiler then refuses `provide { std.Unsafe }` and `provide { std.sys.Clock.Live }` with `service_wiring`, and refuses `extern service` and `@export`. The `ffi` field appears only in `host` (for `std.os.Libc`) and `web` (for exports named `hm_*`).
+
+### The hole that `caps` leaves
+
+`caps` does not restrict a service passed in by a caller. A core function that declared `needs { std.sys.Fs }` would compile. The `core-purity` gate therefore checks source text as well: no `std.sys.`, `std.os.`, `std.ffi.`, `std.Unsafe`, `f32` or `f64` token in core non-test files, and no `ffi` in core manifests.
+
+### Failure modes
+
+| Failure | Response |
+|---|---|
+| Core code uses a host service | Compiler refusal, or gate failure if passed through `needs` |
+| Two layers provide one service | Compiler refusal `ambiguous_provider` |
+| A layer's dependency is missing | Compiler refusal `missing_provider` |
+
+### Evidence
+
+A prototype on Blood 0.0.27 confirmed that: a package with `caps: []` is refused `std.Unsafe` and the live clock; a wrapping recorder layer observes calls made through a base layer; a layer can own mutable state through `std.sync.Mutex`; a service operation can take a linear value by `move`; and the `Tainted` to `Cleared` bridge compiles and rejects bypasses.
+
+## Alternatives Considered
+
+- **One struct of closures per capability.** This is the conventional host design. Rejected: Blood cannot store capturing closures, and the type would not name the captured authority.
+- **A single `Host` service with an operation enum.** It gives the interpreter one call target. Rejected at the embedding boundary, because a program could no longer state that it needs `Clock` but not `Net`. The interpreter does use a private single-method service internally ([RFC-0003](RFC-0003-interpreter-and-trap-model.md#host-calls)).
+- **Everything in one package.** Rejected: capability lists and `ffi` apply per package, so the exports would grant FFI to the interpreter.
+
+## Drawbacks
+
+- Fifteen directories is a lot of structure for a small codebase.
+- The text gate duplicates part of what the compiler checks and can produce false positives in comments.
+- Service syntax may change before Blood 1.0.
+
+## Migration / Rollout
+
+Greenfield. The workspace, manifests and purity gate land before any implementation so that no violation is ever grandfathered.
+
+## Testing Strategy
+
+- Refusal cases: provide `std.Unsafe` in a core-shaped package; provide the live clock; declare an `extern service`; pass `Tainted` to `NetTransport`.
+- A test that wires `NetTransport.Mock`, `Net.Policed` and `Net.Recorded` and asserts that a denied request never reaches the mock and still appears in the record.
+- A self-test for the purity gate: a fixture file with each forbidden token must fail it.
+
+## Open Questions
+
+None.
+
+## References
+
+- PRD sections 2 and 3 (FR1, FR6)
+- [01-architecture](../spec/01-architecture.md)
+- [RFC-0009](RFC-0009-linear-taint-and-scanner.md)

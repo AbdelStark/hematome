@@ -1,0 +1,54 @@
+# 02. Public API
+
+hematome has four public surfaces. Everything else is internal, even when Blood marks it `pub` for use between workspace packages.
+
+| Surface | Consumer | Specified in | Version carrier |
+|---|---|---|---|
+| Embedding API (`hematome.sandbox`, `hematome.cap`, `hematome.taint`, `hematome.trace`) | Blood programs | RFC-0014 | Release version |
+| Guest ABI (import module `hematome_v1`) | Guest modules | RFC-0005 | Import module name |
+| CLI (`hematome`) | People and scripts | RFC-0014 | Release version |
+| File formats (manifest, transcript, step trace, benchmark JSON) | Tools | RFC-0006, 0010, 0012, 0016 | Version field in each format |
+
+The `hm_*` exports of `hematome.wasm` serve the demo page only. They are internal and may change in any release.
+
+## Embedding API
+
+```blood
+namespace hematome.sandbox
+
+pub struct Config {
+    pub limits: hematome.vm.Limits
+    pub manifest: hematome.cap.Manifest
+}
+
+pub enum LoadError { Decode { at: u64, code: u16 }, Invalid { func: u32, at: u64, code: u16 }, Link { import: u32, code: u16 }, Limit { which: u16 } }
+
+pub fn load(bytes: [u8], config: Config) -> Program fails { LoadError }
+
+pub fn Program.invoke(p: Program, entry: str, args: [hematome.vm.Value]) -> Outcome
+    needs { hematome.cap.Net, hematome.cap.Fs, hematome.cap.Clock, hematome.cap.Secret, hematome.cap.Fuel }
+    fails { InvokeError }
+```
+
+The caller chooses behavior by providing layers. The same `invoke` runs live, in memory, recorded, faulted or replayed:
+
+| Purpose | Layers |
+|---|---|
+| Deny everything | `Net.DenyAll`, `Fs.DenyAll`, `Clock.DenyAll`, `Secret.DenyAll`, `Fuel.Fixed` |
+| Test with fixtures | `Net.Policed` over `NetTransport.Mock`, `Fs.Policed` over `FsStore.Memory`, `Clock.Virtual` |
+| Run live | `Net.Policed` over `host.HttpTransport`, `Fs.Policed` over `host.DirStore` |
+| Record | Any of the above, wrapped by the `Recorded` layers |
+| Replay | The `Replayed` layers alone |
+
+`Outcome` is always returned for a guest-caused ending. `fails` is reserved for misuse by the embedder, such as naming an export that does not exist.
+
+## Contracts
+
+- **C-API-1.** `load` performs no effects. Its signature has no `needs` row.
+- **C-API-2.** `invoke` starts from a fresh instance each time. No guest state survives between calls.
+- **C-API-3.** A guest cannot cause a Blood trap. If one occurs, it is a hematome defect (INV-TRAP-1).
+- **C-API-4.** For equal `(module, config, entry, args)` and equal host replies, `invoke` returns equal `Outcome` values on all supported targets.
+
+## Stability
+
+Before 1.0, a minor release may break the embedding API and the CLI. Each break needs a changelog entry with a migration note. The guest ABI and file formats follow stricter rules, because their consumers cannot recompile against hematome; see [09-release-and-versioning](09-release-and-versioning.md#versioned-surfaces).

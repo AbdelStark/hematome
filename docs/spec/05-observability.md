@@ -1,0 +1,68 @@
+# 05. Observability
+
+hematome emits four artifacts. Each has one purpose.
+
+| Artifact | Purpose | Produced by | Sensitivity |
+|---|---|---|---|
+| Transcript | Replay and audit of host calls | Recorder layers | High: contains host replies verbatim |
+| Step trace | Parity with the Lean model | `vm` trace hook, `spec/` | Test modules only |
+| Run report | Summary for people and scripts | CLI, `web` | Low: redacted |
+| Audit log | Policy decisions during a run | Audit sink | Low: redacted |
+
+## Run report
+
+`hematome run --json` prints one object with schema `hematome.report/1`:
+
+```json
+{
+  "schema": "hematome.report/1",
+  "module_sha256": "<64 hex>",
+  "manifest_sha256": "<64 hex>",
+  "ending": {"kind": "trapped", "code": 8, "name": "OutOfFuel", "site": {"func": 0, "op": 3, "byte_offset": 41}},
+  "steps": 5000000,
+  "fuel": {"limit": 5000000, "left": 0},
+  "memory": {"pages": 1, "sha256": "<64 hex>"},
+  "host_calls": {"total": 0, "allowed": 0, "denied": 0},
+  "transcript_sha256": null
+}
+```
+
+64-bit integers are JSON numbers when at most 2^53 - 1 and decimal strings otherwise.
+
+## Audit log
+
+The audit sink is a service, so an embedder can route it.
+
+```blood
+namespace hematome.taint
+
+pub struct AuditEvent { pub call: u64, pub capability: u8, pub reason: u16, pub request_len: u64 }
+pub service Audit default Audit.Discard { fn record(event: AuditEvent) -> (); }
+```
+
+An event has no free text. The type therefore cannot carry guest or secret bytes.
+
+## Counters
+
+`Outcome` exposes steps, fuel, pages and host calls. v0.1 exports no metrics endpoint, because the library does not own a process. Embedders can feed `Outcome` to their own metrics system.
+
+## Step trace
+
+Tracing is a compile-time variant of the interpreter loop, not a runtime flag, so the untraced loop pays nothing. The format is defined in [RFC-0012](../rfcs/RFC-0012-differential-parity-and-spec-lock.md#step-trace-format).
+
+## Redaction rules
+
+| Data | Transcript | Audit log | Run report | Error text |
+|---|---|---|---|---|
+| Allowed request | SHA-256 and length | Length | no | no |
+| Denied request | SHA-256, length, reason | Length, reason | Count | no |
+| Scanner-blocked request | Length and reason only | Length, reason | Count | no |
+| Host reply | Verbatim | no | no | no |
+| Blocked reply | Length and reason only | Length, reason | Count | no |
+| Credential bytes | never | never | never | never |
+| Credential digest | never | never | never | never |
+| Secret name | In the embedded manifest | no | no | no |
+
+A scanner-blocked request gets no digest, because a digest of data that contains a guessable secret can be searched offline. A credential digest is excluded for the same reason.
+
+The transcript stores replies verbatim because replay needs them. Treat a transcript as being as sensitive as the data the guest was allowed to read. The CLI creates transcript files with mode `0600`.
