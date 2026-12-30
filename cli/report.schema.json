@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "hematome.report/1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "module_sha256", "manifest_sha256", "ending", "steps", "fuel", "memory", "host_calls", "transcript_sha256"],
+  "properties": {
+    "schema": { "const": "hematome.report/1" },
+    "module_sha256": { "$ref": "#/$defs/sha256" },
+    "manifest_sha256": { "$ref": "#/$defs/sha256" },
+    "ending": { "oneOf": [{ "$ref": "#/$defs/returned" }, { "$ref": "#/$defs/trapped" }] },
+    "steps": { "$ref": "#/$defs/u64" },
+    "fuel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limit", "left"],
+      "properties": { "limit": { "$ref": "#/$defs/u64" }, "left": { "$ref": "#/$defs/u64" } }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pages", "sha256"],
+      "properties": { "pages": { "$ref": "#/$defs/u32" }, "sha256": { "$ref": "#/$defs/sha256" } }
+    },
+    "host_calls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "allowed", "denied"],
+      "properties": { "total": { "$ref": "#/$defs/u32" }, "allowed": { "$ref": "#/$defs/u32" }, "denied": { "$ref": "#/$defs/u32" } }
+    },
+    "transcript_sha256": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "u32": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "u64": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        { "type": "string", "pattern": "^[1-9][0-9]{15,19}$" }
+      ]
+    },
+    "returned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "values"],
+      "properties": {
+        "kind": { "const": "returned" },
+        "values": { "type": "array", "maxItems": 1, "items": { "oneOf": [{ "$ref": "#/$defs/i32_value" }, { "$ref": "#/$defs/i64_value" }] } }
+      }
+    },
+    "i32_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "value"],
+      "properties": { "type": { "const": "i32" }, "value": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 } }
+    },
+    "i64_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "value"],
+      "properties": {
+        "type": { "const": "i64" },
+        "value": {
+          "oneOf": [
+            { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+            { "type": "string", "pattern": "^-?[1-9][0-9]{15,18}$" }
+          ]
+        }
+      }
+    },
+    "trapped": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "code", "name", "site"],
+      "properties": {
+        "kind": { "const": "trapped" },
+        "code": { "$ref": "#/$defs/u32" },
+        "name": { "type": "string", "pattern": "^[A-Za-z]+$" },
+        "site": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["func", "op", "byte_offset"],
+          "properties": { "func": { "$ref": "#/$defs/u32" }, "op": { "$ref": "#/$defs/u32" }, "byte_offset": { "$ref": "#/$defs/u32" } }
+        }
+      }
+    }
+  }
+}

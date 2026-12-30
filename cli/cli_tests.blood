@@ -161,18 +161,18 @@ test "a mistake on the command line is told, and nothing runs" {
                 (["--arg", "i32:4294967296"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i32:4294967296\""),
                 (["--arg", "i32:-2147483649"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i32:-2147483649\""),
                 (["--arg", "i64:18446744073709551616"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i64:18446744073709551616\""),
-                (["--mount", "data=/"], 2, "the mount \"data\" is bound twice"), (["--mount", "other=/"], 2, "the manifest has no mount \"other\""),
+                (["--mount", "data=/"], 2, "the mount \"data\" is bound twice"), (["--mount", "other=/"], 2, "the mount \"other\" is not in the manifest"),
                 (["--mount", "other"], 2, "--mount needs NAME=VALUE"), (["--mount", "=/"], 2, "--mount needs NAME=VALUE"),
-                (["--secret-file", "key=DIR/key"], 2, "the secret \"key\" is bound twice"), (["--secret-env", "other=KEY"], 2, "the manifest has no secret \"other\""),
+                (["--secret-file", "key=DIR/key"], 2, "secret option 2 is bound twice"), (["--secret-env", "other=KEY"], 2, "secret option 2 is not in the manifest"),
                 (["--record", "x"], 2, "unknown option \"--record\""), (["second.wasm"], 2, "MODULE is there twice"),
             ] {
                 assert hematome(root, bound(more))? == Ran { exit, out: "", err: "hematome: $message\n" }
             }
             for (args, exit, message) in [
-                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json"].to_vec(), 2u8, "the secret \"key\" of the manifest is not bound"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json"].to_vec(), 2u8, "secret.grants[0] of the manifest is not bound"),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=KEY"], 2, "the mount \"data\" of the manifest is not bound"),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=UNSET", "--mount", "data=DIR/data"], 2, "the environment has no variable \"UNSET\""),
-                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=SHORT", "--mount", "data=DIR/data"], 2, "the secret \"key\" does not have 8 to 4096 bytes, or is a token with other characters than visible ASCII"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=SHORT", "--mount", "data=DIR/data"], 2, "secret.grants[0] does not have 8 to 4096 bytes, or is a token with other characters than visible ASCII"),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-file", "key=DIR/none", "--mount", "data=DIR/data"], 1, "cannot read \"DIR/none\": No such file or directory"),
                 (["run", "DIR/p.wasm"], 2, "run needs --manifest FILE"), (["run", "--manifest", "DIR/m.json"], 2, "run needs a module"),
                 (["run", "DIR/none", "--manifest", "DIR/m.json"], 1, "cannot read \"DIR/none\": No such file or directory"),

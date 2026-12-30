@@ -1,0 +1,55 @@
+namespace hematome.cli
+
+/// The run as `hematome.report/1`, which `report.schema.json` describes. It has no text from the module
+/// or the manifest.
+priv fn report(module: [u8], manifest: hematome.cap.Manifest, fuel: u64, o: hematome.sandbox.Outcome, denied: u64) -> str {
+    let ending = match o.ending {
+        .Returned { values } => "{\"kind\":\"returned\",\"values\":[${std.text.join([value_json(v) for v in values], ",")}]}"
+        .Trapped { code, site } => {
+            let place = "{\"func\":${site.func},\"op\":${site.op},\"byte_offset\":${site.byte_offset}}"
+            "{\"kind\":\"trapped\",\"code\":${code.code()},\"name\":\"${variant("$code")}\",\"site\":$place}"
+        }
+    }
+    let parts: Vec<str> = [
+        "\"schema\":\"hematome.report/1\""
+        "\"module_sha256\":\"${hash(module)}\""
+        "\"manifest_sha256\":\"${hash(manifest.canonical())}\""
+        "\"ending\":$ending"
+        "\"steps\":${number(o.steps)}"
+        "\"fuel\":{\"limit\":${number(fuel)},\"left\":${number(o.fuel_left)}}"
+        "\"memory\":{\"pages\":${o.memory_pages},\"sha256\":\"${std.text.to_hex(o.memory_sha256.to_vec())}\"}"
+        "\"host_calls\":{\"total\":${o.host_calls},\"allowed\":${o.host_calls - denied},\"denied\":$denied}"
+        "\"transcript_sha256\":null"
+    ]
+    "{${std.text.join(parts, ",")}}"
+}
+
+/// How many calls were denied. A denied write has two events.
+priv fn denied_calls(events: [hematome.taint.AuditEvent]) -> u64 {
+    let (count, last): (u64, Option<u64>) = (0, .None)
+    for e in events {
+        // Reason 0 is a request that no policy judged.
+        if e.reason != 0 && last != .Some(e.call) {
+            count += 1
+            last = .Some(e.call)
+        }
+    }
+    count
+}
+
+priv fn hash(bytes: [u8]) -> str { std.text.to_hex(std.crypto.sha256(bytes).to_vec()) }
+
+priv fn value_json(v: hematome.vm.Value) -> str {
+    match v {
+        .I32 { bits } => "{\"type\":\"i32\",\"value\":${bits.to_i32()}}"
+        .I64 { bits } => {
+            let n = bits.to_i64()
+            "{\"type\":\"i64\",\"value\":${if n < -MAX_EXACT.to_i64() || n > MAX_EXACT.to_i64() { "\"$n\"" } else { "$n" }}}"
+        }
+    }
+}
+
+/// The largest integer that each JSON reader keeps, 2^53 - 1.
+priv const MAX_EXACT: u64 = 9007199254740991
+
+priv fn number(n: u64) -> str { if n > MAX_EXACT { "\"$n\"" } else { "$n" } }

@@ -63,7 +63,8 @@ hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
 - `--fuel` can only lower the manifest's limit.
 - `--record` refuses to overwrite a file and creates it with mode `0600`.
 - `inspect` accepts a module or a transcript, recognized by its magic. For a module it prints imports, the grants they need, exports, and memory and table sizes. For a transcript it prints the header, the records and the ending. Replies are shown as length and SHA-256 unless `--show-replies` is given.
-- Text from files is escaped before printing, so a module cannot send terminal control sequences.
+- Text from files is escaped before printing, so a module cannot send terminal control sequences. It is printed as a JSON string of printable ASCII, and every other character is written as `\uXXXX`.
+- Messages about a secret name its place, such as `secret.grants[0]`, and not its name. [05-observability](../spec/05-observability.md#redaction-rules) requires that.
 
 ### Exit codes
 
@@ -78,7 +79,7 @@ hematome replay MODULE TRANSCRIPT [--check-policy] [--json]
 | 6 | Replay diverged |
 | 101 | Internal defect: a Blood trap |
 
-Results go to standard output, one value per line, or as a report with `--json`. Everything else goes to standard error.
+Results go to standard output, one value per line, or as a report with `--json`. Everything else goes to standard error, also with `--json`.
 
 ### Failure modes
 
