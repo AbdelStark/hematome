@@ -21,10 +21,10 @@ const spec = (...args) => {
   return { status, stderr, out: stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) }
 }
 
-// Sections and functions are shorter than 128 bytes, so every length is one byte.
+const leb = (n) => (n < 128 ? [n] : [(n & 127) | 128, ...leb(n >> 7)])
 const section = (id, ...items) => {
   const body = [items.length, ...items.flat()]
-  return [id, body.length, ...body]
+  return [id, ...leb(body.length), ...body]
 }
 const name = (s) => [s.length, ...Buffer.from(s)]
 const I32 = 0x7f, I64 = 0x7e
@@ -83,6 +83,78 @@ test('records and the final record hold the documented fields', () => {
     last.readUInt32LE(20), last.readBigUInt64LE(24), last.readBigUInt64LE(32), last.readBigUInt64LE(40)],
   [2n ** 64n - 1n, 1, 9, 0, 1, 80n, 0n, 1n])
   assert.deepEqual(last.subarray(48), createHash('sha256').update(memory).digest().subarray(0, 16))
+})
+
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest()
+
+// Function 0 is `fs_read`, 1 is the start function, 2 has nine locals and both arms of an `if`, and
+// 3 is `run`. Together they produce every write kind, and the two writes with kind 0 that could have
+// had another one: a failed growth and an empty reply.
+const read = [0x41, 0, 0x41, 3, 0x42, 0, 0x41, 16, 0x41, 8, 0x10, 0, 0x1a]
+const body = (locals, ...code) => [...leb(locals.length + code.flat().length + 1), ...locals, ...code.flat(), 0x0b]
+const traced = wasm(
+  section(1, [0x60, 5, I32, I32, I64, I32, I32, 1, I64], [0x60, 0, 0], [0x60, 1, I32, 1, I32], [0x60, 1, I32, 1, I64]),
+  section(2, [...name('hematome_v1'), ...name('fs_read'), 0, 0]),
+  section(3, [1], [2], [3]),
+  section(4, [0x70, 0, 1]),
+  section(5, [1, 1, 2]),
+  section(6, [I32, 1, 0x41, 0, 0x0b]),
+  section(7, [...name('run'), 0, 3]),
+  [8, 1, 1],
+  section(9, [0, 0x41, 0, 0x0b, 1, 2]),
+  section(10,
+    body([0], [0x41, 7, 0x24, 0]),
+    body([1, 9, I64], [0x20, 0, 0x04, I32, 0x20, 0, 0x41, 1, 0x6a, 0x05, 0x41, 5, 0x0b]),
+    body([0],
+      // Narrow and wide stores, the first at an address with an offset.
+      [0x41, 4, 0x41, 0xf8, 0xac, 0xd1, 0x91, 0x01, 0x3b, 0, 1], [0x41, 8, 0x42, 0x7e, 0x37, 3, 0],
+      // Growth by one page, past the declared maximum, and by nothing.
+      [0x41, 1, 0x40, 0, 0x1a], [0x41, 3, 0x40, 0, 0x1a], [0x41, 0, 0x40, 0, 0x1a],
+      [0x20, 0, 0x41, 0, 0x11, 2, 0, 0x1a], [0x41, 0, 0x10, 2, 0x1a], read, read,
+      [0x03, 0x40, 0x20, 0, 0x41, 1, 0x6b, 0x22, 0, 0x0d, 0, 0x0b],
+      [0x02, 0x40, 0x20, 0, 0x0e, 1, 0, 0, 0x0b], [0x23, 0, 0xad])),
+  section(11, [0, 0x41, 0, 0x0b, 3, ...Buffer.from('abc')]),
+)
+
+/// The committed file `name`, which has to hold `bytes`.
+const fixture = (name, bytes) => {
+  const path = fileURLToPath(new URL(`fixtures/${name}`, import.meta.url))
+  if (process.env.UPDATE_FIXTURES) writeFileSync(path, Uint8Array.from(bytes))
+  assert.deepEqual([...readFileSync(path)], [...bytes], name)
+  return path
+}
+
+test('the executable reproduces the fixtures', () => {
+  const module = fixture('trace.wasm', traced)
+  const host = fixture('trace.hmhs', script([], [3, [65, 65, 65]], [0, []]))
+  const trace = (rounds, ...options) => {
+    const out = join(dir, 'fixture')
+    const { status, out: [report] } = spec('trace', module, '--host', host, '--arg', `i32:${rounds}`, ...options, '-o', out)
+    assert.deepEqual([status, report.ending, report.result], [0, 0, '7'])
+    return readFileSync(out)
+  }
+  const short = trace(3)
+  fixture('trace.hmst', short)
+  const kinds = Array.from({ length: (short.length - 104) / 64 }, (_, n) => short.readUInt16LE(40 + 64 * n + 18))
+  assert.deepEqual([...new Set(kinds)].sort(), [0, 1, 2, 3, 4, 5])
+  // A long trace is only stored as its hash.
+  const long = trace(2000, '--state-hashes')
+  fixture('trace-2000.sha256', Buffer.from(`${sha256(long).toString('hex')}\n`))
+
+  // Without the state records it is the trace that has none.
+  const records = Array.from({ length: (long.length - 40) / 64 }, (_, n) => long.subarray(40 + 64 * n, 104 + 64 * n))
+  const state = records.filter((r) => r.readBigUInt64LE(0) === 2n ** 64n - 2n)
+  assert.deepEqual(state, [records[4096], records[8193]])
+  assert.deepEqual(state.map((r) => r.readBigUInt64LE(8)), [4096n, 8192n])
+  assert.deepEqual(Buffer.concat([long.subarray(0, 40), ...records.filter((r) => !state.includes(r))]), trace(2000))
+  // The loop starts at step 49 and takes five steps per round. It no longer changes the memory. State
+  // records come after the constant of round 809 and after the subtraction of round 1628.
+  const memory = new Uint8Array(2 * 65536)
+  memory.set([...Buffer.from('abc'), 0, 0, 0x78, 0x56, 0, 0xfe, ...Array(7).fill(0xff), 65, 65, 65])
+  const prefix = (bytes) => sha256(bytes).subarray(0, 24)
+  for (const [i, slots] of [[0, [1191n, 1191n, 1n]], [1, [372n, 371n]]]) {
+    assert.deepEqual(state[i].subarray(16), Buffer.concat([prefix(memory), prefix(new Uint8Array(BigUint64Array.from(slots).buffer))]))
+  }
 })
 
 test('host scripts answer calls, deny the next one and block a credential', () => {
