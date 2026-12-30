@@ -1,7 +1,7 @@
 /// The hematome-parity command. `README.md` describes it.
 namespace hematome.parity
 
-const USAGE: str = "usage: blood run parity -- conformance [--supplement]\n       blood run parity -- golden\n       blood run parity -- diff A B\n       blood run parity -- fuzz [--mode all|typed|mutated|invalid] [--seed N] [--count N]"
+const USAGE: str = "usage: blood run parity -- conformance [--supplement]\n       blood run parity -- golden\n       blood run parity -- diff A B\n       blood run parity -- fuzz [--mode all|typed|mutated|invalid] [--seed N] [--count N] [--coverage]"
 const CORPUS: str = ".cache/corpus"
 
 /// A script as far as its files are concerned.
@@ -94,13 +94,19 @@ priv fn diff_files(a: str, b: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 /// The options after `fuzz`: the first seed, which defaults to 0, the count, which defaults to 2,000,
-/// and the mode, which is none for all of them.
-priv fn fuzz_options(args: [str]) -> Option<(u64, u64, Option<Mode>)> {
+/// the mode, which is none for all of them, and whether a missing opcode or trap is a failure.
+priv fn fuzz_options(args: [str]) -> Option<(u64, u64, Option<Mode>, bool)> {
+    let covered = false
     let only: Option<Mode> = .None
     let seed = 0u64
     let count = 2000u64
     let i = 1
     while i < args.len() {
+        if args[i] == "--coverage" {
+            covered = true
+            i += 1
+            continue
+        }
         if i + 1 == args.len() { return .None }
         if args[i] == "--mode" {
             only = match args[i + 1] {
@@ -124,7 +130,7 @@ priv fn fuzz_options(args: [str]) -> Option<(u64, u64, Option<Mode>)> {
         }
         i += 2
     }
-    .Some((seed, count, only))
+    .Some((seed, count, only, covered))
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } {
@@ -132,8 +138,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proc
     if args.len() == 3 && args[0] == "diff" { return diff_files(args[1], args[2]) }
     let command = std.text.join(args, " ")
     try {
-        if !args.is_empty() && args[0] == "fuzz" && fuzz_options(args) is .Some((seed, count, only)) {
-            return if fuzz(seed, count, only)? { 0 } else { 1 }
+        if !args.is_empty() && args[0] == "fuzz" && fuzz_options(args) is .Some((seed, count, only, covered)) {
+            return if fuzz(seed, count, only, covered)? { 0 } else { 1 }
         }
         let ok = match command {
             "conformance" => conformance()?

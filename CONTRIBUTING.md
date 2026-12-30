@@ -13,7 +13,8 @@ User-visible changes add a line to the Unreleased section of [CHANGELOG.md](CHAN
 
 The Lean model in `spec/` is the reference, and the Blood implementation follows it. A change to what the machine does takes two pull requests:
 
-1. The spec change updates the model, the proofs and `spec/VERSION`, and writes the golden vectors of the new version with [`node parity/golden.mjs`](parity/README.md#golden-vectors).
+1. First, a maintainer tags the last commit with the old model as `spec-vN`, for example `spec-v1`. The spec change then updates the model, the proofs and `spec/VERSION`, and writes the golden vectors of the new version with [`node parity/golden.mjs`](parity/README.md#golden-vectors).
+   Until step 2, the `parity` gate builds the model from that tag, and fails without it.
 2. The implementation change moves the pinned version in `vm/spec_version.blood` and makes parity pass.
 
 One pull request never changes both `spec/` or `parity/golden/` and a core package. CI computes this from the changed paths, there is no override, and a file moved out of `spec/` counts as a change to it. Check a branch with `node tools/spec-lock.mjs origin/main`. [RFC-0012](docs/rfcs/RFC-0012-differential-parity-and-spec-lock.md#spec-lock) gives the reasons.
@@ -45,6 +46,27 @@ The conformance corpus needs `wast2json` and `wasm-objdump` from WABT 1.0.42. [p
 node parity/corpus.mjs
 node --test parity/corpus.test.mjs
 ```
+
+The parity gate runs the machine and the Lean model on the golden vectors and on 2,000 generated modules. It takes one to two minutes:
+
+```sh
+tools/pinned-model.sh
+blood run --release parity -- golden
+blood run --release parity -- fuzz --coverage
+```
+
+### Reproduce a failing seed
+
+The gate prints the seed of each difference, and the nightly run compares 50,000 modules with new seeds. To see one again, use the commit of the run and its seed:
+
+```sh
+tools/pinned-model.sh
+blood run --release parity -- fuzz --seed SEED --count 1
+```
+
+This prints the first record that differs, writes the module to `.cache/parity/SEED.wasm`, and writes a version with few instructions to `SEED.min.wasm`. The traces of both sides are next to them, in `.model` and `.machine` files. The failed run has the same files in its artifact `parity`. If the machine crashed, there is no report for its seed, which is the name of the `.wasm` file that the log does not mention.
+
+[parity/README.md](parity/README.md#generated-modules) describes the modes and the report. A fix comes with a unit test or a [golden vector](parity/README.md#golden-vectors) for the case, because a later change of the generator gives the seed another module.
 
 The Wasm build needs a Clang with the `wasm32` backend and a `wasm-ld` of the same major version, LLVM 18 or later. Apple Clang has no such backend. On macOS:
 

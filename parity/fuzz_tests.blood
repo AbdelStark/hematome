@@ -113,3 +113,21 @@ test "a case shrinks to what the caller asks for" {
     }
     assert checked >= 5
 }
+
+test "a crash of the model never agrees, and a difference is decoded" {
+    provide { std.sys.Host } {
+        // It exits with 1, as the model does after an uncaught exception.
+        let crashed = run_model("/usr/bin/false", "unused.wasm", [])?
+        assert crashed is .Refused { class: "crashed", .. }
+        assert difference(crashed, crashed).is_some()
+        assert difference(crashed, .Refused { class: "invalid", why: "" }).is_some()
+    }
+    // A step with another value.
+    let case = generate(0)
+    let outcome = run_machine(encode(case.guest), case.args)
+    let .Ran(trace) = outcome else { assert false }
+    assert trace.len() > HEADER + 2 * RECORD
+    trace[HEADER + 40] ^= 1
+    let .Some(report) = difference(.Ran(trace), run_machine(encode(case.guest), case.args)) else { assert false }
+    assert report.contains("record 0, different: at")
+}
