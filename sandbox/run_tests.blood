@@ -61,8 +61,35 @@ test "the room for records is that of the whole run" {
         provide { Offline, hematome.cap.Fuel.Fixed(1000) } {
             provide { Echo, hematome.cap.Net.Policed(c.manifest), hematome.cap.ClockSource.Virtual(0, 0), hematome.cap.Clock.Policed(c.manifest) } {
                 let r = p.start("run", [])?
-                while r.step(p, 1).is_none() {}
-                assert r.transcript().records.len() == count
+                let ended = r.step(p, 1)
+                while ended.is_none() { ended = r.step(p, 1) }
+                assert r.transcript().records.len() == count && (ended is .Some(Outcome { ending: .Returned { .. }, .. })) == (count == 4)
+            }
+        }
+    }
+}
+
+/// The start function counts a global up to 5, and `run` adds 1 and returns it:
+///
+///     (func $start (loop $l (global.set $g (i32.add (global.get $g) (i32.const 1)))
+///       (br_if $l (i32.lt_u (global.get $g) (i32.const 5)))))
+///     (func (export "run") (result i32)
+///       (global.set $g (i32.add (global.get $g) (i32.const 1))) (global.get $g))
+const STARTER: str = "0061736d010000000108026000006000017f03030200010606017f0141000b0707010372756e00010801000a210213000340230041016a240023004105490d000b0b0b00230041016a240023000b"
+
+test "the start function and the call each run once" {
+    let module = std.text.from_hex(STARTER)?
+    let p = load(module, Config.new(granting(",'limits':{'fuel':100}")?))?
+    provide { Offline, hematome.cap.Fuel.Fixed(100) } {
+        let whole = p.invoke("run", [])?
+        assert whole.ending == .Returned { values: [.I32 { bits: 6 }] }
+        for traced in [false, true] {
+            for slice in [1u64, 7, 10000] {
+                let r = p.start("run", [])?
+                if traced { r.observe(hematome.vm.Trace.new(module, false)) }
+                let ended = r.step(p, slice)
+                while ended.is_none() { ended = r.step(p, slice) }
+                assert ended == .Some(whole.clone())
             }
         }
     }
