@@ -1,0 +1,216 @@
+namespace hematome.host
+
+priv fn push_counted(mut out: Vec<u8>, text: str, width: u64) {
+    for i in 0..width { out.push((text.len >> (8 * i)).to_u8()) }
+    out.push_str(text)
+}
+
+/// A request in the encoding of RFC-0005, without a secret if `auth` is `NONE`.
+priv fn encoded(method: u8, auth: u32, url: str, headers: [(str, str)], body: str) -> Vec<u8> {
+    let out: Vec<u8> = [method]
+    out.push_u32_le(auth)
+    push_counted(mut out, url, 4)
+    out.push_u16_le(headers.len().to_u16())
+    for (name, value) in headers {
+        push_counted(mut out, name, 2)
+        push_counted(mut out, value, 4)
+    }
+    push_counted(mut out, body, 4)
+    move out
+}
+
+priv const NONE: u32 = 0xFFFFFFFF
+
+/// One rule for `host`, with `limits` for it.
+priv fn manifest(host: str, port: u16, private: bool, limits: str) -> hematome.cap.Manifest fails { hematome.cap.ManifestError } {
+    let rule = "{'scheme':'http','host':'$host','port':$port,'methods':['GET','HEAD','POST'],'path_prefix':'/'$limits}"
+    let text = "{'schema':'hematome.manifest/1','net':{'allow':[$rule],'allow_private_addresses':$private}}"
+    hematome.cap.Manifest.parse(std.bytes.of_str(text.replace("'", "\"")))?
+}
+
+/// Takes one connection, reads until the request ends with `until`, and sends `reply`. Without a reply
+/// it waits until the client gives up. Returns the request.
+priv fn serve(listener: std.os.Fd, until: str, reply: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let peer = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move peer)
+    let seen = std.bytes.Bytes.new()
+    while !seen.view_of().ends_with(std.bytes.of_str(until)) {
+        if std.sys.Net.recv(peer, mut seen)? == 0 { break }
+    }
+    if reply.len > 0 {
+        std.sys.Net.send(peer, std.bytes.of_str(reply))?
+    } else {
+        let rest = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv(peer, mut rest)?
+    }
+    std.text.from_utf8_slice(seen.view_of())?
+}
+
+priv struct Exchange { result: Result<Vec<u8>, hematome.cap.CapError>, request: str }
+
+/// Sends one request for `http://127.0.0.1:<port>/a?b=c` to a server that answers with `reply`.
+priv fn ask(method: u8, auth: u32, headers: [(str, str)], body: str, limits: str, reply: str, max_reply: u32) -> Exchange needs {
+    hematome.taint.Vault, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, http.HostLookup, tls.Tls,
+} fails { hematome.cap.ManifestError, std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let m = manifest("127.0.0.1", port, true, limits)?
+    let message = encoded(method, auth, "http://127.0.0.1:$port/a?b=c", headers, body)
+    let until = if body.len > 0 { body } else { "\r\n\r\n" }
+    scope {
+        let server = fork { (try serve(listener, until, reply)).ok() ?? "the server failed" }
+        let result = try exchange(m, message, max_reply)
+        Exchange { result: move result, request: std.tasks.Task.join(move server).ok() ?? "the server stopped" }
+    }
+}
+
+/// What a test needs for `ask`, apart from a vault.
+priv bundle Machine = { std.sys.Host, std.tasks.PoolTasks, tls.Unaudited, http.LiteralLookup }
+
+priv fn reply_of(status: u16, headers: [(str, str)], body: str) -> Vec<u8> {
+    let owned: Vec<(Vec<u8>, Vec<u8>)> = []
+    for (name, value) in headers { owned.push((std.bytes.of_str(name), std.bytes.of_str(value))) }
+    hematome.cap.encode_reply(status, move owned, std.bytes.of_str(body)) ?? []
+}
+
+test "a request gets to the server as the guest wrote it, and the reply comes back" {
+    provide { Machine, hematome.taint.Vault.Empty } {
+        let x = ask(3, NONE, [("X-One", "1"), ("accept", "text/plain")], "hello", "", "HTTP/1.1 201 Created\r\nX-B: 2\r\nx-a: 1\r\nContent-Length: 2\r\n\r\nok", 1000)?
+        assert x.result == .Ok(reply_of(201, [("content-length", "2"), ("x-a", "1"), ("x-b", "2")], "ok"))
+        assert x.request.starts_with("POST /a?b=c HTTP/1.1\r\nHost: 127.0.0.1:")
+        assert x.request.contains("\r\nX-One: 1\r\n") && x.request.contains("\r\naccept: text/plain\r\n") && x.request.ends_with("\r\n\r\nhello")
+        assert !x.request.contains("uthorization")
+    }
+}
+
+priv fn one_secret() -> hematome.taint.SecretSet fails { hematome.taint.BadSecret } {
+    let secrets = hematome.taint.SecretSet.new()
+    errdefer hematome.taint.SecretSet.scrub(move secrets)
+    secrets.add(hematome.taint.Credential.from_bytes(std.bytes.of_str("the-secret")), .Bearer)?
+    move secrets
+}
+
+test "the credential is attached once" {
+    provide { Machine, hematome.taint.Vault.Held(one_secret()?) } {
+        let x = ask(1, 0, [], "", "", "HTTP/1.1 204 No Content\r\n\r\n", 1000)?
+        assert x.result == .Ok(reply_of(204, [], ""))
+        assert x.request.contains("\r\nauthorization: Bearer the-secret\r\n") && x.request.replace("the-secret", "").len + 10 == x.request.len
+    }
+}
+
+test "a redirect comes back to the guest" {
+    provide { Machine, hematome.taint.Vault.Empty } {
+        let x = ask(1, NONE, [], "", "", "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n", 1000)?
+        assert x.result == .Ok(reply_of(302, [("content-length", "0"), ("location", "http://127.0.0.1:1/")], ""))
+    }
+}
+
+test "a reply is limited by the rule and by the buffer, headers included" {
+    provide { Machine, hematome.taint.Vault.Empty } {
+        let reply = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n12345"
+        let size = reply_of(200, [("content-length", "5")], "12345").len().to_u32()
+        assert ask(1, NONE, [], "", "", reply, size)?.result is .Ok(_)
+        for n in [0u32, 4, 5, size - 1] { assert ask(1, NONE, [], "", "", reply, n)?.result == .Err(.TooLarge) }
+        // The transport does not wait for a body that is too long.
+        assert ask(1, NONE, [], "", "", "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n12345", 1000)?.result == .Err(.TooLarge)
+        assert ask(1, NONE, [], "", ",'max_reply_bytes':$size", reply, 1000)?.result is .Ok(_)
+        assert ask(1, NONE, [], "", ",'max_reply_bytes':${size - 1}", reply, 1000)?.result == .Err(.TooLarge)
+    }
+}
+
+test "a server that does not answer in time gives a timeout" {
+    provide { Machine, hematome.taint.Vault.Empty } {
+        assert ask(1, NONE, [], "", ",'timeout_ms':100", "", 1000)?.result == .Err(.Timeout)
+    }
+}
+
+test "a reply that is no HTTP is an error of the network" {
+    provide { Machine, hematome.taint.Vault.Empty } {
+        assert ask(1, NONE, [], "", "", "220 smtp.example ready\r\n\r\n", 1000)?.result == .Err(.Io)
+    }
+}
+
+/// Gives the next of `answers` for each question, and nothing after the last one.
+priv layer Answers(move answers: std.sync.Shared<std.sync.Mutex<Vec<Vec<str>>>>): http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let _ = host
+        answers.with { all => all.with { mut left => if left.is_empty() { [] } else { left.remove(0) ?? [] } } }
+    }
+}
+
+/// A network without a machine under it. A clock without a tick lets a request run into its timeout.
+priv bundle Simulation = {
+    std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sim.SimRandom, std.sys.TlsRoots.Empty, tls.Disabled,
+    hematome.taint.Vault.Empty,
+}
+
+priv struct Reached { result: Result<Vec<u8>, hematome.cap.CapError>, public: bool, private: bool, waited_ms: u64 }
+
+/// Sends one request to `site.test`, where a public and a private address listen and never answer.
+/// `private` and `public` say which of them got a connection.
+priv fn reach(allow_private: bool) -> Reached needs {
+    hematome.taint.Vault, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls,
+} fails { hematome.cap.ManifestError, std.sys.IoError, std.Malformed } {
+    let m = manifest("site.test", 80, allow_private, ",'timeout_ms':100")?
+    let public = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.parse("93.184.216.34")?, 80), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move public)
+    let private = std.sys.Net.listen(std.sys.SocketAddr.localhost(80), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move private)
+    let start = std.sys.Clock.now()
+    let result = try exchange(m, encoded(1, NONE, "http://site.test/", [], ""), 1000)
+    let waited_ms = (std.sys.Clock.now() - start) / 1000000
+    Reached { result: move result, waited_ms, public: was_reached(public), private: was_reached(private) }
+}
+
+priv fn was_reached(listener: std.os.Fd) -> bool needs { std.sys.Net } {
+    match try std.sys.Net.accept_nonblocking(listener) {
+        .Ok(peer) => { std.sys.Net.close_quiet(move peer); true }
+        .Err(_) => false
+    }
+}
+
+test "a host with a private address is not reached" {
+    for address in ["169.254.169.254", "127.0.0.1", "10.0.0.1", "192.168.1.1", "224.0.0.1", "0.0.0.0", "::1", "::ffff:127.0.0.1", "fe80::1", "fd00::1"] {
+        let answers: Vec<Vec<str>> = [[address.clone()], ["93.184.216.34", address.clone()], [address.clone(), "93.184.216.34"]]
+        for answer in answers {
+            provide { Simulation, Answers(std.sync.Shared.new_mutex([answer.clone()])) } {
+                let r = reach(false)?
+                assert r.result == .Err(.Unreachable) && !r.public && !r.private
+            }
+        }
+    }
+    provide { Simulation, Answers(std.sync.Shared.new_mutex([["127.0.0.1"]])) } {
+        let r = reach(true)?
+        assert r.result == .Err(.Timeout) && r.private
+    }
+}
+
+test "the address that was checked is the one that is used" {
+    provide { Simulation, Answers(std.sync.Shared.new_mutex([["93.184.216.34"], ["127.0.0.1"], ["127.0.0.1"]])) } {
+        let r = reach(false)?
+        assert r.result == .Err(.Timeout) && r.public && !r.private && r.waited_ms >= 100 && r.waited_ms < 200
+        // Only the first answer was used.
+        assert http.HostLookup.resolve("")? == ["127.0.0.1"] && http.HostLookup.resolve("")? == ["127.0.0.1"]
+    }
+}
+
+test "a host without an address is unreachable" {
+    provide { Simulation, Answers(std.sync.Shared.new_mutex([])) } { assert reach(false)?.result == .Err(.Unreachable) }
+}
+
+test "the layer refuses what the manifest does not allow, before it asks for an address" {
+    let m = manifest("site.test", 80, false, "")?
+    provide { Simulation, hematome.taint.Audit.Discard, Answers(std.sync.Shared.new_mutex([["93.184.216.34"]])), HttpTransport(m) } {
+        // There is no credential for the handle of the second one.
+        for request in [
+            encoded(1, NONE, "http://other.test/", [], ""), encoded(1, 0, "http://site.test/", [], ""), encoded(9, NONE, "http://site.test/", [], ""),
+            encoded(1, NONE, "http://site.test/", [("Cookie", "a=b")], ""),
+        ] {
+            let event = hematome.taint.AuditEvent { call: 0, capability: 1, reason: 0, request_len: 0 }
+            let cleared = hematome.taint.inspect(hematome.taint.Tainted.from_guest(request.clone()), event)?
+            assert (try { hematome.cap.NetTransport.send(move cleared, 1000)? }) == .Err(.Invalid)
+        }
+        assert http.HostLookup.resolve("")? == ["93.184.216.34"]
+    }
+}

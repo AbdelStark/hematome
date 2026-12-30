@@ -88,9 +88,12 @@ A path is compared as it was sent. `/%761` does not match the prefix `/v1`, alth
 
 These need host state, so they are errors rather than verdicts. They apply only to requests that the policy allowed, so INV-CAP-2 holds.
 
-- After name resolution, a private, loopback, link-local or multicast address fails with `UNREACHABLE` unless `allow_private_addresses` is true. The connection must use the address that was checked.
+- After name resolution, a private, loopback, link-local or multicast address fails with `UNREACHABLE` unless `allow_private_addresses` is true. The connection must use the address that was checked. One such address in the answer is enough to refuse the host.
 - Redirects are not followed. The guest receives the 3xx reply and may send a new request, which is checked from the beginning.
-- The transport stops reading at the lower of `max_reply_bytes` and `reply_cap` and returns `TOO_LARGE`.
+- The transport stops reading at the lower of `max_reply_bytes` and `reply_cap` and returns `TOO_LARGE`. The limit is for the encoded reply, so it includes the headers.
+- `timeout_ms` limits the whole exchange. The name lookup of the operating system cannot be interrupted, so it can take longer, and the timeout applies when it returns.
+- A name without an address, a refused connection and a failed TLS handshake are `UNREACHABLE`. A connection that breaks and a reply that is not HTTP are `IO`.
+- The client adds `Host`, `Connection` and `Content-Length`, and `User-Agent`, `Accept` and `Content-Type` if the guest does not set them. If a server closes the connection before it answers a `GET` or `HEAD`, the client sends the request once more, within the same timeout.
 
 ### Clock
 
@@ -109,6 +112,7 @@ namespace hematome.cap
 pub fn Manifest.parse(bytes: [u8]) -> Manifest fails { ManifestError }
 pub fn Manifest.canonical(m: Manifest) -> Vec<u8>
 pub fn check_net(m: Manifest, request: NetRequest) -> Reason
+pub fn net_rule(m: Manifest, request: NetRequest) -> Option<view NetRule>
 pub fn check_fs(m: Manifest, request: FsRequest) -> Reason
 ```
 
@@ -122,7 +126,7 @@ The `check_*` functions have no `needs` row, so the compiler guarantees they rea
 | `Net.Policed` | Checks policy, inspects, forwards to `NetTransport`, inspects the reply |
 | `NetTransport.Mock` | Answers from a fixed list of request and reply pairs; an unlisted request gives `UNREACHABLE` |
 | `NetTransport.Logged` | Adds each request that gets this far to a log, and forwards it |
-| `host.HttpTransport` | Live HTTP through the first-party `http` package |
+| `host.HttpTransport(manifest)` | Live HTTP/1.1 through the first-party `http` package; sends only what a rule allows, with the limits of that rule |
 | `ClockSource.Virtual`, `host.WallClock` | The two clock modes |
 
 ### Failure modes
@@ -159,7 +163,7 @@ Readers reject any other `schema` value. A new version ships with a converter in
 
 ## Open Questions
 
-- **OPEN QUESTION (owner: AbdelStark, resolve in the M3 HTTP transport issue):** does the first-party `http` client connect to exactly the address it checked for privacy? If not, `host.HttpTransport` must resolve and pin the address itself. The transport does not ship until a rebinding test passes.
+None. The question whether the first-party `http` client connects to exactly the address that it checked is resolved: it does. It resolves the name once, refuses the host if one of the addresses is private, and connects to addresses of that answer only. A test in `host` with a resolver that changes its answer checks this, so a new version of the client cannot change it unnoticed.
 
 ## References
 

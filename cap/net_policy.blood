@@ -47,6 +47,32 @@ pub fn NetRequest.decode(bytes: [u8]) -> Option<NetRequest> from { bytes } {
     .Some(NetRequest { method, auth, url, headers: move headers, body, size: bytes.len() })
 }
 
+/// A reply in the encoding of RFC-0005, from the names and values of its headers. Names get lower case
+/// and their order, so equal replies have one encoding. `None` if a length does not fit in its field.
+pub fn encode_reply(status: u16, move headers: Vec<(Vec<u8>, Vec<u8>)>, body: [u8]) -> Option<Vec<u8>> {
+    if headers.len() > 0xFFFF || body.len() > MAX_LEN { return .None }
+    for header in mut headers {
+        for b in mut header.0 { if is_upper(b) { b = b | 0x20 } }
+    }
+    std.slice.sort_by(mut headers, { a, b => a.0.cmp(b.0) })
+    let out: Vec<u8> = []
+    out.push_u16_le(status)
+    out.push_u16_le(headers.len().to_u16())
+    for (name, value) in headers {
+        if name.len() > 0xFFFF || value.len() > MAX_LEN { return .None }
+        out.push_u16_le(name.len().to_u16())
+        out.push_bytes(name)
+        out.push_u32_le(value.len().to_u32())
+        out.push_bytes(value)
+    }
+    out.push_u32_le(body.len().to_u32())
+    out.push_bytes(body)
+    .Some(move out)
+}
+
+/// The longest text that fits in the encoding.
+priv const MAX_LEN: u64 = 0xFFFFFFFF
+
 /// `auth_handle` of a request without a secret.
 priv const NO_AUTH: u64 = 0xFFFFFFFF
 
@@ -125,12 +151,18 @@ priv fn read_port(digits: [u8]) -> Option<u16> {
 /// rule passes it and all checks before it.
 pub fn check_net(m: Manifest, request: NetRequest) -> Reason { net_verdict(m, request).0 }
 
-/// The verdict, and `max_reply_bytes` of the first rule that allows the request.
-priv fn net_verdict(m: Manifest, request: NetRequest) -> (Reason, u32) {
-    let rules = if m.net is .Some(net) { net.allow.view_of() } else { return (.NetNotGranted, 0) }
-    let url = Url.parse(request.url) ?? return (.NetUrl, 0)
+/// The first rule that allows the request, with the limits for its reply.
+pub fn net_rule(m: Manifest, request: NetRequest) -> Option<view NetRule> from { m } {
+    let (reason, rule) = net_verdict(m, request)
+    if reason == .Allowed { rule } else { .None }
+}
+
+/// The verdict, and the first rule that has room for the request.
+priv fn net_verdict(m: Manifest, request: NetRequest) -> (Reason, Option<view NetRule>) from { m } {
+    let rules = if m.net is .Some(net) { net.allow.view_of() } else { return (.NetNotGranted, .None) }
+    let url = Url.parse(request.url) ?? return (.NetUrl, .None)
     let passed = 0u32
-    let max_reply: Option<u32> = .None
+    let rule: Option<view NetRule> = .None
     for r in rules {
         let checks = [
             r.scheme == url.scheme, std.bytes.of_str(r.host) == url.host, r.port == url.port, r.methods.contains(request.method),
@@ -139,7 +171,7 @@ priv fn net_verdict(m: Manifest, request: NetRequest) -> (Reason, u32) {
         let n = 0u32
         while n < 5 && checks[n.to_u64()] { n += 1 }
         passed = std.num.max(passed, n)
-        if n == 5 && max_reply is .None && request.size <= r.max_request_bytes.to_u64() { max_reply = .Some(r.max_reply_bytes) }
+        if n == 5 && rule is .None && request.size <= r.max_request_bytes.to_u64() { rule = .Some(r) }
     }
     let reason: Reason = match passed {
         0 => .NetScheme
@@ -147,9 +179,9 @@ priv fn net_verdict(m: Manifest, request: NetRequest) -> (Reason, u32) {
         2 => .NetPort
         3 => .NetMethod
         4 => .NetPath
-        _ => if !request.headers.all({ h => is_header(h) }) { .NetHeader } else if max_reply is .Some(_) { .Allowed } else { .NetRequestSize }
+        _ => if !request.headers.all({ h => is_header(h) }) { .NetHeader } else if rule is .Some(_) { .Allowed } else { .NetRequestSize }
     }
-    (reason, max_reply ?? 0)
+    (reason, rule)
 }
 
 /// A header that the guest may set. The name is an HTTP token, and the value has no line break.
