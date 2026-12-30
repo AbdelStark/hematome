@@ -1,0 +1,6 @@
+namespace hematome.refusal
+
+pub fn ignore(move t: hematome.taint.Tainted) needs { hematome.taint.Audit } {
+    let event = hematome.taint.AuditEvent { call: 0, capability: 1, reason: 0, request_len: 0 }
+    hematome.taint.Tainted.discard(move t, event)
+}

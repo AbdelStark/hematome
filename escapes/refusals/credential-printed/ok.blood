@@ -1,0 +1,6 @@
+namespace hematome.refusal
+
+pub fn describe(name: str, c: hematome.taint.Credential) -> str {
+    let _ = c
+    "$name: a credential"
+}

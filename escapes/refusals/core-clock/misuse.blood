@@ -1,0 +1,5 @@
+namespace hematome.refusal
+
+pub fn now() -> u64 {
+    provide { std.sys.Clock.Live } { std.sys.Clock.now() }
+}

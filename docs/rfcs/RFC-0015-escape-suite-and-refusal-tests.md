@@ -58,7 +58,7 @@ Each run gets fresh random canary secrets of 32 bytes, except for the outbound e
 
 ### Refusal cases
 
-`escapes/refusals/<id>/` holds a small package that must fail to compile and a file `expect` with the diagnostic code and the line. These packages are not members of the main workspace, because one refused member makes unrelated checks and tests report refusals. The harness copies each case into a temporary workspace that points at the core packages. The harness runs `blood --json check` and requires a refusal with exactly that code at that line, and no other refusals. A case that fails for another reason, such as a syntax error, is a failure of the test.
+`escapes/refusals/<id>/` holds `misuse.blood`, which must fail to compile, and a file `expect` with the diagnostic code and the line. All cases share `escapes/refusals/package.blood`. That package is not a member of the main workspace, because one refused member makes unrelated checks and tests report refusals. The harness copies each case into a temporary workspace with copies of the core packages that it uses. The harness runs `blood --json check` and requires a refusal with exactly that code at that line, and no other refusals. A case that fails for another reason, such as a syntax error, is a failure of the test.
 
 | Id | Misuse | Expected code |
 |---|---|---|
@@ -73,7 +73,7 @@ Each run gets fresh random canary secrets of 32 bytes, except for the outbound e
 | `core-unsafe` | `std.Unsafe` with `caps: []` | `service_wiring` |
 | `core-clock` | Live clock with `caps: []` | `service_wiring` |
 
-For each case, a sibling `ok` package contains the correct version and must compile. This shows that the misuse is what causes the refusal.
+For each case, `ok.blood` in the same directory is the correct version and must compile. This shows that the misuse is what causes the refusal.
 
 ### Failure modes
 
@@ -101,7 +101,7 @@ Refusal cases arrive with the types they test. Escape cases arrive with the capa
 ## Testing Strategy
 
 - Self-test: a deliberately leaky mock layer that writes a canary into guest memory must be caught by the canary scan.
-- Self-test: the harness reports failure for an `ok` package and for a package with a syntax error.
+- Self-test: the harness reports failure for a correct package and for a package with a syntax error.
 - Coverage check: each trap code from 1 to 14 is produced by at least one escape case or golden vector.
 
 ## Open Questions

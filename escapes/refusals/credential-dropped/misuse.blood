@@ -1,0 +1,4 @@
+namespace hematome.refusal
+
+pub fn end(move c: hematome.taint.Credential) {
+}

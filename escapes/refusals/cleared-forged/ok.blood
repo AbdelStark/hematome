@@ -1,0 +1,5 @@
+namespace hematome.refusal
+
+pub fn clear(move bytes: Vec<u8>) -> hematome.taint.Cleared needs { hematome.taint.Vault, hematome.taint.Audit } fails { hematome.taint.Leak } {
+    hematome.taint.inspect(hematome.taint.Tainted.from_guest(move bytes), hematome.taint.AuditEvent { call: 0, capability: 1, reason: 0, request_len: 0 })?
+}

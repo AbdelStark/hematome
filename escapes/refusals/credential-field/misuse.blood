@@ -1,0 +1,7 @@
+namespace hematome.refusal
+
+pub fn add(mut set: hematome.taint.SecretSet, move c: hematome.taint.Credential) -> u64 fails { hematome.taint.BadSecret } {
+    let size = c.bytes.len()
+    set.add(move c, .Sign)?
+    size
+}
