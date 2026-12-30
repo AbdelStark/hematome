@@ -95,7 +95,7 @@ A module can plan for step 1, because the Wasm specification defines it. Step 2 
 ```blood
 pub struct Range { pub addr: u32, pub len: u32 }
 pub struct Buffers { pub inputs: [Range; 2], pub output: Range }
-pub enum HostResult { Value { bits: u64 }, Trap { code: Trap } }
+pub enum HostResult { Value { bits: u64, written: u32 }, Trap { code: Trap } }
 
 pub service HostBus {
     fn buffers(import: u32, args: [u64]) -> Buffers
@@ -108,7 +108,7 @@ A host call runs in this order:
 1. `buffers` says which memory the call uses. It has no effect.
 2. The machine charges for the call from the lengths of the buffers ([RFC-0004](RFC-0004-fuel-metering.md#cost-table-version-1)).
 3. It checks `max_host_calls` (trap 14) and all ranges (trap 4).
-4. `call` does the work. It receives the fuel that is left.
+4. `call` does the work. It receives the fuel that is left. With the result it reports how many bytes it wrote at the start of the output buffer, for the step trace.
 
 The cost and the range checks are therefore in the machine, and no `HostBus` layer can skip them.
 

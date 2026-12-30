@@ -270,10 +270,17 @@ test "locals and operands must fit before the function starts" {
     assert launch(mut m, v, 0, [5, 6]) == .Trapped { code: .OutOfFuel } && m.stack() == [5, 6]
 }
 
-/// Runs function 0 with these limits and returns the machine for inspection.
+/// Runs function 0 with these limits, traced and not, and returns one machine for inspection.
 priv fn finish(v: hematome.wasm.Validated, args: [u64], limits: Limits) -> (Stop, Machine) {
     let .Ok(m) = try Machine.new(v, limits, []) else { assert false }
     let stop = launch(mut m, v, 0, args)
+    let .Ok(other) = try Machine.new(v, limits, []) else { assert false }
+    let trace = Trace.new([], true)
+    provide { HostBus.Unused } { assert other.invoke_traced(v, 0, args, mut trace) == stop }
+    assert other.stack() == m.stack() && other.globals() == m.globals() && other.memory.bytes == m.memory.bytes
+    assert other.fuel == m.fuel && other.steps == m.steps && other.func == m.func && other.op == m.op
+    // A header, a record for each step, one for each full interval, and the final one.
+    assert trace.finish(other, v, stop).len() == 40 + 64 * (m.steps + m.steps / STATE_INTERVAL + 1)
     (stop, move m)
 }
 

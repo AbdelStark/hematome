@@ -68,6 +68,23 @@ The function and op index in the final record are those of the instruction that 
 
 Fuzz runs use state hashes, and golden vectors do not. Without them, the trace is the same except that the state records are missing.
 
+**In Blood.** The interpreter loop is generic over a private trait that observes completed steps. The implementation for untraced runs is empty, so the normal loop compiles to the same code as without it. `vm` offers the traced one next to `Machine.initialize` and `Machine.invoke`:
+
+```blood
+namespace hematome.vm
+
+pub fn Trace.new(module: [u8], state_hashes: bool) -> Trace
+pub fn Machine.initialize_traced(
+    mut m: Machine, code: hematome.wasm.Validated, mut trace: Trace
+) -> Stop needs { HostBus }
+pub fn Machine.invoke_traced(
+    mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64], mut trace: Trace
+) -> Stop needs { HostBus }
+pub fn Trace.finish(move t: Trace, m: Machine, code: hematome.wasm.Validated, stop: Stop) -> Vec<u8>
+```
+
+These functions are for `parity`. The embedding API does not trace.
+
 ### Host scripts
 
 A host script replaces the host in parity runs. It contains `"HMHS"`, `u16` version 1, a credential as `u32` length and bytes, and then one entry per reply until the end of the file: the result as `u64`, and the reply bytes as `u32` length and bytes.

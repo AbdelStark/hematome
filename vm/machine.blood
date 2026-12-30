@@ -84,6 +84,18 @@ priv fn constant(init: hematome.wasm.Init, imported_globals: [u64]) -> u64 {
 /// same fuel and limits as the calls that follow. Checks all segments before it copies any, element
 /// segments first.
 pub fn Machine.initialize(mut m: Machine, code: hematome.wasm.Validated) -> Stop needs { HostBus } {
+    let none = Untraced {}
+    m.initialize_with(code, mut none)
+}
+
+/// `initialize`, with the steps of the start function added to `trace`.
+pub fn Machine.initialize_traced(
+    mut m: Machine, code: hematome.wasm.Validated, mut trace: Trace
+) -> Stop needs { HostBus } { m.initialize_with(code, mut trace) }
+
+priv fn Machine.initialize_with<T: Tracer>(
+    mut m: Machine, code: hematome.wasm.Validated, mut trace: T
+) -> Stop needs { HostBus } {
     let module = code.module()
     let elements = [constant(i, m.globals) for i in code.element_offsets()]
     let data = [constant(i, m.globals).to_u32() for i in code.data_offsets()]
@@ -104,7 +116,7 @@ pub fn Machine.initialize(mut m: Machine, code: hematome.wasm.Validated) -> Stop
     }
     for i in 0..data.len() { let _ = m.memory.write(data[i], module.data[i].bytes) }
     match module.start {
-        .Some(func) => m.invoke(code, func, [])
+        .Some(func) => m.invoke_with(code, func, [], mut trace)
         .None => .Finished
     }
 }
@@ -122,6 +134,18 @@ pub fn Machine.stack(m: Machine) -> [u64] { m.slots[0..m.top] }
 /// Calls a function that the module defines, with arguments of the right types. `func` counts
 /// imports too. An `i32` argument is zero-extended.
 pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64]) -> Stop needs { HostBus } {
+    let none = Untraced {}
+    m.invoke_with(code, func, args, mut none)
+}
+
+/// `invoke`, with its steps added to `trace`.
+pub fn Machine.invoke_traced(
+    mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64], mut trace: Trace
+) -> Stop needs { HostBus } { m.invoke_with(code, func, args, mut trace) }
+
+priv fn Machine.invoke_with<T: Tracer>(
+    mut m: Machine, code: hematome.wasm.Validated, func: u32, args: [u64], mut trace: T
+) -> Stop needs { HostBus } {
     m.frames.clear()
     // Arguments that exceed the limit still fit, so that `enter` can report the trap.
     while m.slots.len() < args.len() { m.slots.push(0) }
@@ -135,7 +159,7 @@ pub fn Machine.invoke(mut m: Machine, code: hematome.wasm.Validated, func: u32, 
     let r = try {
         // Nothing reads the caller in the first frame.
         m.enter(mut slots, func, f, 0)?
-        execute(mut m, mut slots, code)?
+        execute(mut m, mut slots, code, mut trace)?
     }
     m.slots = move slots
     match r {
@@ -174,10 +198,10 @@ priv fn resolve(table: [u32], code: hematome.wasm.Validated, index: u32, type: u
 }
 
 /// Pays for a host call, checks its limit and its ranges, and then calls the host. The caller has
-/// paid for the step.
+/// paid for the step. Returns the result and the range that the host wrote.
 priv fn call_host(
     mut m: Machine, func: u32, args: [u64], mut fuel: u64
-) -> u64 needs { HostBus } fails { Trap } {
+) -> (u64, Range) needs { HostBus } fails { Trap } {
     let used = HostBus.buffers(func, args)
     let request = used.inputs[0].len.to_u64() + used.inputs[1].len.to_u64()
     let cost = host_call_cost(request, used.output.len.to_u64()) - STEP_COST
@@ -189,7 +213,7 @@ priv fn call_host(
     }
     m.host_calls += 1
     match HostBus.call(func, args, mut m.memory, fuel) {
-        .Value { bits } => bits
+        .Value { bits, written } => (bits, Range { addr: used.output.addr, len: written })
         .Trap { code } => fail code
     }
 }
@@ -211,7 +235,9 @@ priv fn unwind(mut slots: [u64], sp: u64, keep: bool, count: u64) -> u64 {
 /// The registers live in locals and go back to the machine at the end. Validation guarantees that
 /// operands and targets exist, so the bounds checks of the compiler never fire.
 @overflow(wrap)
-priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated) needs { HostBus } fails { Trap } {
+priv fn execute<T: Tracer>(
+    mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated, mut trace: T
+) needs { HostBus } fails { Trap } {
     let ops = code.ops()
     let funcs = code.funcs()
     let targets = code.targets()
@@ -231,6 +257,7 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
         if fuel < STEP_COST { fail Trap.OutOfFuel }
         fuel -= STEP_COST
         let i = ops[pc]
+        let running = m.func
         let next = pc + 1
         match i.code {
             0x00 => fail Trap.Unreachable
@@ -272,7 +299,8 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
                     let type = code.module().types[code.signatures()[func]]
                     let first = top - type.params.len()
                     match try call_host(mut m, func, slots[first..top], mut fuel) {
-                        .Ok(bits) => {
+                        .Ok((bits, written)) => {
+                            trace.reply(written)
                             sp = first + type.results.len()
                             if sp != first { slots[first] = bits }
                         }
@@ -364,6 +392,7 @@ priv fn execute(mut m: Machine, mut slots: [u64], code: hematome.wasm.Validated)
             // Validation accepts no other instruction.
             _ => assert false
         }
+        trace.step(m, slots, code, Step { number: steps, func: running, pc, op: i, top: sp, base, fuel })
         pc = next
         steps += 1
     }

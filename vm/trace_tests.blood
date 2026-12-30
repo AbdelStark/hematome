@@ -1,0 +1,92 @@
+namespace hematome.vm
+
+/// `fs_read` with the replies of `spec/fixtures/trace.hmhs`: three bytes and the result 3 for the
+/// first call, and nothing for the second, which finds the first reply in the buffer.
+layer HostBus.Script: HostBus {
+    fn buffers(import: u32, args: [u64]) -> Buffers {
+        Buffers {
+            inputs: [Range { addr: args[0].to_u32(), len: args[1].to_u32() }, Range { addr: 0, len: 0 }]
+            output: Range { addr: args[3].to_u32(), len: args[4].to_u32() }
+        }
+    }
+    fn call(import: u32, args: [u64], mut memory: Memory, fuel: u64) -> HostResult {
+        let addr = args[3].to_u32()
+        let .Some(old) = memory.slice(addr, 3) else { assert false }
+        if old == [65, 65, 65] { return .Value { bits: 0, written: 0 } }
+        assert memory.write(addr, [65, 65, 65])
+        .Value { bits: 3, written: 3 }
+    }
+}
+
+/// The trace of `spec/fixtures/trace.wasm` with this argument, as the model runs it.
+priv fn fixture_trace(module: [u8], rounds: u64, state_hashes: bool) -> Vec<u8>
+fails { hematome.wasm.DecodeError, hematome.wasm.ValidationError, MemoryTooLarge } {
+    let v = hematome.wasm.validate(hematome.wasm.decode(module)?)?
+    let m = Machine.new(v, Limits { fuel: 100000000 }, [])?
+    let trace = Trace.new(module, state_hashes)
+    provide { HostBus.Script } {
+        assert m.initialize_traced(v, mut trace) == .Finished
+        let stop = m.invoke_traced(v, 3, [rounds], mut trace)
+        trace.finish(m, v, stop)
+    }
+}
+
+test "traces are those of the model" {
+    provide { std.sys.Host } {
+        let module = std.sys.Fs.read("spec/fixtures/trace.wasm")?
+        let want = std.sys.Fs.read("spec/fixtures/trace.hmst")?
+        let got = fixture_trace(module, 3, false)?
+        assert got == want
+        let long = std.text.to_hex(std.crypto.sha256(fixture_trace(module, 2000, true)?).to_vec())
+        assert "$long\n" == std.sys.Fs.read_text("spec/fixtures/trace-2000.sha256")?
+    }
+}
+
+/// The ending, function, op and slot height in the final record of a trace, and its number of records.
+priv fn ending(trace: Vec<u8>) -> [u64; 5] {
+    let at = trace.len() - 64
+    assert std.bytes.load_u64_le(trace, at) == FINAL_RECORD
+    [
+        std.bytes.load_u16_le(trace, at + 16).to_u64(), std.bytes.load_u32_le(trace, at + 8).to_u64()
+        std.bytes.load_u32_le(trace, at + 12).to_u64(), std.bytes.load_u32_le(trace, at + 20).to_u64()
+        (trace.len() - 40) / 64
+    ]
+}
+
+test "the final record names the instruction that trapped" {
+    // Function 0 calls function 1, which traps with one operand in its second op.
+    let v = module([
+        Source { params: [], results: [], locals: [0], code: [1, 0x10, 1] }
+        Source { params: [], results: [], locals: [1, 9, I32], code: [0x41, 1, 0] }
+    ])?
+    // Fuel for everything, for the call but not the callee's first op, and not for the call.
+    for (fuel, want) in [(100u64, [1u64, 1, 1, 10, 4]), (4, [8, 1, 0, 9, 3]), (3, [8, 0, 1, 0, 2])] {
+        let m = Machine.new(v, Limits { fuel, max_value_slots: 16 }, [])?
+        let trace = Trace.new([], false)
+        provide { HostBus.Unused } {
+            let stop = m.invoke_traced(v, 0, [], mut trace)
+            assert ending(trace.finish(m, v, stop)) == want
+        }
+    }
+    // An entry from outside that does not fit is at the first op of the function.
+    let m = Machine.new(v, Limits { fuel: 100, max_value_slots: 1 }, [])?
+    let trace = Trace.new([], false)
+    provide { HostBus.Unused } {
+        let stop = m.invoke_traced(v, 1, [], mut trace)
+        assert ending(trace.finish(m, v, stop)) == [10, 1, 0, 0, 1]
+    }
+}
+
+test "a segment that does not fit ends the trace without a step" {
+    // Function 0 is an import, so op 0 belongs to function 1.
+    let v = sections([
+        (1, [1, 0x60, 0, 0]), (2, [1, 1, 0x68, 1, 0x66, 0, 0]), (3, [1, 0]), (5, [1, 0, 0]), (10, [1, 2, 0, 0x0B])
+        (11, [1, 0, 0x41, 0, 0x0B, 1, 7])
+    ])?
+    let m = Machine.new(v, Limits { fuel: 10 }, [])?
+    let trace = Trace.new([], false)
+    provide { HostBus.Unused } {
+        let stop = m.initialize_traced(v, mut trace)
+        assert ending(trace.finish(m, v, stop)) == [4, 0, 0, 0, 1]
+    }
+}

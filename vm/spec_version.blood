@@ -1,0 +1,5 @@
+namespace hematome.vm
+
+/// Version of the Lean model that this machine follows, from `spec/VERSION`. Parity runs against the
+/// model at this version, which can be older than the one in `spec/` (RFC-0012, spec lock).
+pub const SPEC_VERSION: u32 = 1
