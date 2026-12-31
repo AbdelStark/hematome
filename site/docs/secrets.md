@@ -106,7 +106,7 @@ These types find mistakes of someone who writes a layer. They do not stop someon
 
 ## What the scanner finds
 
-It finds a secret as it is, reversed, in hexadecimal, in Base64 and with percent escapes, also with common separators. A match ends the run with trap 13, also with `"on_denied": "errno"`. [RFC-0009](../../docs/rfcs/RFC-0009-linear-taint-and-scanner.md#scanner) has the exact list.
+It finds a secret as it is, reversed, in hexadecimal, in Base64, with percent escapes and with the escapes of JSON, also with common separators. It cannot look into compressed data, so with a `secret` section a compressed reply is the error `IO`. A match ends the run with trap 13, also with `"on_denied": "errno"`. [RFC-0009](../../docs/rfcs/RFC-0009-linear-taint-and-scanner.md#scanner) has the exact list.
 
 It does not find:
 

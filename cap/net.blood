@@ -14,7 +14,9 @@ pub layer Net.Policed(manifest: view Manifest): Net needs { NetTransport, hemato
             .Denied { reason } => fail deny(move request, call, NET, reason)
             .Allowed { max_reply: of_rule } => std.num.min(of_rule, max_reply)
         }
-        released(manifest, NetTransport.send(clear(manifest, move request, call, NET, .LeakOutbound)?, limit)?, limit, call, NET)?
+        let reply = NetTransport.send(clear(manifest, move request, call, NET, .LeakOutbound)?, limit)?
+        if manifest.secret is .Some(_) && !is_plain(reply) { fail CapError.Io }
+        released(manifest, move reply, limit, call, NET)?
     }
 }
 

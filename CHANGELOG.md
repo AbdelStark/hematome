@@ -27,6 +27,8 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 
 ### Fixed
 
+- The memory and the time of a host call no longer grow far beyond what the guest pays for a long path, URL or name
+- With a `secret` section, a compressed reply is the error `IO`, and the scanner reads the escapes of JSON
 - The challenge script and the attack page pass an `i32` argument to the guest with 32 bits. A larger number kept its upper half
 - The benchmark of the metering overhead also measured a difference in inlining. Its first baseline of 30% was wrong, and the new one is 17%
 

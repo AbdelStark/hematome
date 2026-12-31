@@ -126,6 +126,23 @@ test "a credential in a reply does not get to the guest" {
     assert seen.result == .Err(.Denied { reason: .LeakInbound }) && seen.sent == 1 && seen.events == [event(.LeakInbound, 13)]
 }
 
+test "a compressed reply does not get to the guest of a manifest with secrets" {
+    let request = encoded(1, NONE, "https://a/", [("accept-encoding", "gzip")], "")
+    let place = "'net':{'allow':[{'scheme':'https','host':'a','methods':['GET'],'path_prefix':'/'}]}"
+    let secret = ",'secret':{'grants':[{'name':'s','use':'bearer','hosts':['a']}]}"
+    for (sections, coding, passes) in [
+        ("$place$secret", "gzip", false), ("$place$secret", "identity, br", false), ("$place$secret", "Identity", true), ("$place$secret", "", true), (place, "gzip", true),
+    ] {
+        let m = Manifest.parse(with(sections))?
+        let coded = encode_reply(200, [(std.bytes.of_str("a"), []), (std.bytes.of_str("Content-Encoding"), std.bytes.of_str(coding))], [31, 139]) ?? []
+        let fixtures: Vec<Fixture> = [Fixture { request: request.clone(), reply: coded.clone() }]
+        let result: Result<Vec<u8>, CapError> = provide { hematome.taint.Vault.Empty, hematome.taint.Audit.Discard, NetTransport.Mock(move fixtures), Net.Policed(m) } {
+            try { Net.send(3, hematome.taint.Tainted.from_guest(request.clone()), 1000)? }
+        }
+        assert result == if passes { .Ok(move coded) } else { .Err(.Io) }
+    }
+}
+
 test "a reply is limited by the rule and by the buffer" {
     let request = encoded(3, NONE, "https://a/", [], "")
     assert send(request, "x".repeat(20), 100)?.result is .Ok(_)

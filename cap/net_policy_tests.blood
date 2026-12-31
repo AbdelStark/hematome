@@ -119,6 +119,8 @@ test "the first check that fails gives the reason" {
     assert judge(https_only, .Get, std.bytes.of_str("http://a/"), 0) == .NetScheme
     assert judge(Manifest.parse(with("'net':{}"))?, .Get, v1, 0) == .NetScheme
     assert judge(Manifest.parse(with("'fuel':{}"))?, .Get, v1, 0) == .NetNotGranted
+    // A request that is too large for every rule is not read.
+    assert judge(m, .Get, std.bytes.of_str("https://api.example.com/v1/../x"), 1 << 24) == .NetRequestSize
     // Headers come after the path and before the size.
     let bad = Header { name: std.bytes.of_str("Host"), value: [] }
     assert check_net(m, NetRequest { method: .Get, auth: .None, url: v1, headers: [bad], body: [], size: 101 }) == .NetHeader

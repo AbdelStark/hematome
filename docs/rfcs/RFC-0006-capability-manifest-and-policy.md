@@ -80,7 +80,7 @@ A rule matches when scheme, host, port and method are equal and the path starts 
 
 Header names must be HTTP tokens, and values must be visible ASCII, space or tab. The guest may not set `host`, `content-length`, `transfer-encoding`, `connection`, `proxy-authorization`, `authorization`, `cookie`, `te`, `trailer`, `upgrade` or `expect`; these give `NetHeader`, in uppercase and lowercase.
 
-Checks run in this order, and the first failure is the verdict: URL grammar, scheme, host, port, method, path, headers, request size. With several rules, a check fails if no rule passes it together with all checks before it. A request is allowed if one rule passes all checks.
+Checks run in this order, and the first failure is the verdict: URL grammar, scheme, host, port, method, path, headers, request size. With several rules, a check fails if no rule passes it together with all checks before it. A request is allowed if one rule passes all checks. One check comes before these: a request that is larger than the limit of every rule is `NetRequestSize`, and its text is not read, because the guest pays far less for those bytes than it costs to check them.
 
 A path is compared as it was sent. `/%761` does not match the prefix `/v1`, although a server may read it as the same path.
 
@@ -89,6 +89,7 @@ A path is compared as it was sent. `/%761` does not match the prefix `/v1`, alth
 These need host state, so they are errors rather than verdicts. They apply only to requests that the policy allowed, so INV-CAP-2 holds.
 
 - After name resolution, a private, loopback, link-local or multicast address fails with `UNREACHABLE` unless `allow_private_addresses` is true. The connection must use the address that was checked. One such address in the answer is enough to refuse the host.
+- If the manifest has a `secret` section, a reply with a `content-encoding` other than `identity` is `IO`, because the scanner cannot look into it.
 - Redirects are not followed. The guest receives the 3xx reply and may send a new request, which is checked from the beginning.
 - The transport stops reading at the lower of `max_reply_bytes` and `reply_cap` and returns `TOO_LARGE`. The limit is for the encoded reply, so it includes the headers.
 - `timeout_ms` limits the whole exchange. The name lookup of the operating system cannot be interrupted, so it can take longer, and the timeout applies when it returns.
