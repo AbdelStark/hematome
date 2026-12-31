@@ -88,7 +88,7 @@ test "a session says why nothing runs" {
         (setup(",'secrets':['0123456789']"), "config", "1 secrets for 0 grants")
         (setup(",'seed':'-1'"), "config", "not a seed: -1")
         (setup(",'seed':'18446744073709551616'"), "config", "not a seed")
-        (std.bytes.of_str("{\"manifest\":\"{\\\"schema\\\":\\\"hematome.manifest/1\\\"}\"}"), "link", "does not grant the import 0 of the module: hematome_v1.clock_now")
+        (std.bytes.of_str("{\"manifest\":\"{\\\"schema\\\":\\\"hematome.manifest/1\\\"}\"}"), "link", "imports \"hematome_v1\" \"clock_now\", and the manifest does not grant clock")
     ] {
         let session = keep(guest_work(module, config))
         assert session != 0 && advance(session, 1) == REFUSED && advance(session, 1) == REFUSED
@@ -100,9 +100,9 @@ test "a session says why nothing runs" {
     let header = [0u8, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
     for (rest, message) in [
         // A type with the parameter f32.
-        ([1u8, 5, 1, 0x60, 1, 0x7D, 0].to_vec(), "the module is malformed at byte 13, code 16, UnsupportedFloat")
+        ([1u8, 5, 1, 0x60, 1, 0x7D, 0].to_vec(), "the module is malformed at byte 13: UnsupportedFloat. hematome runs integer WebAssembly only")
         // Two memories.
-        ([5u8, 5, 2, 0, 1, 0, 1].to_vec(), "the module is invalid at byte 0, code 15, MultipleMemories")
+        ([5u8, 5, 2, 0, 1, 0, 1].to_vec(), "the module is invalid at byte 0: MultipleMemories")
         // More memory than the manifest allows by default.
         ([5u8, 4, 1, 0, 0x81, 2].to_vec(), "the module starts with more memory than the limit")
     ] {

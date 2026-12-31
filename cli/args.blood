@@ -43,6 +43,7 @@ priv enum SecretSource { Env { name: str }, File { path: str } }
 
 priv fn parse_command(args: [str]) -> Command fails { Failure } {
     if args.is_empty() { fail misuse(USAGE.clone()) }
+    if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") { return .Help }
     match args[0] {
         "run" => .Run { options: parse_run(args[1..])? }
         "inspect" => {
@@ -55,7 +56,7 @@ priv fn parse_command(args: [str]) -> Command fails { Failure } {
             if files.len() != 2 { fail misuse("replay takes a module and a transcript") }
             .Replay { options: ReplayOptions { module: files[0].clone(), transcript: files[1].clone(), check_policy: flags[0], json: flags[1] } }
         }
-        "help" | "--help" => .Help
+        "help" | "--help" | "-h" => .Help
         other => fail misuse("unknown command ${hematome.sandbox.json_text(other)}\n$USAGE")
     }
 }

@@ -9,8 +9,8 @@ priv fn inspect(o: InspectOptions) needs { std.sys.Fs, std.sys.Stdio } fails { F
     }
     if o.show_replies { fail misuse("--show-replies is for a transcript") }
     let code = try { hematome.wasm.validate(hematome.wasm.decode(bytes)?)? } catch {
-        hematome.wasm.DecodeError { at, code } => fail Failure { exit: 3, message: "the module is malformed at byte $at: ${hematome.sandbox.variant_name("$code")}" }
-        hematome.wasm.ValidationError { at, code, .. } => fail Failure { exit: 3, message: "the module is invalid at byte $at: ${hematome.sandbox.variant_name("$code")}" }
+        hematome.wasm.DecodeError { at, code } => fail Failure { exit: 3, message: hematome.sandbox.decode_message(at, code) }
+        hematome.wasm.ValidationError { at, code, .. } => fail Failure { exit: 3, message: hematome.sandbox.invalid_message(at, code) }
     }
     if o.json { print(module_json(bytes, code))? } else { inspect_module(bytes, code)? }
 }

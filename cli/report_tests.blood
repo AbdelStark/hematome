@@ -99,7 +99,7 @@ test "each exit code" {
                 ("p.wasm", ["--entry", "run"].to_vec(), 0u8, "i64:7\n", ""),
                 ("none.wasm", ["--entry", "run"], 1, "", "hematome: cannot read \"DIR/none.wasm\": No such file or directory\n"),
                 ("p.wasm", ["--entry", "none"], 2, "", "hematome: the module exports no function \"none\"\n"),
-                ("m.json", ["--entry", "run"], 3, "", "hematome: the module is malformed at byte 0, code 2\n"),
+                ("m.json", ["--entry", "run"], 3, "", "hematome: the module is malformed at byte 0: BadMagic. The file is not a WebAssembly binary\n"),
                 ("p.wasm", ["--entry", "loop"], 4, "", "trap 8 OutOfFuel in function 10, instruction 0, byte 314\n"),
                 ("denied.wasm", ["--entry", "send"], 5, "", "trap 12 CapabilityDenied in function 8, instruction 4, byte 298\nhost call 0 was denied: NetHost\n"),
                 ("leak.wasm", ["--entry", "send"], 5, "", "trap 13 ExfiltrationBlocked in function 8, instruction 4, byte 298\nhost call 0 was denied: LeakOutbound\n"),

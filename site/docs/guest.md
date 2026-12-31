@@ -80,7 +80,7 @@ With a manifest that does not grant files, the module does not link, and none of
 
 ```console
 $ hematome run lines.wasm --manifest none.json
-hematome: the manifest does not grant the import 0 of the module
+hematome: the module imports "hematome_v1" "fs_read", and the manifest does not grant fs
 ```
 
 This manifest grants the folder `/data`. The name `words` stands for a directory that you choose when you run it:

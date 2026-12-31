@@ -17,7 +17,7 @@ priv fn bind(kind: Kind, needed: [str], given: [str]) -> Vec<u64> fails { Failur
     }
     let found: Vec<u64> = []
     for i in 0..needed.len() {
-        found.push(given.find_index({ g => g == needed[i] }) ?? fail misuse("${needed_text(kind, needed, i)} of the manifest is not bound"))
+        found.push(given.find_index({ g => g == needed[i] }) ?? fail misuse("${needed_text(kind, needed, i)} of the manifest is not bound. Use ${if kind is .Mount { "--mount NAME=DIR" } else { "--secret-env NAME=VAR or --secret-file NAME=FILE" }}"))
     }
     move found
 }
@@ -29,9 +29,15 @@ priv fn open_mounts(m: hematome.cap.Manifest, given: [(str, str)]) -> hematome.h
     errdefer hematome.host.MountDirs.close(move dirs)
     for i in at {
         let path = given[i].1.clone()
-        dirs.add(path) catch { e => fail Failure { exit: 1, message: "cannot open the directory ${hematome.sandbox.json_text(path)}: $e" } }
+        dirs.add(path) catch { e => fail Failure { exit: 1, message: "cannot open the directory ${hematome.sandbox.json_text(path)}: ${reason_of(e)}" } }
     }
     move dirs
+}
+
+priv fn reason_of(e: std.os.Errno) -> str {
+    if e.code == std.os.ENOENT { return "there is none" }
+    if e.code == std.os.ENOTDIR { return "it is not a directory" }
+    "error ${e.code} of the system"
 }
 
 /// Reads the secrets in the order of the grants.

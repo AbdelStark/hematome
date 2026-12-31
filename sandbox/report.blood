@@ -80,7 +80,42 @@ pub fn denied_calls(t: hematome.trace.Transcript, o: Outcome) -> u64 {
     denied
 }
 
-/// Why a module does not load. `hematome inspect` shows the imports.
+/// Why `module` does not load, with the name of the import or of the code. It can have text from the
+/// module, which is escaped like in `json_text`.
+pub fn LoadError.explain(e: LoadError, module: [u8]) -> str {
+    let m = hematome.wasm.decode(module) catch {
+        hematome.wasm.DecodeError { at, code } => return decode_message(at, code)
+    }
+    match e {
+        .Link { import, code } => {
+            let i = m.imports[import].clone()
+            let name = "${json_text(i.module)} ${json_text(i.field)}"
+            if code == LinkCode.UnknownModule.code() { return "the module imports $name, and hematome has only functions of \"hematome_v1\"" }
+            if code == LinkCode.UnknownImport.code() { return "the module imports $name, which hematome does not have" }
+            if host_function(i, m.types) is .Ok(f) { "the module imports $name, and the manifest does not grant ${f.grant()}" } else { "the module imports $name with another type than hematome has" }
+        }
+        .Invalid { .. } => {
+            let _ = hematome.wasm.validate(move m) catch {
+                hematome.wasm.ValidationError { at, code, .. } => return invalid_message(at, code)
+            }
+            e.message()
+        }
+        _ => e.message()
+    }
+}
+
+pub fn decode_message(at: u64, code: hematome.wasm.DecodeCode) -> str {
+    let hint = match code {
+        .BadMagic => ". The file is not a WebAssembly binary"
+        .UnsupportedFloat => ". hematome runs integer WebAssembly only"
+        _ => ""
+    }
+    "the module is malformed at byte $at: ${variant_name("$code")}$hint"
+}
+
+pub fn invalid_message(at: u64, code: hematome.wasm.InvalidCode) -> str { "the module is invalid at byte $at: ${variant_name("$code")}" }
+
+/// Why a module does not load, for a program that no longer has it. `explain` says more.
 pub fn LoadError.message(e: LoadError) -> str {
     match e {
         .Decode { at, code } => "the module is malformed at byte $at, code $code"

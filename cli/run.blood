@@ -37,7 +37,7 @@ priv fn execute(o: RunOptions) -> Finished needs {
 } fails { Failure } {
     let text = read_file(o.manifest)?
     let manifest = hematome.cap.Manifest.parse(text) catch {
-        hematome.cap.ManifestError { at, problem } => fail Failure { exit: 3, message: "the manifest is wrong at ${hematome.sandbox.json_text(at)}: ${hematome.sandbox.variant_name("$problem")}" }
+        hematome.cap.ManifestError { at, problem } => fail Failure { exit: 3, message: manifest_message(at, problem) }
     }
     let config = hematome.sandbox.Config.new(move manifest)
     if o.fuel is .Some(fuel) {
@@ -45,7 +45,7 @@ priv fn execute(o: RunOptions) -> Finished needs {
         config.limits.fuel = fuel
     }
     let module = read_file(o.module)?
-    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: e.message() } }
+    let program = hematome.sandbox.load(module, config) catch { e => fail Failure { exit: 3, message: e.explain(module) } }
     let secrets = read_secrets(config.manifest, o.secrets)?
     let dirs = match try open_mounts(config.manifest, o.mounts) {
         .Ok(dirs) => move dirs
@@ -60,7 +60,7 @@ priv fn execute(o: RunOptions) -> Finished needs {
         .Ok(done) => move done
         .Err(e) => fail misuse(match e {
             .UnknownEntry => "the module exports no function ${hematome.sandbox.json_text(o.entry)}"
-            .ArgumentTypes => "the function ${hematome.sandbox.json_text(o.entry)} takes other arguments"
+            .ArgumentTypes => "the function ${hematome.sandbox.json_text(o.entry)} takes ${parameters(module, o.entry)}. Give each argument with --arg"
         })
     }
     let last: Option<(u64, u16)> = if events.is_empty() { .None } else { .Some((events[events.len() - 1].call, events[events.len() - 1].reason)) }
@@ -68,6 +68,23 @@ priv fn execute(o: RunOptions) -> Finished needs {
         module: move module, manifest: config.manifest.clone(), fuel: config.limits.fuel, outcome: move outcome, denied: denied_calls(events), last,
         transcript: if transcript is .Some(t) { .Some(t.encode()) } else { .None },
     }
+}
+
+priv fn manifest_message(at: str, problem: hematome.cap.ManifestProblem) -> str {
+    if problem == .Syntax { return "the manifest is not valid JSON at $at" }
+    let hint = if at == "$.schema" { ". It has to be \"hematome.manifest/1\"" } else { "" }
+    "the manifest is wrong at ${hematome.sandbox.json_text(at)}: ${hematome.sandbox.variant_name("$problem")}$hint"
+}
+
+/// The types of the parameters of an export, for a module that loaded.
+priv fn parameters(module: [u8], entry: str) -> str {
+    let code = try { hematome.wasm.validate(hematome.wasm.decode(module)?)? } catch {
+        hematome.wasm.DecodeError { .. } => return "other arguments"
+        hematome.wasm.ValidationError { .. } => return "other arguments"
+    }
+    let m = code.module()
+    for e in m.exports { if e.name == entry && e.kind == .Func { return "(${types_of(m.types[code.signatures()[e.index]].params)})" } }
+    "other arguments"
 }
 
 /// Prints how a run ended and returns the exit code. `stored` is whether there is a file with the transcript.
