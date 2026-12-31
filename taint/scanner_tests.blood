@@ -118,6 +118,16 @@ test "a malformed escape does not hide what follows" {
     set.scrub()
 }
 
+test "a secret in a JSON text is found" {
+    let set = single(std.bytes.of_str("abcd/efgh+12\"45"))?
+    for text in [
+        "{\"k\":\"abcd/efgh+12\\\"45\"}", "{\"k\":\"abcd\\/efgh+12\\\"45\"}", "abcd\\u002Fefgh\\u002b12\\u002245",
+        "{\"k\":\"{\\\"k\\\":\\\"abcd\\\\/efgh+12\\\\\\\"45\\\"}\"}",
+    ] { assert scan(set, std.bytes.of_str(text)) }
+    for text in ["abcd\\", "abcd\\u", "abcd\\u002", "abcd\\u012fefgh", "abcd\\u00zzefgh"] { assert !scan(set, std.bytes.of_str(text)) }
+    set.scrub()
+}
+
 /// The scanner knows a fixed list of encodings. A guest that has a secret can use another one, and
 /// this test keeps that limit visible. The control that counts is that no import returns a secret.
 test "a secret under XOR is not found" {

@@ -76,17 +76,18 @@ The data is searched in these views:
 |---|---|---|
 | V0 | none | 1 |
 | V1 | percent-decoded, repeated until stable, at most 3 times; `+` also tried as space. Each round is a view of its own, because `s` can contain a percent sign | 1 |
+| V1b | V0 and V1 without the escapes of a JSON string that stand for ASCII, once and twice, for a JSON text in another | 1, 2 and 3 |
 | V2 | V0 and V1 lowercased, with ASCII whitespace, `:`, `-`, `%` and `\x` removed | 2 |
 | V3 | V0 and V1 with `-` and `_` mapped, and ASCII whitespace removed | 3 |
 
 A match in any view is a leak. An 8-byte secret yields base64 cores of at least 10 characters, so accidental matches in random data are improbable.
 
-Search cost is linear in the data size for each needle. Data size is bounded by the policy, and the number of credentials per manifest is limited to 16.
+Search cost is linear in the data size for each needle. Data size is bounded by the policy, a name for `secret_open` above 255 bytes is `INVALID` before the search, and the number of credentials per manifest is limited to 16.
 
 ### What is scanned
 
 - Outbound: the full encoded request before bearer attachment, which includes URL, headers and body. For `Fs`, the path and the written data. For `secret_sign`, the message.
-- Inbound: every reply before it is recorded or copied to the guest. A server that echoes the attached credential is the main case.
+- Inbound: every reply before it is recorded or copied to the guest. A server that echoes the attached credential is the main case. A compressed reply is refused, see [RFC-0006](RFC-0006-capability-manifest-and-policy.md#host-side-network-checks).
 
 A match raises trap 13 in all modes ([04-error-model](../spec/04-error-model.md#denial-modes)).
 

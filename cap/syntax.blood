@@ -33,10 +33,10 @@ priv fn is_octet(label: [u8]) -> bool {
 priv fn is_url_path(path: [u8]) -> bool {
     if path.is_empty() || path[0] != 0x2F { return false }
     if !is_url_text(path, is_path_byte, { b => b >= 0x20 && b != 0x7F && b != 0x2F && b != 0x5C && b != 0x2E }) { return false }
-    split(path, 0x2F).all { segment =>
-        let name = split(segment, 0x3B)[0]
+    all_parts(path, 0x2F, { segment =>
+        let name = segment[..segment.find_index({ b => b == 0x3B }) ?? segment.len()]
         name != [0x2E] && name != [0x2E, 0x2E]
-    }
+    })
 }
 
 /// The query of a URL with its question mark, or nothing.
@@ -67,13 +67,11 @@ priv fn is_path_byte(b: u8) -> bool {
 
 /// `Allowed` for a path of the virtual file system, or the reason against it.
 priv fn guest_path(path: [u8]) -> Reason {
-    let components = split(path, 0x2F)
-    if components.any({ c => c == [0x2E, 0x2E] }) { return .FsTraversal }
+    if !all_parts(path, 0x2F, { c => c != [0x2E, 0x2E] }) { return .FsTraversal }
     if path.is_empty() || path.len() > 4096 || path[0] != 0x2F || !std.bytes.is_valid_utf8(path) { return .FsPathSyntax }
     if path.any({ b => b < 0x20 || b == 0x7F || b == 0x5C }) { return .FsPathSyntax }
     if path.len() == 1 { return .Allowed }
-    let named = components[1..]
-    if named.any({ c => c.is_empty() || c.len() > 255 || c == [0x2E] }) { .FsPathSyntax } else { .Allowed }
+    if all_parts(path[1..], 0x2F, { c => !c.is_empty() && c.len() <= 255 && c != [0x2E] }) { .Allowed } else { .FsPathSyntax }
 }
 
 /// Whether `path` is `base` or continues it at a component boundary.
@@ -86,6 +84,19 @@ priv fn is_name(name: [u8]) -> bool {
     !name.is_empty() && name.len() <= 255 && name.all { b => b > 0x20 && b < 0x7F && b != 0x3D }
 }
 
+/// Whether each part of `text` is `ok`. It keeps no list, because a guest chooses the length of `text`.
+priv fn all_parts(text: [u8], separator: u8, ok: [u8] -> bool) -> bool {
+    let start = 0u64
+    for i in 0..text.len() {
+        if text[i] == separator {
+            if !ok(text[start..i]) { return false }
+            start = i + 1
+        }
+    }
+    ok(text[start..])
+}
+
+/// The parts of a text with a small limit.
 priv fn split(text: [u8], separator: u8) -> Vec<[u8]> from { text } {
     let parts: Vec<[u8]> = []
     let start = 0u64

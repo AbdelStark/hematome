@@ -70,8 +70,9 @@ priv fn base64_core(bytes: [u8], before: u64) -> Credential {
     Credential.from_bytes(move core)
 }
 
-/// Whether a credential is in `data`, also after up to three rounds of percent-encoding. Each stage
-/// is searched, because a credential can itself contain a percent sign.
+/// Whether a credential is in `data`, also after up to three rounds of percent-encoding, and in a JSON
+/// text or one inside another. Each stage is searched, because a credential can itself contain a
+/// percent sign.
 priv fn scan(set: SecretSet, data: [u8]) -> bool {
     if set.held.is_empty() { return false }
     let stage = data.to_vec()
@@ -81,6 +82,12 @@ priv fn scan(set: SecretSet, data: [u8]) -> bool {
             let form = stage.clone()
             for b in mut form { if b == 0x2B { b = 0x20 } }
             if occurs(set, percent_decoded(form)) { return true }
+        }
+        let text = json_decoded(stage)
+        if text.len() < stage.len() {
+            if occurs(set, text) { return true }
+            let inner = json_decoded(text)
+            if inner.len() < text.len() && occurs(set, inner) { return true }
         }
         if round == 3 { break }
         let next = percent_decoded(stage)
@@ -119,6 +126,31 @@ priv fn percent_decoded(data: [u8]) -> Vec<u8> {
                 out.push(high << 4 | low)
                 i += 3
                 continue
+            }
+        }
+        out.push(data[i])
+        i += 1
+    }
+    move out
+}
+
+/// Without the escapes of a JSON string that stand for ASCII. A malformed escape stays as it is.
+priv fn json_decoded(data: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(data.len())
+    let i = 0u64
+    while i < data.len() {
+        if data[i] == 0x5C && i + 1 < data.len() {
+            if data[i + 1] == 0x2F || data[i + 1] == 0x5C || data[i + 1] == 0x22 {
+                out.push(data[i + 1])
+                i += 2
+                continue
+            }
+            if data[i + 1] == 0x75 && i + 5 < data.len() && data[i + 2] == 0x30 && data[i + 3] == 0x30 {
+                if std.enc.hex_nibble(data[i + 4]) is .Some(high) && std.enc.hex_nibble(data[i + 5]) is .Some(low) && high < 8 {
+                    out.push(high << 4 | low)
+                    i += 6
+                    continue
+                }
             }
         }
         out.push(data[i])
