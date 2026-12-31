@@ -10,10 +10,10 @@
 | Parity | Does Blood equal the model, step by step? | `parity/` |
 | Refusal tests | Does the compiler reject misuse? | `escapes/refusals/` |
 | Escape suite | Do hostile modules end as expected? | `escapes/` |
-| Replay | Does a recorded run reproduce on each target? | `trace/`, `web/` |
+| Replay | Does a recorded run reproduce on each target? | `trace/`, `sandbox/`, `escapes/` |
 | Site tests | Does the demo work from a share link? | `site/` |
 
-Property tests use `std.Tape` seeds and the first-party `verify` package as a test dependency. A failing seed is added to the regression list in the same change that fixes it.
+Property tests use `std.rand.seeded` with fixed seeds. The fix for a failing seed comes with a unit test or a golden vector.
 
 ## Conformance profile
 

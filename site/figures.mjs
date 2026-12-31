@@ -5,9 +5,8 @@ import { escape } from './markdown.mjs'
 /// `output` is the commit of a run of spec/gate/gate.mjs, and then what the gate printed.
 export function proofs(output, commit) {
   const [of, ...lines] = (output ?? '').split('\n')
-  const count = lines.join('\n').match(/axioms: ok \((\d+) theorems\)/)?.[1]
-  if (of !== commit || !count) return '<p>This page was built without a result of the proof gate for its commit.</p>'
-  return `<p>For the commit of this page, Lean checked ${count} theorems, these four among them. No proof uses <code>sorry</code> or an axiom outside the three standard ones of Lean.</p>`
+  if (of !== commit || !/axioms: ok \(\d+ theorems\)/.test(lines.join('\n'))) return '<p>This page was built without a result of the proof gate for its commit.</p>'
+  return `<p>For the commit of this page, Lean checked the six theorems of the project, these four among them, and the lemmas and examples that go with them. No proof uses <code>sorry</code> or an axiom outside the three standard ones of Lean.</p>`
 }
 
 const round = (n) => (Math.abs(n) >= 100 ? Math.round(n) : Number(n.toPrecision(3))).toLocaleString('en-US')

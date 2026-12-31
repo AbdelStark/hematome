@@ -15,7 +15,7 @@ hematome is an interpreter chosen for clarity and checkability. It will be much 
 | P3 | Metering overhead against the unmetered loop | percent | 20 or less | 17.0 (16.5 to 17.3) | not measured |
 | P4 | Peak host memory per instance, excluding guest pages | bytes | 2 MiB or less | 132,505 (132,474 to 132,546) | not measured |
 | P5 | Transcript size per 1,000 host calls of `calls`, 64-byte replies | bytes | at most 160,000, derived from the format | 92,303 | 92,303 |
-| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: 292,961, 110% of the baseline of 266,329 | none | 276,902 |
+| P6 | `hematome.wasm`, gzip level 9 | bytes | Hard limit: 292,961, which is 110% of the 266,329 measured when the gate was set | none | 276,902 |
 
 A baseline is the median, with the quartiles in parentheses. It comes from a run of `main` on the reference runner, which is `github-ubuntu-24.04-x64` with an AMD EPYC 7763, on 2026-12-30. The compilers are Blood 0.0.27 and Clang 18.1.3, and wasm32 ran in Node.js 24.22.3. The reports are [`native.json`](../../bench/results/native.json) and [`wasm32.json`](../../bench/results/wasm32.json) in `bench/results/`. No browser is measured.
 

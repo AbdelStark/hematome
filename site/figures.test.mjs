@@ -43,7 +43,7 @@ test('a malformed report stops the build', () => {
 })
 
 test('the proof status needs the output of the gate for the same commit', () => {
-  assert.match(proofs(`${commit}\naxioms: ok (43 theorems)\n`, commit), /Lean checked 43 theorems/)
+  assert.match(proofs(`${commit}\naxioms: ok (43 theorems)\n`, commit), /Lean checked the six theorems/)
   for (const output of [undefined, '', `${'b'.repeat(40)}\naxioms: ok (43 theorems)\n`, `${commit}\nerror: x depends on sorryAx\n`]) {
     assert.match(proofs(output, commit), /without a result/)
   }

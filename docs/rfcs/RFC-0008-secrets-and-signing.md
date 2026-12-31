@@ -76,7 +76,7 @@ pub layer Vault.Held(move secrets: SecretSet): Vault { .. }
 pub layer Vault.Empty: Vault { .. }
 ```
 
-`attach` exists so that a transport can send the credential. It is the one operation that copies secret bytes out of the vault. The purity gate allows calls to it only from `host.HttpTransport` and its tests.
+`attach` exists so that a transport can send the credential. It is the one operation that copies secret bytes out of the vault. The purity gate allows calls to it only from the package `host`.
 
 `Vault.Held` consumes the linear credentials when the run settles and overwrites their buffers. If the manifest has no `secret` section, the policed layers use `Vault.Empty` for their scans, whatever the embedder supplied.
 
@@ -98,9 +98,9 @@ pub service Signer {
 |---|---|---|
 | `Signer.HmacSha256` | `cap` | hematome vault |
 | `Signer.None` | `cap` | none; returns `INVALID` |
-| `bridge.SanguineSigner` | `bridge` | inside sanguine |
+| `bridge.SanguineSigner`, planned in [#74](https://github.com/AbdelStark/hematome/issues/74) | `bridge` | inside sanguine |
 
-The service takes an index, not key material. An external signer maps the index to its own key. This keeps the contract independent of sanguine's types, which do not exist yet. Stateful signature schemes keep their own counter and choose their own fallback; hematome treats every signature as opaque bytes.
+The service takes an index, not key material. An external signer maps the index to its own key. This keeps the contract independent of sanguine's types, which are not in a release yet. Stateful signature schemes keep their own counter and choose their own fallback; hematome treats every signature as opaque bytes.
 
 The doc comment of `Signer` is the contract for the author of a signer: an index without a key is `INVALID`, a signature that does not fit is `TOO_LARGE` and may still advance the state, and any other failure is `IO`. `signer_suite` in `cap/signer_tests.blood` checks it for each signer in this repository.
 
@@ -139,7 +139,7 @@ Signatures are recorded in the transcript as replies, so replay needs neither th
 - Bearer to an unlisted host gives `SecretBinding`, and the mock transport sees no request.
 - A signing handle used as `auth_handle` gives `SecretUse`.
 - `HmacSha256` matches RFC 4231 test vectors.
-- Refusal cases: print, clone, compare, or read a field of a `Credential`; drop one without scrubbing.
+- Refusal cases: print, clone, or read a field of a `Credential`; drop one without scrubbing.
 - A stub signer that holds its own key signs through the service, and the run replays without it.
 
 ## Open Questions

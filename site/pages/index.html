@@ -1,7 +1,7 @@
 <section class="hero" id="escape" aria-labelledby="title">
 <div class="lead">
 <h1 id="title">Let it run. <br>Keep it under the skin.</h1>
-<p>hematome is a WebAssembly interpreter that stops a program at the first limit it hits, at the same instruction every time. It is written in Blood and compared, step by step, with a Lean 4 model.</p>
+<p>hematome is an experimental WebAssembly sandbox for code that you did not write. The guest gets only what you grant, and it stops at the first limit it hits, at the same instruction every time. Its tests compare each step with a Lean 4 model.</p>
 <fieldset class="attempts" id="attempts"><legend>Try to escape</legend>
 <label><input type="radio" name="attempt" value="fuel" checked><span>Outlast the budget</span></label>
 <label><input type="radio" name="attempt" value="memory-end"><span>Reach past the end of memory</span></label>
@@ -13,6 +13,7 @@
 <label><input type="radio" name="attempt" value="grow"><span>Behave</span></label>
 </fieldset>
 <p class="quiet small">This is not a security boundary. The guests are test modules from the repository, and they run inside hematome, inside your browser.</p>
+<p class="small"><a href="escape.html">Harder attacks, and your own module</a></p>
 </div>
 
 <div class="body">
@@ -110,10 +111,12 @@
 <li>A suite of 29 hostile modules, and <a href="escape.html">a page to try them</a></li>
 <li>The Lean model, its proofs and the trace comparison</li>
 </ul></div>
-<div><h3>Not built yet</h3><ul>
-<li>A release with binaries</li>
+<div><h3>Still missing</h3><ul>
+<li>A review by somebody outside the project</li>
 <li>A stable interface</li>
+<li>A release with binaries</li>
 </ul></div>
 </div>
+<p>The most useful thing that you can do is break it. Found a way out? <a href="docs/security.html">Report it in private</a>. Found two machines that disagree, or a page that is unclear? <a href="https://github.com/AbdelStark/hematome/issues/new/choose">Open an issue</a>.</p>
 <p><a class="button main" href="docs/start.html">Build it from source</a> <a class="button" href="docs/status.html">Full status</a></p>
 </section>

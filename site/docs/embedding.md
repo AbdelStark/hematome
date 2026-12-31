@@ -118,7 +118,7 @@ The guest sends `abc` to a host that exists only for it:
 }
 ```
 
-There is no release yet. Put the package `guide` into a clone of the repository, and add it to the members in `workspace.blood`. Then:
+This page describes `main`, which has more than the published `v0.1.0-alpha.0`. Put the package `guide` into a clone of the repository, and add it to the members in `workspace.blood`. Then:
 
 ```console
 $ wat2wasm plugin.wat
@@ -158,7 +158,7 @@ priv fn ask(message: [u8]) -> Option<Vec<u8>> {
 - Provide it below `Secret.Policed`, which checks the grant and counts the uses.
 - The manifest limits how many messages the guest can have signed, and how long they are. It does not limit what they mean.
 - hematome does not know the key, so it cannot find it in a reply. A signer that returns its own key gives it to the guest.
-- An adapter for [sanguine](https://github.com/AbdelStark/sanguine) is planned and does not exist.
+- An adapter for [sanguine](https://github.com/AbdelStark/sanguine) is specified and not built. [Issue 74](https://github.com/AbdelStark/hematome/issues/74) says what it waits for.
 
 ## Models built with bloodtorch
 

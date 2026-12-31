@@ -25,7 +25,7 @@ v0.1 targets capability safety, replay, formal clarity and education. It is not 
 | [05-observability](docs/spec/05-observability.md) | Transcript, step trace, run report, redaction rules |
 | [06-security](docs/spec/06-security.md) | Threat model, trust boundaries, residual exposure |
 | [07-testing-strategy](docs/spec/07-testing-strategy.md) | Test layers, conformance profile, CI gates |
-| [08-performance-budget](docs/spec/08-performance-budget.md) | Metrics, provisional targets, measurement protocol |
+| [08-performance-budget](docs/spec/08-performance-budget.md) | Metrics, targets, measured baselines, measurement protocol |
 | [09-release-and-versioning](docs/spec/09-release-and-versioning.md) | Versioned surfaces, milestones, deprecation, toolchain pins |
 | [10-glossary](docs/spec/10-glossary.md) | Canonical terms |
 
@@ -59,9 +59,9 @@ Each deviation narrows or clarifies the PRD. None adds product scope.
 | M2: pass Wasm 1.0 core spec test vectors | Pass every float-free vector; assert that float-bearing modules are rejected ([RFC-0002](docs/rfcs/RFC-0002-wasm-decoder-and-validator.md)) | PRD section 2 scopes the interpreter to integer, control, memory and table instructions |
 | Every executed instruction charges the `Fuel` handler | The machine charges a register seeded and settled through the `Fuel` service ([RFC-0004](docs/rfcs/RFC-0004-fuel-metering.md)) | A service call per instruction measured about 5 to 6 times slower in a prototype loop |
 | `Fs` rejects symlinks outside root | `Fs` rejects every symlink component ([RFC-0007](docs/rfcs/RFC-0007-virtual-filesystem.md)) | Deciding whether a target is outside the root requires following it |
-| Module layout lists ten directories | Adds `sandbox`, `host`, `web`, `parity`, `bridge` ([01-architecture](docs/spec/01-architecture.md#package-graph)) | Exports and OS access need compiler permissions that the zero-FFI core must not hold |
+| Module layout lists ten directories | Adds `sandbox`, `host`, `web`, `parity`, `bridge`, `examples` ([01-architecture](docs/spec/01-architecture.md#package-graph)) | Exports and OS access need compiler permissions that the zero-FFI core must not hold |
 | `caps=<mask>` toggles include `Fuel` | The bit controls the `fuel_remaining` import; metering is always on ([RFC-0013](docs/rfcs/RFC-0013-browser-build-and-demo.md)) | Unmetered `loop {}` would hang the worker |
 
 ## Status and change control
 
-This corpus is accepted when its pull request merges. An accepted RFC changes only through a new RFC that supersedes it, or through an erratum that does not alter a decision. Open questions carry an owner and a resolution point inside the RFC that raised them. The implementation plan is in [docs/roadmap/IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md).
+This corpus is accepted. An accepted RFC changes only through a new RFC that supersedes it, or through an erratum that does not alter a decision. Open questions carry an owner and a resolution point inside the RFC that raised them. The implementation plan is in [docs/roadmap/IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md).

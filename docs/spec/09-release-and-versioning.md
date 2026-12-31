@@ -24,6 +24,8 @@ A fuel cost change alters where runs trap, so it breaks replay of older transcri
 | M4 Replay and hooks | Cross-target replay, signer bridge, fault injection | `v0.1.0-beta.1` |
 | M5 Benchmarks, docs, demo | Site live from gated artifacts | `v0.1.0` |
 
+`v0.1.0-alpha.0` came before these tags and is not a milestone. No milestone has a tag yet.
+
 ## Toolchain pins
 
 | Tool | Version | Why this constraint |

@@ -5,7 +5,7 @@
 // Needs blood, and wat2wasm of WABT 1.0.42.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import { after, test } from 'node:test'
@@ -38,6 +38,16 @@ function outputs(commands, cwd) {
   if (error) throw error
   return stdout.split(`${mark}\n`).slice(0, -1)
 }
+
+test('the sessions of the README work', () => {
+  const cwd = join(dir, 'readme')
+  mkdirSync(cwd)
+  for (const [from, to] of [[join(root, 'escapes'), 'escapes'], [join(root, 'parity'), 'parity'], [join(dir, 'bin/hematome'), 'hematome']]) symlinkSync(from, join(cwd, to))
+  const wanted = [...readFileSync(join(root, 'README.md'), 'utf8').matchAll(/^```console\n(.*?)\n```$/gms)].flatMap(([, text]) => steps(text))
+  const got = outputs(wanted.map((s) => s.command), cwd)
+  assert.deepEqual(wanted.map((s, i) => ({ command: s.command, output: got[i] })), wanted)
+  assert.equal(wanted.length, 3)
+})
 
 // How many commands each page has, so that none is lost without notice.
 const pages = { 'guest.md': 12, 'manifest.md': 26, 'command.md': 10, 'embedding.md': 2, 'secrets.md': 1, 'replay.md': 6 }

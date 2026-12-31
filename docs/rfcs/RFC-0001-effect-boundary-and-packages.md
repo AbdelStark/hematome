@@ -78,7 +78,7 @@ Every core package has this shape:
 Package { name: "hematome.vm", deps: [Dep { name: "hematome.wasm" }], caps: [] }
 ```
 
-There is no `ffi` field. The compiler then refuses `provide { std.Unsafe }` and `provide { std.sys.Clock.Live }` with `service_wiring`. Foreign symbols are refused where they take effect: `blood check` rejects any call through an `extern service`, and `blood build` rejects a package that names a C symbol in an `extern service` or `@export` without declaring it. A declaration that nothing uses passes `blood check`. Outside the core, the `ffi` field appears in `host` (for `std.os.Libc`), in `web` (for exports named `hm_*`) and in `parity` (for exports named `hmtest_*`, which only its test of the Wasm target uses).
+There is no `ffi` field. The compiler then refuses `provide { std.Unsafe }` and `provide { std.sys.Clock.Live }` with `service_wiring`. Foreign symbols are refused where they take effect: `blood check` rejects any call through an `extern service`, and `blood build` rejects a package that names a C symbol in an `extern service` or `@export` without declaring it. A declaration that nothing uses passes `blood check`. Outside the core, the `ffi` field appears in `host` and `cli` (for `std.os.Libc`), in `web` (for exports named `hm_*`), in `site/demo` (`hmsite_*`), and in `parity` and `escapes` (`hmtest_*`, which only their tests of the Wasm target use).
 
 ### The hole that `caps` leaves
 
@@ -116,7 +116,7 @@ Greenfield. The workspace, manifests and purity gate land before any implementat
 
 ## Testing Strategy
 
-- Refusal cases: provide `std.Unsafe` in a core-shaped package; provide the live clock; declare an `extern service`; pass `Tainted` to `NetTransport`.
+- Refusal cases: provide `std.Unsafe` in a core-shaped package; provide the live clock; pass `Tainted` to `NetTransport`.
 - A test that wires `NetTransport.Mock`, `Net.Policed` and `Recorder.Memory` and asserts that a denied request never reaches the mock and still appears in the record.
 - A self-test for the purity gate: a fixture file with each forbidden token must fail it.
 

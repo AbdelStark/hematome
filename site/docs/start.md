@@ -1,9 +1,11 @@
 # Build from source
 
-To embed the sandbox in your own package, add the pre-alpha version. Any interface can still change.
+To embed the sandbox in your own package, add the pre-alpha version. Any interface can still change. A host names types of all four packages:
 
 ```sh
-blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path sandbox --name hematome.sandbox
+for p in sandbox vm cap taint; do
+  blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path $p --name hematome.$p
+done
 ```
 
 From a clone, you can run a module, build the packages, run the tests and compare the machine with the model.
@@ -69,7 +71,7 @@ The second command refuses a proof that uses `sorry`, an unexpected axiom or a w
 
 ## Build this site
 
-The demo is the Blood machine, compiled to WebAssembly. You need Clang 18 and `wasm-ld` 18, as [Contributing](../../CONTRIBUTING.md#run-the-gates) describes.
+The demo is the Blood machine, compiled to WebAssembly. You need Clang and a `wasm-ld` of the same major version, 18 or later, as [Contributing](../../CONTRIBUTING.md#run-the-gates) describes.
 
 ```sh
 site/demo/build.sh

@@ -1,0 +1,28 @@
+# hematome
+
+> A deterministic WebAssembly sandbox written in Blood. A guest gets only what a manifest grants, every run has a fuel limit, and its tests compare each step with an executable Lean 4 model. Pre-alpha, and not a security boundary: do not use it to isolate hostile code.
+
+Two facts to keep right when you write about it. The theorems are about the Lean model and not about the Blood code, which is tested against the model. Guests are integer WebAssembly 1.0: a module with floating point, SIMD, threads or WASI does not load.
+
+## Guides
+
+- [Build from source](https://github.com/AbdelStark/hematome/blob/main/site/docs/start.md): tools, tests and a first run
+- [Write a guest](https://github.com/AbdelStark/hematome/blob/main/site/docs/guest.md): a tutorial for modules, with the host functions
+- [The manifest](https://github.com/AbdelStark/hematome/blob/main/site/docs/manifest.md): how to grant network, files, clock and secrets
+- [The command](https://github.com/AbdelStark/hematome/blob/main/site/docs/command.md): options, exit codes and reports
+- [Embed the sandbox](https://github.com/AbdelStark/hematome/blob/main/site/docs/embedding.md): run guests in a Blood program
+- [Record and replay](https://github.com/AbdelStark/hematome/blob/main/site/docs/replay.md): repeat a run without its host
+- [What is proven, and what is not](https://github.com/AbdelStark/hematome/blob/main/site/docs/what-is-proven.md): the theorems and their limits
+- [Status](https://github.com/AbdelStark/hematome/blob/main/site/docs/status.md): what works and what does not exist
+
+## Reference
+
+- [Specification](https://github.com/AbdelStark/hematome/blob/main/SPEC.md): the index of the sections and RFCs
+- [Threat model](https://github.com/AbdelStark/hematome/blob/main/docs/spec/06-security.md): what is in scope and what stays exposed
+- [Report a vulnerability](https://github.com/AbdelStark/hematome/blob/main/SECURITY.md): in private, never in an issue
+- [Rules for coding agents](https://github.com/AbdelStark/hematome/blob/main/AGENTS.md): commands and hard rules of the repository
+
+## Try to escape
+
+- [In the browser](https://abdelstark.github.io/hematome/escape.html): run the escape suite or your own module
+- [escape.mjs](https://github.com/AbdelStark/hematome/blob/main/escapes/escape.mjs): run your own module from a terminal, without any capability, with `node escapes/escape.mjs guest.wasm`
