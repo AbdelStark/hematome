@@ -25,7 +25,7 @@ v0.1 targets capability safety, replay, formal clarity and education. It is not 
 | [05-observability](docs/spec/05-observability.md) | Transcript, step trace, run report, redaction rules |
 | [06-security](docs/spec/06-security.md) | Threat model, trust boundaries, residual exposure |
 | [07-testing-strategy](docs/spec/07-testing-strategy.md) | Test layers, conformance profile, CI gates |
-| [08-performance-budget](docs/spec/08-performance-budget.md) | Metrics, provisional targets, measurement protocol |
+| [08-performance-budget](docs/spec/08-performance-budget.md) | Metrics, targets, measured baselines, measurement protocol |
 | [09-release-and-versioning](docs/spec/09-release-and-versioning.md) | Versioned surfaces, milestones, deprecation, toolchain pins |
 | [10-glossary](docs/spec/10-glossary.md) | Canonical terms |
 
@@ -64,4 +64,4 @@ Each deviation narrows or clarifies the PRD. None adds product scope.
 
 ## Status and change control
 
-This corpus is accepted when its pull request merges. An accepted RFC changes only through a new RFC that supersedes it, or through an erratum that does not alter a decision. Open questions carry an owner and a resolution point inside the RFC that raised them. The implementation plan is in [docs/roadmap/IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md).
+This corpus is accepted. An accepted RFC changes only through a new RFC that supersedes it, or through an erratum that does not alter a decision. Open questions carry an owner and a resolution point inside the RFC that raised them. The implementation plan is in [docs/roadmap/IMPLEMENTATION.md](docs/roadmap/IMPLEMENTATION.md).

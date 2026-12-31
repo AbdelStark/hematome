@@ -22,8 +22,12 @@ const reports = ['native', 'wasm32'].flatMap((target) => optional(`bench/results
 // The build fails with a better message if the module is missing.
 const module = existsSync(file('hematome.wasm')) ? createHash('sha256').update(readFileSync(file('hematome.wasm'))).digest('hex') : ''
 
+// The newest version with a section in the changelog. The site shows `main`, which is after it.
+const version = readFileSync(file('CHANGELOG.md'), 'utf8').match(/^## (\d\S*)/m)[1]
+
 export default {
   name: 'hematome',
+  version: `after ${version}`,
   description: 'A deterministic WebAssembly sandbox written in Blood and checked against a Lean 4 model. Run small modules in your browser and watch them hit their limits.',
   ground: 'ink',
   warning: ['Pre-alpha. Not a security boundary.', 'Do not use hematome to isolate hostile code.'],
@@ -35,7 +39,7 @@ export default {
     ...['countdown', 'memory', 'grow', 'depth', 'slots', 'table', 'unreachable', 'host']
       .map((name) => [`parity/golden/1/${name}.wasm`, `demo/guests/${name}.wasm`]),
     ['parity/golden/1/index.json', 'demo/guests/index.json'],
-    ['hematome.wasm', 'hematome.wasm'], ['escapes/cases', 'demo/cases'],
+    ['hematome.wasm', 'hematome.wasm'], ['escapes/cases', 'demo/cases'], ['site/llms.txt', 'llms.txt'],
   ],
   modules: ['demo/hematome-site.wasm', 'hematome.wasm'],
   values: () => ({

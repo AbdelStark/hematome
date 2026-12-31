@@ -25,7 +25,7 @@
   <a href="#status"><strong>Status</strong></a> &middot;
   <a href="SPEC.md"><strong>Spec</strong></a> &middot;
   <a href="https://abdelstark.github.io/hematome/"><strong>Website</strong></a> &middot;
-  <a href="CONTRIBUTING.md"><strong>Contributing</strong></a>
+  <a href="#contributing"><strong>Contributing</strong></a>
 </p>
 
 Agents write code, and then something has to run it. hematome takes a WebAssembly module that you do not trust and decides everything it can touch: files, network, clock, secrets, memory, time. Without a grant there is nothing to reach. An executable Lean 4 model defines what the machine should do, and the implementation is compared with it step by step.
@@ -41,6 +41,8 @@ Ending.Trapped { code: Trap.CapabilityDenied, site: Site { func: 1, op: 0, byte_
 ```
 
 The first line is the run that was given a clock. The other one had none. In the code of the host, the difference is one line.
+
+**Nothing to install:** [attack it in your browser](https://abdelstark.github.io/hematome/escape.html). Pick a hostile module or bring your own, take capabilities away, and step through every instruction.
 
 ## Quick start
 
@@ -63,32 +65,42 @@ provide { hematome.sandbox.Offline, hematome.cap.Fuel.Fixed(config.limits.fuel) 
 }
 ```
 
-To embed the sandbox in your own package, add the [first pre-alpha version](https://github.com/AbdelStark/hematome/releases/tag/v0.1.0-alpha.0). `hematome.vm`, `hematome.cap` and `hematome.taint` are added the same way, with `--path vm` and so on. Any interface can still change.
+### From the command line
+
+```sh
+blood build hematome.cli.main --release -o hematome
+```
+
+See what a module wants before you run it:
+
+```console
+$ ./hematome inspect escapes/cases/secret-query/guest.wasm
+module 201 bytes, SHA-256 d093b47cd514157cc0e7a0aa869bb70fc174265926c8ddf3a6f605c7ebd8cd23
+import "hematome_v1" "net_send" function (i32, i32, i32, i32) -> (i64), needs net
+import "hematome_v1" "secret_open" function (i32, i32) -> (i64), needs secret
+export "run" function () -> ()
+memory 1 to 1 pages
+```
+
+Give a module an empty manifest and it gets nothing. This one calls itself forever:
+
+```console
+$ echo '{"schema":"hematome.manifest/1"}' > none.json
+$ ./hematome run parity/golden/1/depth.wasm --manifest none.json
+trap 9 CallDepthExceeded in function 0, instruction 0, byte 32
+```
+
+`run --record FILE` keeps what the host answered, and `replay` repeats the run from that file, without the host. `--json` prints a report that a program can read. [The command](site/docs/command.md) has every option and exit code.
+
+### In your own package
+
+Add the [first pre-alpha version](https://github.com/AbdelStark/hematome/releases/tag/v0.1.0-alpha.0). `hematome.vm`, `hematome.cap` and `hematome.taint` are added the same way, with `--path vm` and so on. Any interface can still change.
 
 ```sh
 blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path sandbox --name hematome.sandbox
 ```
 
-### From the command line
-
-Give a module an empty manifest and it gets nothing. This one calls itself forever:
-
-```sh
-echo '{"schema":"hematome.manifest/1"}' > none.json
-blood run hematome.cli.main -- run parity/golden/1/depth.wasm --manifest none.json
-```
-
-```text
-trap 9 CallDepthExceeded in function 0, instruction 0, byte 32
-```
-
-To see what a module wants before you run it:
-
-```sh
-blood run hematome.cli.main -- inspect parity/golden/1/host.wasm
-```
-
-`--json` prints a report that a program can read.
+[Embed the sandbox](site/docs/embedding.md) builds a host with a transport of its own.
 
 ## Can your agent escape?
 
@@ -139,6 +151,7 @@ flowchart LR
 - **The core cannot reach the host by itself.** `wasm`, `vm`, `taint`, `cap`, `trace` and `sandbox` declare `caps: []` and no foreign functions, so the Blood compiler refuses any direct use of files, network or clock. Authority arrives as a service that the caller provides.
 - **Everything is metered.** Fuel, memory, call depth, stack slots and host calls all have limits, and reaching one is a trap with a code and a position.
 - **Secrets are linear values.** The host attaches a credential to an allowed request, and the guest never sees it. The compiler refuses code that drops or copies one by accident.
+- **Runs repeat.** The same module, inputs and limits stop at the same instruction, natively and as WebAssembly. A transcript keeps the answers of the host, so a run can be replayed later without files, network or secrets.
 - **The model is the judge.** Golden vectors and generated modules run in both machines, on every pull request and every night, and each step has to match.
 
 ### What is proved
@@ -155,16 +168,40 @@ Six theorems about the **Lean model**, [stated in one file](spec/Statements.lean
 
 They say nothing about the Blood code directly. Differential testing connects the two, and testing can miss things. [What is proven](site/docs/what-is-proven.md) is precise about the gap.
 
+## What it is tested against
+
+| Check | Result | When |
+|---|---|---|
+| Integer assertions of the WebAssembly specification tests | 3,334 of 3,407 run, and all of those pass. [The other 73 have reasons](parity/README.md) | Each pull request |
+| Step traces of generated modules, Blood against Lean | 2,000 modules, no difference | Each pull request, and 50,000 every night |
+| [Escape suite](escapes/README.md) | 29 hostile modules, each ends as predicted | Each pull request, native and WebAssembly |
+| Misuse that the compiler must refuse | Ten kinds, such as a dropped credential | Each pull request |
+
+### Speed
+
+It is an interpreter, written to be checked and not to win races. A JIT is much faster. On the reference runner, a GitHub machine with an AMD EPYC 7763, the medians are:
+
+| Measure | Native | WebAssembly, in Node.js |
+|---|---|---|
+| Guest instructions in a second, three workloads | 208 to 278 million | 165 to 274 million |
+| From 10 KiB of bytes to a result | 106 µs | 239 µs |
+| Extra time for counting fuel | 17% | not measured |
+
+[Section 08](docs/spec/08-performance-budget.md#metrics) has the quartiles, the versions and the commit, and [bench/](bench/README.md) the harness to repeat it.
+
 ## Status
 
-| Works | Not built yet |
+| Works | Not yet |
 |---|---|
-| Decoder, validator and interpreter for integer WebAssembly | Recorded runs and offline replay |
-| Manifest, with policies for network, files, clock and secrets | Benchmarks. No speed is claimed until they exist |
-| Embedding API, and the commands `run` and `inspect` | Adapters for sibling libraries |
-| Lean model, proofs and step-by-step comparison | A stable interface |
+| Decoder, validator and interpreter for integer WebAssembly | A review by somebody outside the project |
+| Manifest, with policies for network, files, clock and secrets | A stable interface |
+| Embedding API, and the commands `run`, `inspect` and `replay` | A release with binaries |
+| Recorded runs, and offline replay on another target | Signing through [sanguine](https://github.com/AbdelStark/sanguine) ([#74](https://github.com/AbdelStark/hematome/issues/74)) |
+| Lean model, proofs and step-by-step comparison | Fault plans from [bloodline](https://github.com/AbdelStark/bloodline) ([#75](https://github.com/AbdelStark/hematome/issues/75)) |
 
-Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec/00-overview.md#non-goals-for-v01). The [issues](https://github.com/AbdelStark/hematome/issues) are newer than this table.
+Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec/00-overview.md#non-goals-for-v01).
+
+**If you have to isolate hostile code today**, use a mature runtime, such as [Wasmtime](https://wasmtime.dev), inside the isolation of your operating system. hematome is for studying how such a machine can be specified, checked and attacked.
 
 ## Repository layout
 
@@ -175,12 +212,12 @@ Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec
 | `vm/` | Interpreter, memory, tables, fuel, traps |
 | `taint/` | Linear types for sensitive bytes, scanner, vault, audit sink |
 | `cap/` | Capability services, manifest, policy, in-memory layers |
-| `trace/` | Transcripts and replay. Empty for now |
+| `trace/` | Transcripts, recorder and fault plans |
 | `sandbox/` | Embedding facade; binds guest imports to capabilities |
 | `host/` | Live adapters: directories, HTTP, wall clock |
 | `cli/` | The `hematome` command |
 | `web/` | Exports of `hematome.wasm` for the demo page |
-| `bridge/` | Optional adapters for sibling libraries. Empty for now |
+| `bridge/` | Adapters for sibling libraries. Empty until #74 and #75 |
 | `escapes/` | Adversarial modules, compile-refusal cases and the script that runs your own module |
 | `parity/` | Conformance runner, module generator, trace comparison |
 | `bench/` | Benchmarks: workloads, harness and report format |
@@ -191,14 +228,16 @@ Floating point, SIMD, threads, JIT and WASI are [out of scope for 0.1](docs/spec
 
 The rules for dependencies are in [01-architecture](docs/spec/01-architecture.md#package-graph).
 
-## Development
+## Contributing
+
+The most useful thing that you can do is break it: write a module that gets out, or one where the two machines disagree. Bug reports, unclear pages and questions are welcome too, as [issues](https://github.com/AbdelStark/hematome/issues/new/choose).
 
 ```sh
 blood check && blood lint && blood test
 node tools/links.mjs
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the other gates, and [AGENTS.md](AGENTS.md) is the short version for coding agents. The design is in [SPEC.md](SPEC.md) and its RFCs, the plan in the [implementation tracker](docs/roadmap/IMPLEMENTATION.md). Report vulnerabilities [in private](SECURITY.md#report-a-vulnerability).
+[CONTRIBUTING.md](CONTRIBUTING.md) has the workflow and the other gates, and [AGENTS.md](AGENTS.md) is the short version for coding agents. The design is in [SPEC.md](SPEC.md) and its RFCs, the plan in the [implementation tracker](docs/roadmap/IMPLEMENTATION.md). Report vulnerabilities [in private](SECURITY.md#report-a-vulnerability).
 
 ## Citation
 
