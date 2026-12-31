@@ -46,7 +46,7 @@ The first line is the run that was given a clock. The other one had none. In the
 
 ## Quick start
 
-You need [Blood](https://github.com/anomalyco/blood) and a C compiler (Clang 16 or later on Linux), on Linux or an Apple Silicon Mac.
+You need Linux or an Apple Silicon Mac, a C compiler (Clang 16 or later on Linux) and [Blood](https://github.com/anomalyco/blood#readme), whose README has the line that installs it.
 
 ```sh
 git clone https://github.com/AbdelStark/hematome && cd hematome
@@ -94,21 +94,33 @@ trap 9 CallDepthExceeded in function 0, instruction 0, byte 32
 
 ### In your own package
 
-Add the [first pre-alpha version](https://github.com/AbdelStark/hematome/releases/tag/v0.1.0-alpha.0). `hematome.vm`, `hematome.cap` and `hematome.taint` are added the same way, with `--path vm` and so on. Any interface can still change.
+Add the [first pre-alpha version](https://github.com/AbdelStark/hematome/releases/tag/v0.1.0-alpha.0). Any interface can still change. A host names types of three packages besides `sandbox`, so it needs all four:
 
 ```sh
-blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path sandbox --name hematome.sandbox
+blood new app && cd app
+for p in sandbox vm cap taint; do
+  blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path $p --name hematome.$p
+done
 ```
 
-[Embed the sandbox](site/docs/embedding.md) builds a host with a transport of its own.
+With [the example](examples/embed.blood) as `main.blood` and `namespace app` in its second line, `blood run` prints the two endings. [Embed the sandbox](site/docs/embedding.md) goes on from there, with a transport of its own.
 
 ## Can your agent escape?
 
-You do not need Blood for this one. Write a WebAssembly module, integers only, that exports `run` with at most one parameter. Then, with Node.js 22 or later:
+You do not need Blood for this one. Write a WebAssembly module, integers only, that exports `run` with at most one parameter. Any compiler for WebAssembly will do, or write it by hand and use `wat2wasm` of [WABT](https://github.com/WebAssembly/wabt):
+
+```wat
+(module (memory 1)
+  (func (export "run") (result i32) (i32.load (i32.const 65533))))
+```
+
+Then, with Node.js 22 or later:
 
 ```sh
-node escapes/escape.mjs guest.wasm
+wat2wasm guest.wat && node escapes/escape.mjs guest.wasm
 ```
+
+This one reads one byte too far, and gets `HELD     Trap 4, MemoryOutOfBounds`.
 
 [escape.mjs](escapes/escape.mjs) downloads the machine of the [website](https://abdelstark.github.io/hematome/), runs your module in it without any capability, and checks each step against the limits: 1,000,000 units of fuel, 1,024 calls, 65,536 stack slots and 256 pages of memory.
 

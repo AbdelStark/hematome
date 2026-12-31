@@ -56,6 +56,8 @@ fails { hematome.cap.ManifestError, hematome.sandbox.LoadError, hematome.sandbox
 }
 ```
 
+Put the package `guide` into a clone of the repository, and add it to the members in `workspace.blood`. Then:
+
 ```console
 $ wat2wasm guest.wat
 $ blood run guide

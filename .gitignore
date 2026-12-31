@@ -19,8 +19,10 @@ checkpoints/
 *.key
 .DS_Store
 .agents/harness/
-# Build output
+# Build output, and the files of the quick start
 /hematome.wasm
+/hematome
+/none.json
 # Reports of the benchmarks
 /bench.json
 /bench-wasm32.json

@@ -1,9 +1,11 @@
 # Build from source
 
-To embed the sandbox in your own package, add the pre-alpha version. Any interface can still change.
+To embed the sandbox in your own package, add the pre-alpha version. Any interface can still change. A host names types of all four packages:
 
 ```sh
-blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path sandbox --name hematome.sandbox
+for p in sandbox vm cap taint; do
+  blood pkg add github:AbdelStark/hematome@v0.1.0-alpha.0 --path $p --name hematome.$p
+done
 ```
 
 From a clone, you can run a module, build the packages, run the tests and compare the machine with the model.
