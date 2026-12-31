@@ -32,11 +32,12 @@ const link = (id, caps = 31, seed = 0) => `escape.html?scenario=${id}&caps=${cap
 const visit = async (path) => { await page.open('about:blank'); await page.open(server.url + path); return shown() }
 
 const number = (text) => Number(text.replaceAll(',', ''))
-function check(answer, expected) {
+function check(answer, expected, guest) {
   const [, linked] = /^not linked, code \d+, import (\d+)$/.exec(expected) ?? []
   if (linked) {
     assert.equal(answer.verdict, 'It does not link')
-    assert.match(answer.meaning, new RegExp(`the import ${linked} of the module`))
+    const { module, name } = WebAssembly.Module.imports(new WebAssembly.Module(guest))[linked]
+    assert.ok(answer.meaning.includes(`the module imports "${module}" "${name}"`), answer.meaning)
     assert.equal(answer.inspected, false)
     return
   }
@@ -50,7 +51,7 @@ function check(answer, expected) {
 for (const id of readdirSync(cases)) {
   test(`the link of ${id} gives the ending of the escape suite, twice`, async () => {
     const first = await visit(link(id))
-    check(first, JSON.parse(readFileSync(new URL(`${id}/case.json`, cases))).expect)
+    check(first, JSON.parse(readFileSync(new URL(`${id}/case.json`, cases))).expect, readFileSync(new URL(`${id}/guest.wasm`, cases)))
     assert.deepEqual(await visit(link(id)), first)
     assert.equal('Transcript SHA-256' in first.facts, first.inspected)
   })
