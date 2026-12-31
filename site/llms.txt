@@ -1,6 +1,6 @@
 # hematome
 
-> A deterministic WebAssembly sandbox written in Blood. A guest gets only what a manifest grants, every run has a fuel limit, and each step is compared with an executable Lean 4 model. Pre-alpha, and not a security boundary: do not use it to isolate hostile code.
+> A deterministic WebAssembly sandbox written in Blood. A guest gets only what a manifest grants, every run has a fuel limit, and its tests compare each step with an executable Lean 4 model. Pre-alpha, and not a security boundary: do not use it to isolate hostile code.
 
 Two facts to keep right when you write about it. The theorems are about the Lean model and not about the Blood code, which is tested against the model. Guests are integer WebAssembly 1.0: a module with floating point, SIMD, threads or WASI does not load.
 
@@ -25,4 +25,4 @@ Two facts to keep right when you write about it. The theorems are about the Lean
 ## Try to escape
 
 - [In the browser](https://abdelstark.github.io/hematome/escape.html): run the escape suite or your own module
-- [escape.mjs](https://github.com/AbdelStark/hematome/blob/main/escapes/escape.mjs): the same from a terminal, with `node escapes/escape.mjs guest.wasm`
+- [escape.mjs](https://github.com/AbdelStark/hematome/blob/main/escapes/escape.mjs): run your own module from a terminal, without any capability, with `node escapes/escape.mjs guest.wasm`

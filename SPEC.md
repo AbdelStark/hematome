@@ -59,7 +59,7 @@ Each deviation narrows or clarifies the PRD. None adds product scope.
 | M2: pass Wasm 1.0 core spec test vectors | Pass every float-free vector; assert that float-bearing modules are rejected ([RFC-0002](docs/rfcs/RFC-0002-wasm-decoder-and-validator.md)) | PRD section 2 scopes the interpreter to integer, control, memory and table instructions |
 | Every executed instruction charges the `Fuel` handler | The machine charges a register seeded and settled through the `Fuel` service ([RFC-0004](docs/rfcs/RFC-0004-fuel-metering.md)) | A service call per instruction measured about 5 to 6 times slower in a prototype loop |
 | `Fs` rejects symlinks outside root | `Fs` rejects every symlink component ([RFC-0007](docs/rfcs/RFC-0007-virtual-filesystem.md)) | Deciding whether a target is outside the root requires following it |
-| Module layout lists ten directories | Adds `sandbox`, `host`, `web`, `parity`, `bridge` ([01-architecture](docs/spec/01-architecture.md#package-graph)) | Exports and OS access need compiler permissions that the zero-FFI core must not hold |
+| Module layout lists ten directories | Adds `sandbox`, `host`, `web`, `parity`, `bridge`, `examples` ([01-architecture](docs/spec/01-architecture.md#package-graph)) | Exports and OS access need compiler permissions that the zero-FFI core must not hold |
 | `caps=<mask>` toggles include `Fuel` | The bit controls the `fuel_remaining` import; metering is always on ([RFC-0013](docs/rfcs/RFC-0013-browser-build-and-demo.md)) | Unmetered `loop {}` would hang the worker |
 
 ## Status and change control

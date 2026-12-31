@@ -22,7 +22,7 @@ FR3 requires that every load, store and indirect call be validated against the i
 ## Non-Goals
 
 - Competing with JIT engines.
-- Suspending and resuming a guest.
+- Saving a paused guest to a file, or moving it to another process.
 - Sharing memory between instances.
 
 ## Proposed Design

@@ -154,7 +154,7 @@ flowchart LR
 - **Runs repeat.** The same module, inputs and limits stop at the same instruction, natively and as WebAssembly. A transcript keeps the answers of the host, so a run can be replayed later without files, network or secrets.
 - **The model is the judge.** Golden vectors and generated modules run in both machines, on every pull request and every night, and each step has to match.
 
-### What is proved
+### What is proven
 
 Six theorems about the **Lean model**, [stated in one file](spec/Statements.lean):
 

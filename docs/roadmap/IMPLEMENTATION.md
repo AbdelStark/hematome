@@ -163,8 +163,6 @@ Priorities: `p0` is the critical path, `p1` is required for the milestone to exi
 
 | Question | Source | Resolved in |
 |---|---|---|
-| Is the freestanding build free of imports? | RFC-0013 | #5 |
-| Does the HTTP client connect to the address it checked? | RFC-0006 | #51 |
 | Which sanguine scheme does the bridge expose first? | RFC-0008 | #74 |
 | How does bloodline expose its fault schedule? | RFC-0010 | #75 |
 

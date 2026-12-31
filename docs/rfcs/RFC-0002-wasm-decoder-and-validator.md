@@ -99,7 +99,7 @@ Superinstructions are not part of v0.1. They would change step counts and break 
 
 ## Drawbacks
 
-- Modules from common toolchains often contain float code even when the program does not use it, for example in formatting routines. Those modules are rejected. The error names the function so that the author can find the cause.
+- Modules from common toolchains often contain float code even when the program does not use it, for example in formatting routines. Those modules are rejected. The error has the byte offset, so that the author can find the cause.
 - Fifteen conformance files give no coverage and need handwritten substitutes.
 
 ## Migration / Rollout

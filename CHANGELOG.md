@@ -7,7 +7,7 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 ### Added
 
 - Recorded runs: `hematome run --record` writes a transcript of the host calls, `hematome replay` runs the module again from it without any host service, and `hematome inspect` shows what is in it. `--json` works with all three commands
-- The same in a program: `Program.invoke_recorded`, a codec for transcript files, and `hematome.sandbox.replay`
+- The same in a program: `Program.invoke_recorded` and `hematome.sandbox.replay`
 - Runs and replays in slices: `Program.start`, `Run.step`, `start_replay` and `Replaying.step`
 - Fault layers for tests: `hematome.trace.NetTransport.Faulted` and `FsStore.Faulted`, with a plan from a seed
 - [Try to escape](https://abdelstark.github.io/hematome/escape.html): the escape suite in the browser, with switches for capabilities, a seed, a link for each run, an inspector for its host calls and steps, and a choice for your own module, which stays in the page
@@ -45,6 +45,7 @@ The first version that a Blood package can depend on.
 - Decoder and validator for the integer profile of WebAssembly 1.0, and the metered interpreter with step traces
 - Parity suite: the conformance corpus in the machine and in the model, golden vectors, generated modules that are compared with the model on each pull request and every night, and the same results from native code and WebAssembly
 - Capabilities for the network, files, the clock and secrets, with a manifest, policies, taint types and a scanner for leaks
+- The format of transcripts, with a codec in `hematome.trace`
 - `hematome.sandbox` to load and run a module in a Blood program, and the commands `hematome run` and `hematome inspect`
 - Escape suite: 29 modules that attack the sandbox and ten kinds of misuse that the compiler must refuse, on each pull request
 - `hematome.wasm` build for `wasm32-unknown-unknown`, with a gate for an empty import section and one for its size. The baseline is 57,568 bytes after gzip, for a module without the interpreter

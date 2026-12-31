@@ -185,7 +185,7 @@ The bloodline integration is a `FaultPlan` layer in `bridge`. hematome owns the 
 
 ## Alternatives Considered
 
-- **JSON lines.** Readable. Rejected as the stored form: canonicalization is harder, and binary replies grow. `hematome inspect` prints JSON for readers.
+- **JSON lines.** Readable. Rejected as the stored form: canonicalization is harder, and binary replies grow. `hematome inspect --json` prints JSON for readers.
 - **Store full requests.** Better for debugging. Rejected: requests can hold sensitive guest data, and the replayed guest regenerates them anyway.
 - **Hash chain per record.** It would locate corruption. Rejected: the checksum detects it, and digests locate semantic differences.
 - **A `Recorded` layer over each capability service.** The first version of this RFC. Rejected: the services know neither the import nor the fuel, a caller could forget one of the four layers, and a replay would need four more.

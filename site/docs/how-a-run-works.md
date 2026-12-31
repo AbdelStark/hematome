@@ -1,6 +1,6 @@
 # How a run works
 
-A module goes through four stages. Each one can refuse it, and none of them needs the host.
+A module is decoded, validated, linked with its manifest, and run. The first three can refuse it before any instruction runs.
 
 ## Decode and validate
 
@@ -10,6 +10,12 @@ The validator checks types and turns each function into flat code, where every b
 
 See [RFC-0002](../../docs/rfcs/RFC-0002-wasm-decoder-and-validator.md).
 
+## Link
+
+The imports of the module are compared with the manifest. A function that hematome does not have, or that the manifest does not grant, stops here: the module does not link, and none of it runs. `hematome inspect` shows the imports and the grants that they need.
+
+See [RFC-0006](../../docs/rfcs/RFC-0006-capability-manifest-and-policy.md).
+
 ## Execute
 
 The interpreter is one loop. It does not call itself, so a guest that recurses forever uses its own frame stack and not the host's. Locals and operands share one slot stack, which is allocated once.
@@ -18,7 +24,7 @@ These limits are the defaults:
 
 | Limit | Default | Trap |
 |---|---|---|
-| Fuel | set by the caller | 8, `OutOfFuel` |
+| Fuel | 100,000,000, from the manifest | 8, `OutOfFuel` |
 | Memory pages (64 KiB each) | 256 | 11, `MemoryLimitExceeded` |
 | Call depth | 1,024 | 9, `CallDepthExceeded` |
 | Value slots | 65,536 | 10, `ValueStackExceeded` |

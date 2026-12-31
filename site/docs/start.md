@@ -69,7 +69,7 @@ The second command refuses a proof that uses `sorry`, an unexpected axiom or a w
 
 ## Build this site
 
-The demo is the Blood machine, compiled to WebAssembly. You need Clang 18 and `wasm-ld` 18, as [Contributing](../../CONTRIBUTING.md#run-the-gates) describes.
+The demo is the Blood machine, compiled to WebAssembly. You need Clang and a `wasm-ld` of the same major version, 18 or later, as [Contributing](../../CONTRIBUTING.md#run-the-gates) describes.
 
 ```sh
 site/demo/build.sh

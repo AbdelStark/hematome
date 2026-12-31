@@ -21,7 +21,7 @@ One pull request never changes both `spec/` or `parity/golden/` and a core packa
 
 ## Run the gates
 
-CI runs these commands on Linux x86-64 and macOS arm64. They need Blood 0.0.27, a C compiler (Clang 16 or later on Linux) and Node.js 22 or later.
+CI runs the `blood` commands on Linux x86-64 and macOS arm64, and the others on Linux. They need Blood 0.0.27, a C compiler (Clang 16 or later on Linux) and Node.js 22 or later.
 
 ```sh
 blood check

@@ -1,2 +1,2 @@
-/// Transcript codec, recorder, replayer and fault layers. See RFC-0010.
+/// Transcript codec, recorder and fault layers. The replay is in `hematome.sandbox`. See RFC-0010.
 namespace hematome.trace
