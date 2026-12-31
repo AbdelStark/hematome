@@ -157,7 +157,7 @@ test "a mistake on the command line is told, and nothing runs" {
                 (["--fuel", "1001"].to_vec(), 2u8, "--fuel is above the 1000 of the manifest"), (["--fuel", "x"], 2, "--fuel needs a number"),
                 (["--fuel", "1", "--fuel", "1"], 2, "--fuel is there twice"), (["--fuel"], 2, "--fuel needs a value"),
                 (["--entry", "no"], 2, "the module exports no function \"no\""), (["--entry", "run", "--entry", "run"], 2, "--entry is there twice"),
-                (["--arg", "i32:1"], 2, "the function \"run\" takes other arguments"), (["--arg", "f32:1"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"f32:1\""),
+                (["--arg", "i32:1"], 2, "the function \"run\" takes (). Give each argument with --arg"), (["--arg", "f32:1"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"f32:1\""),
                 (["--arg", "i32:4294967296"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i32:4294967296\""),
                 (["--arg", "i32:-2147483649"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i32:-2147483649\""),
                 (["--arg", "i64:18446744073709551616"], 2, "--arg needs i32:NUMBER or i64:NUMBER, not \"i64:18446744073709551616\""),
@@ -169,26 +169,26 @@ test "a mistake on the command line is told, and nothing runs" {
                 assert hematome(root, bound(more))? == Ran { exit, out: "", err: "hematome: $message\n" }
             }
             for (args, exit, message) in [
-                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json"].to_vec(), 2u8, "secret.grants[0] of the manifest is not bound"),
-                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=KEY"], 2, "the mount \"data\" of the manifest is not bound"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json"].to_vec(), 2u8, "secret.grants[0] of the manifest is not bound. Use --secret-env NAME=VAR or --secret-file NAME=FILE"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=KEY"], 2, "the mount \"data\" of the manifest is not bound. Use --mount NAME=DIR"),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=UNSET", "--mount", "data=DIR/data"], 2, "the environment has no variable \"UNSET\""),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=SHORT", "--mount", "data=DIR/data"], 2, "secret.grants[0] does not have 8 to 4096 bytes, or is a token with other characters than visible ASCII"),
                 (["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-file", "key=DIR/none", "--mount", "data=DIR/data"], 1, "cannot read \"DIR/none\": No such file or directory"),
                 (["run", "DIR/p.wasm"], 2, "run needs --manifest FILE"), (["run", "--manifest", "DIR/m.json"], 2, "run needs a module"),
                 (["run", "DIR/none", "--manifest", "DIR/m.json"], 1, "cannot read \"DIR/none\": No such file or directory"),
-                (["run", "DIR/m.json", "--manifest", "DIR/m.json"], 3, "the module is malformed at byte 0, code 2"),
-                (["run", "DIR/p.wasm", "--manifest", "DIR/p.wasm"], 3, "the manifest is wrong at \"byte 0\": Syntax"),
+                (["run", "DIR/m.json", "--manifest", "DIR/m.json"], 3, "the module is malformed at byte 0: BadMagic. The file is not a WebAssembly binary"),
+                (["run", "DIR/p.wasm", "--manifest", "DIR/p.wasm"], 3, "the manifest is not valid JSON at byte 0"),
                 (["inspect"], 2, "inspect takes one file"), (["inspect", "a", "--all"], 2, "unknown option \"--all\"")
                 (["inspect", "DIR/p.wasm", "--show-replies"], 2, "--show-replies is for a transcript")
                 (["replay", "DIR/p.wasm"], 2, "replay takes a module and a transcript"), (["replay", "DIR/p.wasm", "DIR/none"], 1, "cannot read \"DIR/none\": No such file or directory")
-                (["replay", "DIR/p.wasm", "DIR/m.json"], 3, "the transcript is malformed at byte 0: BadMagic"), (["inspect", "DIR/m.json"], 3, "the module is malformed at byte 0: BadMagic"),
+                (["replay", "DIR/p.wasm", "DIR/m.json"], 3, "the transcript is malformed at byte 0: BadMagic"), (["inspect", "DIR/m.json"], 3, "the module is malformed at byte 0: BadMagic. The file is not a WebAssembly binary"),
             ] {
                 assert hematome(root, args)? == Ran { exit, out: "", err: "hematome: $message\n" }
             }
             assert hematome(root, [])?.exit == 2 && hematome(root, ["walk"])?.err.starts_with("hematome: unknown command \"walk\"\nusage: ")
-            assert hematome(root, ["--help"])? == Ran { exit: 0, out: "$USAGE\n", err: "" }
+            for args in [["--help"].to_vec(), ["-h"], ["run", "--help"], ["inspect", "-h"]] { assert hematome(root, args)? == Ran { exit: 0, out: "$USAGE\n", err: "" } }
             let closed = hematome(root, ["run", "DIR/p.wasm", "--manifest", "DIR/m.json", "--secret-env", "key=KEY", "--mount", "data=DIR/none"])?
-            assert closed.exit == 1 && closed.err.starts_with("hematome: cannot open the directory \"DIR/none\"")
+            assert closed.exit == 1 && closed.err == "hematome: cannot open the directory \"DIR/none\": there is none\n"
         })?
     }
 }

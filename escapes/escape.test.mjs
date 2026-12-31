@@ -38,7 +38,31 @@ test('bytes that are not a module are refused', () => {
   writeFileSync(file, 'not a module')
   const { status, stdout } = escape(file)
   assert.equal(status, 0)
-  assert.match(stdout, /^REFUSED /m)
+  assert.match(stdout, /^REFUSED .* not a WebAssembly binary/m)
+})
+
+test('a refusal says what is wrong with the module', () => {
+  const header = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
+  for (const [rest, message] of [[[1, 5, 1, 0x60, 1, 0x7d, 0], /floating point/], [[5, 4, 1, 0, 0x81, 2], /has to export a function "run"/], [[5, 5, 2, 0, 1, 0, 1], /invalid, code 15/]]) {
+    const file = join(dir, 'refused.wasm')
+    writeFileSync(file, new Uint8Array([...header, ...rest]))
+    assert.match(escape(file).stdout, message)
+  }
+})
+
+test('an argument for an i32 has 32 bits', () => {
+  // (module (func (export "run") (param i32) (result i64) (i64.extend_i32_u (local.get 0))))
+  const file = join(dir, 'wide.wasm')
+  writeFileSync(file, new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 6, 1, 0x60, 1, 0x7f, 1, 0x7e, 3, 2, 1, 0,
+    7, 7, 1, 3, 0x72, 0x75, 0x6e, 0, 0, 10, 7, 1, 5, 0, 0x20, 0, 0xad, 0x0b]))
+  assert.match(escape(file, '--arg', '4294967301').stdout, /It returned 5\./)
+})
+
+test('a mistake on the command line has no stack trace', () => {
+  const missing = escape(join(dir, 'none.wasm'))
+  assert.equal(missing.status, 2)
+  assert.match(missing.stderr, /^cannot read .*none\.wasm: ENOENT\n$/)
+  assert.match(escape('x.wasm', '--help').stderr, /^usage:/)
 })
 
 test('a call without a guest prints the usage', () => {

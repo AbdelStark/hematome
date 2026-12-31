@@ -27,16 +27,16 @@ test('a file over the limit is refused before anything reads it', async () => {
 })
 
 test('the limit is the one of the decoder', async () => {
-  assert.match((await run(new Uint8Array(MAX_BYTES))).message, /at byte 0, code 2, BadMagic$/)
-  assert.match((await run(new Uint8Array(MAX_BYTES + 1))).message, /at byte 0, code 17, Limit$/)
+  assert.match((await run(new Uint8Array(MAX_BYTES))).message, /at byte 0: BadMagic\. The file is not a WebAssembly binary$/)
+  assert.match((await run(new Uint8Array(MAX_BYTES + 1))).message, /at byte 0: Limit$/)
 })
 
 test('a module that does not run says why and where', async () => {
   const float = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 5, 1, 0x60, 1, 0x7d, 0])
   const guest = attack('fuel-loop')
   for (const [answer, kind, message] of [
-    [await run(float), 'module', 'the module is malformed at byte 13, code 16, UnsupportedFloat'],
-    [await run(new Uint8Array()), 'module', 'the module is malformed at byte 0, code 1, UnexpectedEnd'],
+    [await run(float), 'module', 'the module is malformed at byte 13: UnsupportedFloat. hematome runs integer WebAssembly only'],
+    [await run(new Uint8Array()), 'module', 'the module is malformed at byte 0: UnexpectedEnd'],
     [await run(guest, { entry: 'walk' }), 'entry', 'the module exports no function walk'],
     [await run(guest, { args: 'i32:1' }), 'entry', 'the function run takes other arguments'],
     [await run(guest, { args: '1' }), 'config', 'not an argument: 1'],

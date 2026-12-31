@@ -63,10 +63,12 @@ fn trace_of(module: [u8], argument: u64, fuel: u64) -> Vec<u8>
     let found: Option<u32> = .None
     for e in v.module().exports { if e.name == "run" && e.kind == .Func { found = .Some(e.index) } }
     let .Some(func) = found else { fail NoEntry {} }
-    let params = v.module().types[v.signatures()[func]].params.len()
-    if params > 1 || func < v.imported() { fail NoEntry {} }
+    let params = v.module().types[v.signatures()[func]].params.clone()
+    if params.len() > 1 || func < v.imported() { fail NoEntry {} }
     let .Some(functions) = names(v.module()) else { fail NoEntry {} }
-    let args: Vec<u64> = if params == 1 { [argument] } else { [] }
+    // The machine takes an i32 with its upper half zero.
+    let args: Vec<u64> = []
+    for t in params { args.push(if t == .I32 { argument & 0xFFFFFFFF } else { argument }) }
     let m = hematome.vm.Machine.new(v, hematome.vm.Limits { fuel }, [])?
     let trace = hematome.vm.Trace.new(module, false)
     provide { HostBus.Deny(functions.view_of()) } {

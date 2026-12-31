@@ -21,10 +21,13 @@ Notable changes, newest first. Versions follow the rules in [09-release-and-vers
 
 - Measured baselines replace the provisional targets in section 08 of the specification. The target for the metering overhead is 20% in place of 15%, and the section has the reason
 - The interpreter always inlines its loads, stores and arithmetic. The workload `loop` ran 17% more instructions per second on an Apple M4 Max with Clang 23
+- Errors of the command name the import, the grant, the types of the parameters or the option that is missing, in place of a number. `escapes/escape.mjs` says why it refuses a module
+- `hematome run --help` and `-h` print the usage
 - `hematome.wasm` has the complete interpreter. The baseline for its size is 266,329 bytes after gzip
 
 ### Fixed
 
+- The challenge script and the attack page pass an `i32` argument to the guest with 32 bits. A larger number kept its upper half
 - The benchmark of the metering overhead also measured a difference in inlining. Its first baseline of 30% was wrong, and the new one is 17%
 
 ## 0.1.0-alpha.0 (2026-12-30)

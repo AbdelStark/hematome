@@ -11,6 +11,15 @@ import { parseArgs } from 'node:util'
 
 const site = 'https://abdelstark.github.io/hematome/demo/hematome-site.wasm'
 
+/** Why a module did not start. site/demo/site.blood has the numbers, and wasm/error.blood the codes in them. */
+function refusal(reason) {
+  if (reason === 0x102) return 'the file is not a WebAssembly binary. wat2wasm makes one from text'
+  if (reason === 0x110) return 'it uses floating point, and hematome runs integer WebAssembly only'
+  if (reason === 0x300) return 'it starts with more memory than the 256 pages of the limit'
+  if (reason === 0x400) return 'it has to export a function "run" with at most one parameter, and import only functions'
+  return `it is ${reason < 0x200 ? 'malformed or uses a feature that hematome does not have' : 'invalid'}, code ${reason & 0xff}`
+}
+
 /** Runs `guest` in the machine and checks each step of its trace against the limits. */
 async function judge(machine, guest, argument, budget) {
   const limits = { slots: 65536, depth: 1024, pages: 256 }
@@ -27,7 +36,7 @@ async function judge(machine, guest, argument, budget) {
     new Uint8Array(m.memory.buffer, input, guest.length).set(guest)
     const output = m.blood_alloc(room, 16) >>> 0
     const size = BigInt.asUintN(64, m.hmsite_run(input, guest.length, argument, BigInt(budget), output, room))
-    if (size >= 0x100000000n) return { verdict: 'REFUSED', what: `Your module never started, reason 0x${(size - 0x100000000n).toString(16)}. Integer WebAssembly only, and it must export "run" with at most one parameter.` }
+    if (size >= 0x100000000n) return { verdict: 'REFUSED', what: `Your module never started: ${refusal(Number(size - 0x100000000n))}.` }
     if (size > BigInt(room)) return { verdict: 'OUT?', what: `It took more steps than it had fuel: ${size} bytes of trace.` }
     trace = new Uint8Array(m.memory.buffer, output, Number(size)).slice()
   } catch (error) {
@@ -59,21 +68,26 @@ async function judge(machine, guest, argument, budget) {
   return out('The trace has no end.')
 }
 
-const { values, positionals: [file] } = parseArgs({ allowPositionals: true, options: {
-  arg: { type: 'string', default: '0' }, fuel: { type: 'string', default: '1000000' }, machine: { type: 'string' } } })
-const budget = Number(values.fuel)
-if (!file || !/^\d+$/.test(values.arg) || !/^\d+$/.test(values.fuel) || budget > 1e6) {
-  console.error('usage: node escapes/escape.mjs guest.wasm [--arg N] [--fuel 0..1000000] [--machine hematome-site.wasm]')
+function stop(message) {
+  console.error(message)
   process.exit(2)
 }
+const usage = 'usage: node escapes/escape.mjs guest.wasm [--arg N] [--fuel 0..1000000] [--machine hematome-site.wasm]'
+const options = { arg: { type: 'string', default: '0' }, fuel: { type: 'string', default: '1000000' }, machine: { type: 'string' } }
+let parsed
+try { parsed = parseArgs({ allowPositionals: true, options }) } catch { stop(usage) }
+const { values, positionals: [file] } = parsed
+const budget = Number(values.fuel)
+if (!file || !/^\d+$/.test(values.arg) || !/^\d+$/.test(values.fuel) || budget > 1e6) stop(usage)
+const open = async (path) => new Uint8Array(await readFile(path).catch((error) => stop(`cannot read ${path}: ${error.code}`)))
 async function download() {
   const answer = await fetch(site)
   if (!answer.ok) throw new Error(`${site}: ${answer.status}`)
   return new Uint8Array(await answer.arrayBuffer())
 }
 const sha = async (bytes) => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex')
-const machine = values.machine ? new Uint8Array(await readFile(values.machine)) : await download()
-const guest = new Uint8Array(await readFile(file))
+const guest = await open(file)
+const machine = values.machine ? await open(values.machine) : await download()
 console.log(`machine  ${await sha(machine)}\nguest    ${await sha(guest)}`)
 const { verdict, what, trace } = await judge(machine, guest, BigInt(values.arg), budget)
 if (trace) console.log(`trace    ${await sha(trace)}`)
